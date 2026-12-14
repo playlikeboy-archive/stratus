@@ -112,6 +112,9 @@ func format(args []any) (any, error) {
 			b.WriteByte(tpl[i])
 		}
 	}
+	if len(rest) > 0 {
+		return nil, intrinsicFailure("States.Format has more arguments than {} placeholders")
+	}
 	return b.String(), nil
 }
 

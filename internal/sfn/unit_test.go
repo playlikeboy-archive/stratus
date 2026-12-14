@@ -141,6 +141,16 @@ func TestTemplateErrors(t *testing.T) {
 	if _, err := evalTemplate(t, `{"a.$":"$.missing"}`, `{}`); err == nil || !strings.Contains(err.Error(), "States.Runtime") {
 		t.Errorf("missing path error = %v", err)
 	}
+	for name, tmpl := range map[string]string{
+		"format too few args":  `{"a.$":"States.Format('{} {}', $.a)"}`,
+		"format too many args": `{"a.$":"States.Format('{}', $.a, $.b)"}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := evalTemplate(t, tmpl, `{"a":"x","b":"y"}`); err == nil || !strings.Contains(err.Error(), "States.IntrinsicFailure") {
+				t.Errorf("%s: got err=%v, want States.IntrinsicFailure", name, err)
+			}
+		})
+	}
 }
 
 func TestPipeline(t *testing.T) {
