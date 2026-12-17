@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 # The build runs on the builder's own platform and cross-compiles for each
 # target, so a multi-platform image needs no emulation to compile.
-FROM --platform=$BUILDPLATFORM golang:1.27.4 AS build
+FROM --platform=$BUILDPLATFORM golang:1.27.5 AS build
 ARG TARGETOS TARGETARCH VERSION=dev
 WORKDIR /src
 COPY go.mod go.sum ./
