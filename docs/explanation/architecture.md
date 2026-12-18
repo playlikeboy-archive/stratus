@@ -17,6 +17,10 @@ flowchart LR
         s3 --> blobs[(object files)]
         sfn -->|sqs:sendMessage| sqs
         s3 -->|event notifications| sqs
+        gateway --> sns[SNS]
+        sns -->|subscriptions| sqs
+        s3 -->|event notifications| sns
+        sfn -->|sns:publish| sns
     end
     manifest[manifest.yaml] -.-> server
 ```
@@ -61,11 +65,15 @@ silently create a queue with the default.
 
 ## Services that talk to each other
 
-Two AWS integrations are emulated inside the process:
+These AWS integrations are emulated inside the process:
 
 - **S3 event notifications** put an event message on an SQS queue, filtered by event type, prefix
   and suffix, in the format S3 uses.
 - **Step Functions `sqs:sendMessage`** tasks send to a queue of the same emulator.
+- **SNS subscriptions** deliver a topic's messages to queues of the same emulator, and to local
+  HTTP(S) endpoints. S3 event notifications reach topics too, and Step Functions `sns:publish`
+  tasks publish to them. Other services can deliver a protocol of their own, such as `lambda`,
+  through the SNS package's `RegisterProtocol`, and publish with its `Publish`.
 
 ## Deterministic time
 

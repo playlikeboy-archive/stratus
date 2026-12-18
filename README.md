@@ -40,9 +40,10 @@ all other state in memory.
 |---|---|---|
 | **SQS** | standard and FIFO queues, delays, visibility timeouts, long polling, message attributes, dead-letter queues, message move tasks, batch operations, retention, tags; JSON and query protocols | permissions (`AddPermission`, `RemovePermission`) |
 | **Kinesis** | streams and shards, `PutRecord`/`PutRecords`, every shard iterator type with expiry (a checkpoint of an earlier stream of the name, deleted or from before a restart, is refused as `InvalidArgumentException`), `GetRecords` with `MillisBehindLatest`, retention, tags, server-side encryption settings | enhanced fan-out (`SubscribeToShard`), shard split and merge |
-| **S3** | objects, multipart uploads, versioning, range and conditional requests, all checksum algorithms, `aws-chunked` bodies, presigned URLs, lifecycle expiry, bucket and object tagging, event notifications to queues | ACLs, policies, object lock, replication |
+| **S3** | objects, multipart uploads, versioning, range and conditional requests, all checksum algorithms, `aws-chunked` bodies, presigned URLs, lifecycle expiry, bucket and object tagging, event notifications to queues and topics | ACLs, policies, object lock, replication |
 | **DynamoDB** | tables, items, `Query`/`Scan`, the full expression language, local and global secondary indexes, batches, transactions, TTL | streams, `UpdateTable` |
-| **Step Functions** | Amazon States Language with `Pass`, `Task`, `Wait`, `Choice`, `Succeed`, `Fail`, `Retry`/`Catch`, task tokens; the `sqs:sendMessage` integration | `Parallel`, `Map`, `.sync` integrations, JSONata, activities |
+| **Step Functions** | Amazon States Language with `Pass`, `Task`, `Wait`, `Choice`, `Succeed`, `Fail`, `Retry`/`Catch`, task tokens; the `sqs:sendMessage` and `sns:publish` integrations | `Parallel`, `Map`, `.sync` integrations, JSONata, activities |
+| **SNS** | standard and FIFO topics, subscriptions of queues and HTTP(S) endpoints with confirmation, `Publish`/`PublishBatch`, the signed message envelope, raw delivery, filter policies on attributes and body, dead-letter queues, tags; S3 notifications to topics | email, SMS, mobile push, Firehose, delivery retries |
 
 An operation that is not emulated answers with an error that names it. Some optional request
 settings are accepted and have no effect: server-side encryption, and DynamoDB stream and tag settings
@@ -167,6 +168,12 @@ stepFunctions:
       definitionFile: delayed-notification.asl.json   # relative to the manifest; or `definition:` inline
       substitutions:                                  # replaces ${QueueUrl} in the definition
         QueueUrl: http://localhost:4566/000000000000/orders
+
+sns:
+  topics:
+    - name: order-events           # a name ending in .fifo makes a FIFO topic
+      subscriptions:               # queues of the manifest, confirmed at once
+        - {queue: uploads, rawMessageDelivery: true, filterPolicy: {type: [order_placed]}}
 ```
 
 Resources may be listed in any order. An unknown key, a duplicate name, or a reference to a queue
@@ -191,7 +198,7 @@ then applies the manifest over it:
 - a resource the manifest adds is created; one it no longer lists stays;
 - a setting that can change in place is taken from the manifest: queue attributes, dead-letter
   links, bucket versioning, lifecycle and notifications, a table's TTL attribute, a state machine's
-  definition;
+  definition, a topic's settings and its subscriptions' attributes;
 - a change that cannot be made in place, such as a table's keys or indexes, a stream's shard count
   or a state machine's type, stops the start and says which resource to delete;
 - Kinesis sequence numbers go on where they stopped, so a consumer's checkpoint stays valid;
