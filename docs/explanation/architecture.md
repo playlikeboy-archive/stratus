@@ -74,7 +74,7 @@ Nothing time-driven happens on its own unless asked for, so a test sees exactly 
 | Behaviour | When it happens |
 |---|---|
 | DynamoDB TTL | every `-ttl-interval`, or on `POST /_stratus/expire-ttl` |
-| S3 lifecycle expiry, Kinesis retention trimming | when a test asks through the Go API |
+| S3 lifecycle expiry, Kinesis retention trimming, DynamoDB stream retention | when a test asks through the Go API |
 | SQS retention | when the queue is next used, as in SQS |
 | Visibility timeouts, delays, `Wait` states, iterator expiry | at the moment they are due |
 

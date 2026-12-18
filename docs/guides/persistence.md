@@ -31,7 +31,7 @@ That is all. Unless the manifest says otherwise, every resource now keeps its da
 | SQS | queues, messages (in-flight ones keep their receipt handle and visibility), tags, FIFO deduplication |
 | Kinesis | streams, records, and the sequence numbers, so consumers' checkpoints stay valid |
 | S3 | buckets, every object version, multipart uploads in progress; the bytes stay on disk |
-| DynamoDB | tables, items, the TTL attribute |
+| DynamoDB | tables, items, the TTL attribute, tags, settings changed by `UpdateTable`, streams and their records |
 | Step Functions | state machines and executions; a running execution resumes where it was |
 
 stratus saves every `-state-interval` (10 s) and on exit. `docker stop` sends SIGTERM, so a
@@ -75,6 +75,7 @@ At start stratus brings the saved data back, then applies the manifest over it:
 | queue attributes, dead-letter queue | taken from the manifest; an attribute removed from it goes back to SQS's default |
 | bucket versioning, lifecycle, notifications | taken from the manifest; versioning removed from a versioned bucket suspends it, as S3 does |
 | a table's TTL attribute | taken from the manifest |
+| a table's `stream` | taken from the manifest; the stream stays while its view type is unchanged, else it is disabled and a new one enabled |
 | a state machine's definition | a new version; running executions finish on the version they started with |
 | a table's keys or indexes, a stream's shard count, a state machine's type | **the start stops** with an error naming the resource |
 
