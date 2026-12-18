@@ -107,7 +107,11 @@ func (s *Server) registerUIOperations() {
 		s.operation("states", "machine", "Step Functions", s.loadMachine, op, do)
 	}
 	m("start", func(p *detailPage, r *http.Request) (string, error) {
-		in := map[string]any{"stateMachineArn": s.targets.SFN.StateMachineARN(p.Name), "input": orEmptyObject(r.FormValue("input"))}
+		arn := s.targets.SFN.StateMachineARN(p.Name)
+		if q := strings.TrimSpace(r.FormValue("run")); q != "" { // a version number or an alias name
+			arn += ":" + q
+		}
+		in := map[string]any{"stateMachineArn": arn, "input": orEmptyObject(r.FormValue("input"))}
 		if name := strings.TrimSpace(r.FormValue("execution")); name != "" {
 			in["name"] = name
 		}

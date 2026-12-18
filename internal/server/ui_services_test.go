@@ -20,6 +20,7 @@ sqs:
   queues:
     - name: billing
     - name: audit
+    - name: inbox
     - name: ledger.fifo
       contentBasedDeduplication: true
 sns:
@@ -46,7 +47,7 @@ eventBridge:
         - name: order-placed
           eventPattern: {source: [shop], detail-type: [OrderPlaced]}
           targets:
-            - {queue: audit}
+            - {queue: inbox}
     - name: default
       rules:
         - name: nightly
@@ -483,7 +484,7 @@ func TestUICreatesAndDeletesFunctions(t *testing.T) {
 func TestUIBusPageAndOperations(t *testing.T) {
 	srv, base := newServicesServer(t)
 	_, page := get(t, base+"/_stratus/ui/events/shop")
-	mustContain(t, "the bus page", page, "order-placed", "&#34;OrderPlaced&#34;", `<a href="/_stratus/ui/sqs/audit">queue audit</a>`,
+	mustContain(t, "the bus page", page, "order-placed", "&#34;OrderPlaced&#34;", `<a href="/_stratus/ui/sqs/inbox">queue inbox</a>`,
 		"Put an event", "Delete shop")
 
 	// A test event reaches the queue, and the panel names the rule that matched.
@@ -492,8 +493,8 @@ func TestUIBusPageAndOperations(t *testing.T) {
 	if code != http.StatusOK || !strings.Contains(body, "<b>1</b> of the bus's rules matched") || !strings.Contains(body, "<b>order-placed</b>") {
 		t.Fatalf("put event = %d: %.500s", code, body)
 	}
-	if _, n, _ := srv.targets.SQS.Peek("audit", "o-1", 10); n != 1 {
-		t.Errorf("the event did not reach audit")
+	if _, n, _ := srv.targets.SQS.Peek("inbox", "o-1", 10); n != 1 {
+		t.Errorf("the event did not reach inbox")
 	}
 	_, body = uiPost(t, base+"/_stratus/ui/events/shop/put-event", map[string][]string{"source": {"other"}, "detail_type": {"X"}}, true)
 	if !strings.Contains(body, "No rule of this bus matched the event.") || !strings.Contains(body, "Did not match: order-placed") {

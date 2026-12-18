@@ -53,22 +53,29 @@ function editing() {
   <div><dt>Encryption</dt><dd>{{if eq .EncryptionType "KMS"}}KMS · <code>{{.KeyID}}</code>{{else}}None{{end}}</dd></div>
   <div><dt>Shards</dt><dd>{{len .Shards}}</dd></div><div><dt>Created</dt><dd>{{time .Created}}</dd></div>
   <div><dt>ARN</dt><dd>{{.ARN}}</dd></div></dl>
-  <div class="scroll"><table><tr><th>Shard</th><th class="n">Records</th><th>Hash key range</th></tr>
-  {{range .Shards}}<tr><td class="key">{{.ID}}</td><td class="n">{{.Records}}</td><td class="key small">{{.StartingHashKey}} – {{.EndingHashKey}}</td></tr>{{end}}</table></div>
+  <div class="scroll"><table><tr><th>Shard</th><th>State</th><th class="n">Records</th><th>Hash key range</th><th>Parents</th></tr>
+  {{range .Shards}}<tr><td class="key">{{.ID}}</td><td>{{if .Closed}}<span class="badge">closed</span>{{else}}Open{{end}}</td><td class="n">{{.Records}}</td><td class="key small">{{.StartingHashKey}} – {{.EndingHashKey}}</td>
+    <td class="key small">{{if .ParentShardID}}{{.ParentShardID}}{{if .AdjacentParentShardID}} + {{.AdjacentParentShardID}}{{end}}{{else}}—{{end}}</td></tr>{{end}}</table></div>
 {{end}}{{end}}
 {{if eq .Kind "bucket"}}{{with .Bucket}}
   <dl><div><dt>Versioning</dt><dd>{{if .Versioning}}{{.Versioning}}{{else}}Off{{end}}</dd></div>
   <div><dt>Region</dt><dd>{{.Region}}</dd></div><div><dt>Created</dt><dd>{{time .Created}}</dd></div>
   <div><dt>Lifecycle rules</dt><dd>{{range .Lifecycle}}<div>{{if .Prefix}}<code>{{.Prefix}}</code>{{else}}Every key{{end}}{{if .ExpirationDays}}: expires after {{.ExpirationDays}} days{{end}}{{if .NoncurrentDays}}; old versions after {{.NoncurrentDays}} days{{end}}{{if .Disabled}} (disabled){{end}}</div>{{else}}None{{end}}</dd></div>
   <div><dt>Event notifications</dt><dd>{{range .Notifications}}<div>{{range $i, $e := .Events}}{{if $i}}, {{end}}{{$e}}{{end}} → <code>{{.QueueARN}}</code>{{if .Prefix}} for keys starting <code>{{.Prefix}}</code>{{end}}{{if .Suffix}} ending <code>{{.Suffix}}</code>{{end}}</div>{{else}}None{{end}}</dd></div>
-  <div><dt>Tags</dt><dd>{{range $k, $v := .Tags}}<div><code>{{$k}}</code> = <code>{{$v}}</code></div>{{else}}None{{end}}</dd></div></dl>
+  <div><dt>Tags</dt><dd>{{range $k, $v := .Tags}}<div><code>{{$k}}</code> = <code>{{$v}}</code></div>{{else}}None{{end}}</dd></div>
+  {{with $.BucketConfig}}<div><dt>Object lock</dt><dd>{{with .ObjectLock}}On{{if .Mode}}, new versions kept {{if .Days}}{{.Days}} days{{else}}{{.Years}} years{{end}} in {{enum .Mode}} mode{{else}}, no default retention{{end}}{{else}}Off{{end}}</dd></div>
+  <div><dt>ACL</dt><dd>{{range .Grants}}<div><code>{{.}}</code></div>{{else}}Default: the owner has full control{{end}}</dd></div>
+  {{if .Configurations}}<div><dt>Analytics, metrics, inventory</dt><dd>{{range $k, $ids := .Configurations}}<div>{{$k}}: {{range $i, $id := $ids}}{{if $i}}, {{end}}<code>{{$id}}</code>{{end}}</div>{{end}}</dd></div>{{end}}{{end}}</dl>
+  {{with $.BucketConfig}}{{template "bucket-config" .}}{{end}}
 {{end}}{{end}}
 {{if eq .Kind "table"}}{{with .Table}}
   <dl><div><dt>Partition key</dt><dd><code>{{.Spec.PartitionKey.Name}}</code> · {{keyType .Spec.PartitionKey.Type}}</dd></div>
   <div><dt>Sort key</dt><dd>{{with .Spec.SortKey}}<code>{{.Name}}</code> · {{keyType .Type}}{{else}}None{{end}}</dd></div>
   <div><dt>Time to live</dt><dd>{{if .TTL}}On, attribute <code>{{.TTL}}</code>{{else}}Off{{end}}</dd></div>
   <div><dt>Items</dt><dd>{{.Items}} · {{bytes .SizeBytes}}</dd></div>
-  <div><dt>Created</dt><dd>{{time .Created}}</dd></div><div><dt>ARN</dt><dd>{{.ARN}}</dd></div></dl>
+  <div><dt>Created</dt><dd>{{time .Created}}</dd></div><div><dt>ARN</dt><dd>{{.ARN}}</dd></div>
+  {{with $.TableExtra}}<div><dt>Stream</dt><dd>{{with .Stream}}{{if eq .Status "ENABLED"}}On{{else}}Off{{end}} · {{enum .ViewType}}<div class="small"><code>{{.Label}}</code></div>{{else}}Off{{end}}</dd></div>
+  <div><dt>Tags</dt><dd>{{template "tags" .Tags}}</dd></div>{{end}}</dl>
   {{if or .Spec.LocalIndexes .Spec.GlobalIndexes}}<div class="scroll"><table><tr><th>Index</th><th>Kind</th><th>Partition key</th><th>Sort key</th><th>Holds</th></tr>
   {{range .Spec.LocalIndexes}}<tr><td class="key">{{.Name}}</td><td>Local</td><td class="key">{{if .PartitionKey.Name}}{{.PartitionKey.Name}}{{else}}the table's{{end}}</td><td class="key">{{with .SortKey}}{{.Name}} · {{keyType .Type}}{{end}}</td><td>{{projection .Projection.Type .Projection.NonKeyAttributes}}</td></tr>{{end}}
   {{range .Spec.GlobalIndexes}}<tr><td class="key">{{.Name}}</td><td>Global</td><td class="key">{{.PartitionKey.Name}} · {{keyType .PartitionKey.Type}}</td><td class="key">{{with .SortKey}}{{.Name}} · {{keyType .Type}}{{end}}</td><td>{{projection .Projection.Type .Projection.NonKeyAttributes}}</td></tr>{{end}}
@@ -145,6 +152,10 @@ function editing() {
     {{template "field" (field "partition_key" "Partition key" "required" "placeholder=user-42")}}
     {{template "field" (field "data" "Data" "rows=4" "required" `placeholder={"event": "page_view"}`)}}
     <button>Put</button></form>
+  <form class="op" hx-post="{{.Self}}/register-consumer" hx-target="#detail" hx-swap="innerHTML" hx-include="#filters">
+    <h3>Register a consumer</h3><p>An enhanced fan-out consumer, as RegisterStreamConsumer makes one.</p>
+    {{template "field" (field "consumer" "Name" "required" "placeholder=analytics")}}
+    <button>Register</button></form>
   <div class="op"><h3>Change or delete records</h3><p>Not possible: a Kinesis stream is an append-only log. Records leave it only when they pass the retention period.</p></div>
 {{end}}
 {{if eq .Kind "bucket"}}
@@ -178,8 +189,21 @@ function editing() {
   <form class="op" hx-post="{{.Self}}/start" hx-target="#detail" hx-swap="innerHTML" hx-include="#filters">
     <h3>Start an execution</h3>
     {{template "field" (field "execution" "Name" "placeholder=Generated when empty")}}
+    {{template "field" (field "run" "Version or alias" "placeholder=The latest definition" "hint=A version number such as 2, or an alias name such as prod.")}}
     {{template "field" (field "input" "Input JSON" "rows=4" "placeholder={}")}}
     <button>Start</button></form>
+  <form class="op" hx-post="{{.Self}}/publish" hx-target="#detail" hx-swap="innerHTML" hx-include="#filters">
+    <h3>Publish a version</h3><p>An unchangeable copy of the current definition, numbered 1, 2, …</p>
+    {{template "field" (field "description" "Description" "placeholder=Optional")}}
+    <button>Publish</button></form>
+  <form class="op" hx-post="{{.Self}}/alias" hx-target="#detail" hx-swap="innerHTML" hx-include="#filters">
+    <h3>Create or move an alias</h3>
+    {{template "field" (field "alias" "Alias" "required" "placeholder=prod")}}
+    <div class="row">{{template "field" (field "version" "Version" "required" "inputmode=numeric" "placeholder=1")}}
+    {{template "field" (field "second" "Second version" "inputmode=numeric" "placeholder=Optional")}}
+    {{template "field" (field "weight" "Its share in %" "inputmode=numeric" "placeholder=10")}}</div>
+    {{template "field" (field "description" "Description" "placeholder=Optional")}}
+    <button>Save alias</button></form>
   <div class="op"><h3>Executions</h3><p>An execution cannot be changed; a running one can be stopped from its row.</p></div>
 {{end}}
 {{if eq .Kind "topic"}}{{template "ops-topic" .}}{{end}}
@@ -220,7 +244,10 @@ function editing() {
   </div>{{else}}<div class="none">{{if .F.Q}}No message matches.{{else}}The queue is empty.{{end}}</div>{{end}}
 </div>{{end}}
 
-{{if eq .Kind "stream"}}<div class="list">{{range .Records}}
+{{if eq .Kind "stream"}}{{if .Consumers}}<h3 class="sub">Consumers</h3><div class="scroll"><table><tr><th>Consumer</th><th>Status</th><th>Registered</th><th>ARN</th><th></th></tr>
+  {{range .Consumers}}<tr><td class="key">{{.ConsumerName}}</td><td>{{enum .ConsumerStatus}}</td><td>{{time .Created}}</td><td class="key small">{{.ConsumerARN}}</td>
+    <td class="row-actions"><form hx-post="{{$.Self}}/deregister-consumer" hx-target="#detail" hx-swap="innerHTML" hx-include="#filters" hx-confirm="Deregister {{.ConsumerName}}?"><input type="hidden" name="consumer" value="{{.ConsumerName}}"><button class="small danger">Deregister</button></form></td></tr>{{end}}
+  </table></div><h3 class="sub">Records</h3>{{end}}<div class="list">{{range .Records}}
   <div class="entry">
     <div class="meta"><span>{{.Shard}}</span><span>Sequence <b>{{.Sequence}}</b></span><span>Partition key <b>{{.PartitionKey}}</b></span><span>{{time .Arrival}}</span><span>{{bytes (len64 .Data)}}</span>
       {{if gt (len .Decoded) 1}}<span class="badge">KPL aggregate · {{len .Decoded}} records</span>{{end}}</div>
@@ -262,9 +289,25 @@ function editing() {
         {{template "field" (field "item" "Item in DynamoDB JSON" "rows=8" "required" "hint=Saving replaces the item. Changing its key makes a new item and keeps this one." | val .)}}
         <button>Save</button></form></details>
   </div>{{else}}<div class="none">{{if or .F.Q .F.Key .F.Index}}No item matches.{{else}}The table is empty.{{end}}</div>{{end}}
-</div>{{end}}
+</div>
+{{with .TableExtra}}{{with .Stream}}<details class="dropdown panel"><summary>Stream · the latest {{len $.TableExtra.Records}} records</summary>
+  <div class="list">{{range $.TableExtra.Records}}<div class="entry">
+    <div class="meta"><b class="{{if eq .Event "INSERT"}}green-text{{else if eq .Event "REMOVE"}}red-text{{else}}amber-text{{end}}">{{.Event}}</b>{{if .TTL}}<span class="badge">by TTL</span>{{end}}
+      <span>Keys <code>{{.Keys}}</code></span><span>Sequence <b>{{.Sequence}}</b></span><span>{{time .At}}</span></div>
+    {{if or .New .Old}}<div class="io">{{if .Old}}<div><small>Old image</small><pre>{{.Old}}</pre></div>{{end}}{{if .New}}<div><small>New image</small><pre>{{.New}}</pre></div>{{end}}</div>{{end}}
+  </div>{{else}}<div class="none">No records yet.</div>{{end}}</div></details>{{end}}{{end}}{{end}}
 
-{{if eq .Kind "machine"}}<div class="list">{{range .Runs}}
+{{if eq .Kind "machine"}}{{with .MachineExtra}}{{if or .Versions .Aliases}}<div class="tables">
+  <div><h3 class="sub">Versions</h3>{{if .Versions}}<div class="scroll"><table><tr><th>Version</th><th>Published</th><th></th></tr>
+    {{range .Versions}}<tr><td class="key">{{.Number}}</td><td>{{time .Created}}</td>
+      <td class="row-actions"><form hx-post="{{$.Self}}/delete-version" hx-target="#detail" hx-swap="innerHTML" hx-include="#filters" hx-confirm="Delete version {{.Number}}?"><input type="hidden" name="version" value="{{.Number}}"><button class="small danger">Delete</button></form></td></tr>{{end}}
+  </table></div>{{else}}<div class="none">None published.</div>{{end}}</div>
+  <div><h3 class="sub">Aliases</h3>{{if .Aliases}}<div class="scroll"><table><tr><th>Alias</th><th>Routes to</th><th>Updated</th><th></th></tr>
+    {{range .Aliases}}<tr><td><b>{{.Name}}</b>{{if .Description}}<div class="small">{{.Description}}</div>{{end}}</td>
+      <td>{{range $i, $r := .Routes}}{{if $i}}, {{end}}version <b>{{$r.Version}}</b> {{$r.Weight}}%{{end}}</td><td>{{time .Updated}}</td>
+      <td class="row-actions"><form hx-post="{{$.Self}}/delete-alias" hx-target="#detail" hx-swap="innerHTML" hx-include="#filters" hx-confirm="Delete alias {{.Name}}?"><input type="hidden" name="alias" value="{{.Name}}"><button class="small danger">Delete</button></form></td></tr>{{end}}
+  </table></div>{{else}}<div class="none">No aliases.</div>{{end}}</div>
+</div><h3 class="sub">Executions</h3>{{end}}{{end}}<div class="list">{{range .Runs}}
   <div class="entry">
     <div class="meta"><b class="{{if eq .Status "RUNNING"}}amber-text{{else if eq .Status "SUCCEEDED"}}green-text{{else}}red-text{{end}}">{{status .Status}}</b>
       <span class="name">{{.Name}}</span><span>Started <b>{{time .Started}}</b></span>{{if not .Stopped.IsZero}}<span>Ended <b>{{time .Stopped}}</b></span>{{end}}

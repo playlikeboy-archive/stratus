@@ -70,6 +70,7 @@ var uiTemplates = template.Must(template.New("").Funcs(template.FuncMap{
 	"paramValue":     paramValue,
 	"seconds":        func(n int) string { return humanDuration(time.Duration(n) * time.Second) },
 	"defaultTrust":   func() string { return defaultTrust },
+	"storedNames":    storedNames,
 	"defaultPolicy":  func() string { return defaultPolicy },
 	"iamLink": func(kind, name string) string {
 		return "/_stratus/ui/" + iamPrefixes[kind] + "/" + url.PathEscape(name)

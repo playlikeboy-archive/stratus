@@ -51,14 +51,19 @@ type detailPage struct {
 	Path     *pathInfo
 	Entity   *entityInfo
 	Policy   *policyInfo
-	Shards   []string // a stream's shard ids, for the shard filter
-	Indexes  []string // a table's index names, for the index filter
-	Messages []sqs.PeekedMessage
-	Records  []recordRow
-	Objects  []s3.ObjectView
-	Object   *objectPreview
-	Items    []string
-	Runs     []sfn.ExecutionView
+
+	TableExtra   *tableExtra
+	Consumers    []consumerRow
+	MachineExtra *machineExtra
+	BucketConfig *s3.BucketConfigView
+	Shards       []string // a stream's shard ids, for the shard filter
+	Indexes      []string // a table's index names, for the index filter
+	Messages     []sqs.PeekedMessage
+	Records      []recordRow
+	Objects      []s3.ObjectView
+	Object       *objectPreview
+	Items        []string
+	Runs         []sfn.ExecutionView
 
 	// A table's key in DynamoDB JSON with empty values, to start the put and
 	// delete forms from.
@@ -121,6 +126,7 @@ func (s *Server) registerUIDetails() {
 	s.control.HandleFunc("GET /_stratus/ui/s3/{name}/object", s.uiDetail("object", "S3", s.loadObject))
 	s.control.HandleFunc("GET /_stratus/ui/s3/{name}/download", s.handleUIDownload)
 	s.registerUIOperations()
+	s.registerUIExtras()
 	s.registerUIResources()
 }
 
@@ -198,6 +204,7 @@ func (s *Server) loadStream(p *detailPage, _ *http.Request) error {
 		return err
 	}
 	p.Stream = &info
+	s.loadStreamExtra(p)
 	for _, sh := range info.Shards {
 		p.Shards = append(p.Shards, sh.ID)
 	}
@@ -244,6 +251,7 @@ func (s *Server) loadBucket(p *detailPage, _ *http.Request) error {
 		return err
 	}
 	p.Bucket = &info
+	s.loadBucketExtra(p)
 	objs, more, err := s.targets.S3.ListObjectViews(p.Name, p.F.Prefix, p.F.Q, maxShownObjects)
 	p.Objects = objs
 	p.Summary = fmt.Sprintf("%d objects", len(objs))
@@ -287,6 +295,7 @@ func (s *Server) loadTable(p *detailPage, _ *http.Request) error {
 		return err
 	}
 	p.Table = &info
+	s.loadTableExtra(p)
 	for _, idx := range append(slices.Clone(info.Spec.LocalIndexes), info.Spec.GlobalIndexes...) {
 		p.Indexes = append(p.Indexes, idx.Name)
 	}
@@ -304,6 +313,7 @@ func (s *Server) loadMachine(p *detailPage, _ *http.Request) error {
 		return err
 	}
 	p.Machine, p.Runs = &info, runs
+	s.loadMachineExtra(p)
 	p.Summary = shown(len(runs), matched, "execution", "executions")
 	return nil
 }

@@ -378,3 +378,14 @@
   <div class="entry"><div class="meta"><span class="name">{{.ID}}</span>{{if .Default}}<span class="badge">default</span>{{end}}<span>Created <b>{{time .Created}}</b></span></div>
     <pre>{{jsonText .Document}}</pre></div>{{else}}<div class="none">No version matches.</div>{{end}}
 </div>{{end}}{{end}}
+
+{{/* ---------- an S3 bucket's stored configuration ---------- */}}
+{{define "bucket-config"}}{{if or .CORS .Policy .Stored}}<details class="dropdown panel"><summary>Stored configuration{{if .CORS}} · {{len .CORS}} CORS rules{{end}}{{if .Policy}} · policy{{end}}{{range storedNames .}} · {{.}}{{end}}</summary>
+  {{if .CORS}}<h3 class="sub">CORS rules</h3><div class="scroll"><table><tr><th>Id</th><th>Origins</th><th>Methods</th><th>Headers</th><th>Exposed headers</th><th class="n">Max age</th></tr>
+  {{range .CORS}}<tr><td class="key">{{.ID}}</td><td class="key">{{range $i, $o := .AllowedOrigins}}{{if $i}}, {{end}}{{$o}}{{end}}</td><td>{{range $i, $m := .AllowedMethods}}{{if $i}}, {{end}}{{$m}}{{end}}</td>
+    <td class="key">{{range $i, $h := .AllowedHeaders}}{{if $i}}, {{end}}{{$h}}{{end}}</td><td class="key">{{range $i, $h := .ExposeHeaders}}{{if $i}}, {{end}}{{$h}}{{end}}</td><td class="n">{{if .MaxAgeSeconds}}{{seconds .MaxAgeSeconds}}{{end}}</td></tr>{{end}}
+  </table></div>{{end}}
+  {{if .Policy}}<h3 class="sub">Bucket policy</h3><pre>{{jsonText .Policy}}</pre>{{end}}
+  {{range $name, $doc := .Stored}}<h3 class="sub">{{$name}}</h3><pre>{{$doc}}</pre>{{end}}
+  <p class="hint">Read-only here; stratus enforces CORS and object lock, and stores the rest as sent.</p>
+</details>{{end}}{{end}}
