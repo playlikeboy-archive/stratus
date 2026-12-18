@@ -6,8 +6,7 @@ are never checked.
 
 An operation that is not listed answers with an error that names it, such as `NotImplemented` for
 `GetBucketPolicy`. Some optional request settings are accepted and have no effect:
-server-side encryption, DynamoDB stream and tag settings on `CreateTable`, and consumed-capacity
-reporting.
+server-side encryption, and DynamoDB stream and tag settings on `CreateTable`.
 
 ## SQS
 
@@ -84,10 +83,10 @@ retention and legal hold, replication, `GetObjectAttributes`, `RestoreObject`,
 
 **Covers:** the full expression language (conditions, filters, projections, updates), the legacy
 parameters (`Expected`, `QueryFilter`, `ConditionalOperator`), local and global secondary indexes
-with every projection, pagination, batches, transactions, TTL.
+with every projection, pagination, batches, transactions, TTL, consumed-capacity reporting
+(`ReturnConsumedCapacity`), reserved-word checks in expressions.
 
-**Not emulated:** streams, `UpdateTable`, backups, consumed-capacity reporting, reserved-word
-checks.
+**Not emulated:** streams, `UpdateTable`, backups.
 
 TTL deletes expired items every `-ttl-interval`, or on `POST /_stratus/expire-ttl`. Like DynamoDB,
 it ignores a TTL attribute that is not a number, and one more than five years in the past.
