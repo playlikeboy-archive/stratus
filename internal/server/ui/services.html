@@ -1,0 +1,58 @@
+{{/* The detail pages of the services added after the first five: each kind
+     has its settings (info-), search fields (filters-), operations (ops-)
+     and polled data (body-); detail.html calls them by kind. */}}
+
+{{define "tags"}}{{range $k, $v := .}}<div><code>{{$k}}</code> = <code>{{$v}}</code></div>{{else}}None{{end}}{{end}}
+
+{{/* ---------- SNS topic ---------- */}}
+{{define "info-topic"}}{{with .Topic}}
+  <dl>{{range .Attributes}}<div><dt>{{.Name}}</dt><dd>{{.Value}}</dd></div>{{end}}
+  <div><dt>Tags</dt><dd>{{template "tags" .Tags}}</dd></div></dl>
+  <details class="dropdown panel"><summary>Access policy</summary><pre>{{jsonText .Policy}}</pre></details>
+{{end}}{{end}}
+
+{{define "filters-topic"}}{{template "field" (field "q" "Protocol or endpoint contains" "placeholder=sqs" | val .F.Q)}}{{end}}
+
+{{define "filter-policy"}}
+  {{template "field" (field "filter" "Filter policy" "rows=3" `placeholder={"type": ["order_placed"]}` "hint=Optional. Only matching messages are delivered.")}}
+  {{template "field" (field "scope" "The filter policy reads" | choose filterScopes)}}
+{{end}}
+
+{{define "ops-topic"}}{{with .Topic}}
+  <form class="op" hx-post="{{$.Self}}/publish" hx-target="#detail" hx-swap="innerHTML" hx-include="#filters">
+    <h3>Publish a message</h3>
+    {{template "field" (field "subject" "Subject" "placeholder=Optional")}}
+    {{template "field" (field "message" "Message" "rows=4" "required" `placeholder={"order_id": 42}`)}}
+    {{template "field" (field "attributes" "Message attributes" "rows=2" "placeholder=type=order_placed" "hint=One name=value per line, sent as String attributes.")}}
+    {{if .FIFO}}<div class="row">{{template "field" (field "group" "Message group" "required")}}{{template "field" (field "dedup" "Deduplication id" "hint=Not needed with content-based deduplication")}}</div>{{end}}
+    <button>Publish</button></form>
+  <form class="op" hx-post="{{$.Self}}/subscribe" hx-target="#detail" hx-swap="innerHTML" hx-include="#filters">
+    <h3>Subscribe a queue</h3><input type="hidden" name="protocol" value="sqs">
+    {{if .Queues}}{{template "field" (field "queue" "Queue" | choose (opt "" .Queues))}}
+    {{template "field" (field "raw" "Raw message delivery: the message itself, not SNS's JSON envelope" "type=checkbox")}}
+    {{template "filter-policy" .}}
+    <button>Subscribe</button>{{else}}<p>There is no {{if .FIFO}}FIFO {{end}}queue to subscribe.</p>{{end}}</form>
+  {{if not .FIFO}}<form class="op" hx-post="{{$.Self}}/subscribe" hx-target="#detail" hx-swap="innerHTML" hx-include="#filters">
+    <h3>Subscribe an HTTP(S) endpoint</h3><input type="hidden" name="protocol" value="http">
+    {{template "field" (field "endpoint" "URL" "required" "placeholder=http://host.docker.internal:8080/sns" "hint=It is sent a confirmation request and stays pending until it visits the SubscribeURL.")}}
+    {{template "field" (field "raw" "Raw message delivery" "type=checkbox")}}
+    {{template "filter-policy" .}}
+    <button>Subscribe</button></form>
+  <form class="op" hx-post="{{$.Self}}/subscribe" hx-target="#detail" hx-swap="innerHTML" hx-include="#filters">
+    <h3>Subscribe a Lambda function</h3><input type="hidden" name="protocol" value="lambda">
+    {{if .Functions}}{{template "field" (field "function" "Function" | choose (opt "" .Functions))}}
+    {{template "filter-policy" .}}
+    <button>Subscribe</button>{{else}}<p>There is no Lambda function to subscribe.</p>{{end}}</form>{{end}}
+{{end}}{{end}}
+
+{{define "body-topic"}}{{with .Topic}}{{if .Subscribers}}<div class="scroll"><table class="top">
+  <tr><th>Protocol</th><th>Endpoint</th><th>Status</th><th>Delivery</th><th>Filter policy</th><th></th></tr>
+  {{range .Subscribers}}<tr>
+    <td>{{.Protocol}}</td>
+    <td class="key">{{if .Link}}<a href="{{.Link}}">{{.LinkName}}</a>{{else}}{{.Endpoint}}{{end}}</td>
+    <td>{{if .Pending}}<b class="amber-text">Pending confirmation</b>{{else}}<span class="green-text">Confirmed</span>{{end}}</td>
+    <td>{{if .Raw}}Raw message{{else}}SNS envelope{{end}}{{if .DeadLetter}}<div class="small">DLQ <a href="/_stratus/ui/sqs/{{pathEscape .DeadLetter}}">{{.DeadLetter}}</a></div>{{end}}</td>
+    <td class="doc">{{if .FilterPolicy}}<pre>{{jsonText .FilterPolicy}}</pre><small>on the {{if eq .FilterScope "MessageBody"}}message body{{else}}message attributes{{end}}</small>{{else}}None{{end}}</td>
+    <td class="row-actions"><form hx-post="{{$.Self}}/unsubscribe" hx-target="#detail" hx-swap="innerHTML" hx-include="#filters" hx-confirm="Unsubscribe {{.Endpoint}}?"><input type="hidden" name="subscription" value="{{.ARN}}"><button class="small danger">Unsubscribe</button></form></td>
+  </tr>{{end}}
+</table></div>{{else}}<div class="none">{{if $.F.Q}}No subscription matches.{{else}}No subscriptions.{{end}}</div>{{end}}{{end}}{{end}}

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"html/template"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -18,7 +19,7 @@ import (
 // The web UI: one page that htmx refreshes with server-rendered fragments.
 // It needs no build step and no network: htmx is embedded.
 
-//go:embed ui/favicon.svg ui/fields.html ui/dropdown.js ui/page.html ui/resources.html ui/detail.html ui/style.css ui/htmx-2.0.4.min.js
+//go:embed ui/favicon.svg ui/fields.html ui/dropdown.js ui/overview.js ui/page.html ui/resources.html ui/detail.html ui/services.html ui/style.css ui/htmx-2.0.4.min.js
 var uiFiles embed.FS
 
 var uiTemplates = template.Must(template.New("").Funcs(template.FuncMap{
@@ -49,7 +50,15 @@ var uiTemplates = template.Must(template.New("").Funcs(template.FuncMap{
 	"status":        statusLabel,
 	"retention":     retention,
 	"enum":          humanEnum,
-}).ParseFS(uiFiles, "ui/fields.html", "ui/page.html", "ui/resources.html", "ui/detail.html"))
+	"pathEscape":    url.PathEscape,
+	"queryEscape":   url.QueryEscape,
+	"arnName":       lastARNPart,
+	"uiServices":    func() []choice { return uiServices },
+	"opt":           func(empty string, values []string) []choice { return choices(empty, values) },
+	"labelled":      withEmpty,
+	"jsonText":      jsonText,
+	"filterScopes":  func() []choice { return filterScopes },
+}).ParseFS(uiFiles, "ui/fields.html", "ui/page.html", "ui/resources.html", "ui/detail.html", "ui/services.html"))
 
 func (s *Server) registerUI() {
 	s.control.HandleFunc("GET /_stratus/{$}", func(w http.ResponseWriter, r *http.Request) {
@@ -58,11 +67,13 @@ func (s *Server) registerUI() {
 	s.control.HandleFunc("GET /_stratus/ui", s.handleUIPage)
 	s.control.HandleFunc("GET /_stratus/ui/htmx.min.js", serveUIFile("ui/htmx-2.0.4.min.js", "text/javascript; charset=utf-8"))
 	s.control.HandleFunc("GET /_stratus/ui/dropdown.js", serveUIFile("ui/dropdown.js", "text/javascript; charset=utf-8"))
+	s.control.HandleFunc("GET /_stratus/ui/overview.js", serveUIFile("ui/overview.js", "text/javascript; charset=utf-8"))
 	s.control.HandleFunc("GET /_stratus/ui/favicon.svg", serveUIFile("ui/favicon.svg", "image/svg+xml"))
 	s.control.HandleFunc("GET /_stratus/ui/style.css", serveUIFile("ui/style.css", "text/css; charset=utf-8"))
 	s.control.HandleFunc("GET /_stratus/ui/resources", s.handleUIResources)
 	s.control.HandleFunc("GET /_stratus/ui/create-form", s.handleUICreateForm)
 	s.registerUIDetails()
+	s.registerUISNS()
 	s.control.HandleFunc("POST /_stratus/ui/reset", s.uiAction(func(*http.Request) (string, error) {
 		if err := s.Reset(); err != nil {
 			return "", err
@@ -142,7 +153,18 @@ func (s *Server) handleUICreateForm(w http.ResponseWriter, r *http.Request) {
 // resourceTypes are the kinds of resource the create panel makes.
 var resourceTypes = []choice{
 	{"", "Choose a type"}, {"queue", "SQS queue"}, {"stream", "Kinesis stream"}, {"bucket", "S3 bucket"},
-	{"table", "DynamoDB table"}, {"machine", "Step Functions state machine"},
+	{"table", "DynamoDB table"}, {"machine", "Step Functions state machine"}, {"topic", "SNS topic"},
+}
+
+// filterScopes are what an SNS filter policy can read.
+var filterScopes = []choice{{"MessageAttributes", "The message attributes"}, {"MessageBody", "The message body (JSON)"}}
+
+// uiServices are the services of the overview, in the order it shows them,
+// with the names its filter buttons show.
+var uiServices = []choice{
+	{"sqs", "SQS"}, {"sns", "SNS"},
+	{"kinesis", "Kinesis"}, {"dynamodb", "DynamoDB"}, {"s3", "S3"},
+	{"states", "Step Functions"},
 }
 
 // overview is everything the UI shows.
@@ -158,6 +180,7 @@ type overview struct {
 	Buckets  []s3.BucketSummary
 	Tables   []dynamodb.TableSummary
 	Machines []sfn.MachineSummary
+	Topics   []topicSummary
 }
 
 type queueSummary struct {
@@ -179,6 +202,7 @@ func (s *Server) overview(notice string) overview {
 		Buckets:  t.S3.Buckets(),
 		Tables:   t.DynamoDB.Tables(),
 		Machines: t.SFN.StateMachines(),
+		Topics:   s.topicSummaries(),
 	}
 }
 

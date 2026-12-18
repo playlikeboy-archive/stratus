@@ -43,6 +43,7 @@ type detailPage struct {
 	Bucket   *s3.BucketInfo
 	Table    *dynamodb.TableInfo
 	Machine  *sfn.MachineInfo
+	Topic    *topicInfo
 	Shards   []string // a stream's shard ids, for the shard filter
 	Indexes  []string // a table's index names, for the index filter
 	Messages []sqs.PeekedMessage
@@ -118,7 +119,7 @@ func (s *Server) newDetail(kind, service string, r *http.Request) *detailPage {
 	return &detailPage{
 		Kind: kind, Service: service, Name: r.PathValue("name"),
 		Region: s.identity.Region, Account: s.identity.Account,
-		At: time.Now().Format("15:04:05"), Self: r.URL.Path, F: filtersOf(r),
+		At: time.Now().Format("15:04:05"), Self: r.URL.EscapedPath(), F: filtersOf(r),
 	}
 }
 

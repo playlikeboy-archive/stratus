@@ -32,12 +32,99 @@ func (r *recorder) WriteHeader(status int) {
 }
 
 func (s *Server) serve(req *http.Request) error {
+	_, err := s.exchange(req)
+	return err
+}
+
+// exchange makes a call and returns the answer, or the AWS error it carries.
+func (s *Server) exchange(req *http.Request) (*recorder, error) {
 	rec := &recorder{header: http.Header{}}
 	s.gateway.ServeHTTP(rec, req)
 	if rec.status == 0 || rec.status < 300 {
-		return nil
+		return rec, nil
 	}
-	return awsError(rec.body.Bytes())
+	return rec, awsError(rec.body.Bytes())
+}
+
+// signAs makes a request look signed for service, the way the gateway tells
+// the services of the protocols without a target apart. Nothing checks the
+// signature.
+func (s *Server) signAs(req *http.Request, service string) {
+	req.Header.Set("Authorization", "AWS4-HMAC-SHA256 Credential=stratus-ui/20260101/"+s.identity.Region+"/"+service+
+		"/aws4_request, SignedHeaders=host, Signature=0")
+}
+
+// callJSONOut makes a call of a JSON-protocol service and decodes its answer
+// into out.
+func (s *Server) callJSONOut(target, contentType string, in, out any) error {
+	body, err := json.Marshal(in)
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequest(http.MethodPost, "/", bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("X-Amz-Target", target)
+	req.Header.Set("Content-Type", contentType)
+	rec, err := s.exchange(req)
+	if err != nil || out == nil {
+		return err
+	}
+	return json.Unmarshal(rec.body.Bytes(), out)
+}
+
+// callQuery makes a call of a query-protocol service (SNS, IAM) and returns
+// its XML answer. host is the address the panel was reached at, which SNS
+// puts in the URLs it hands to endpoints.
+func (s *Server) callQuery(host, service, action string, params url.Values) ([]byte, error) {
+	form := url.Values{"Action": {action}}
+	for k, v := range params {
+		form[k] = v
+	}
+	body := form.Encode()
+	req, err := http.NewRequest(http.MethodPost, "/", strings.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	req.Host = host
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded; charset=utf-8")
+	s.signAs(req, service)
+	rec, err := s.exchange(req)
+	return rec.body.Bytes(), err
+}
+
+// callREST makes a call of a REST-JSON service (Lambda, Scheduler): in, when
+// not nil, is sent as the JSON body; the answer is returned whole.
+func (s *Server) callREST(service, method, target string, in any, header http.Header) (*recorder, error) {
+	var body []byte
+	if in != nil {
+		b, err := json.Marshal(in)
+		if err != nil {
+			return nil, err
+		}
+		body = b
+	}
+	req, err := http.NewRequest(method, target, bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	req.ContentLength = int64(len(body))
+	req.Header.Set("Content-Type", "application/json")
+	for k, v := range header {
+		req.Header[k] = v
+	}
+	s.signAs(req, service)
+	return s.exchange(req)
+}
+
+// callRESTOut makes a REST-JSON call and decodes its answer into out.
+func (s *Server) callRESTOut(service, method, target string, in, out any) error {
+	rec, err := s.callREST(service, method, target, in, nil)
+	if err != nil || out == nil {
+		return err
+	}
+	return json.Unmarshal(rec.body.Bytes(), out)
 }
 
 // callJSON makes a call of a JSON-protocol service: target is the full

@@ -53,37 +53,23 @@ func (s *Server) registerUIResources() {
 			map[string]string{"name": name, "definition": r.FormValue("definition"), "roleArn": s.identity.ARN("iam", "role/stratus")})
 	})
 
-	deleteResource := func(prefix string, do func(name string) error) {
-		s.control.HandleFunc("POST /_stratus/ui/"+prefix+"/{name}/delete-resource", func(w http.ResponseWriter, r *http.Request) {
-			if r.Header.Get("HX-Request") != "true" {
-				http.Error(w, "only the stratus UI may post here", http.StatusForbidden)
-				return
-			}
-			if err := do(r.PathValue("name")); err != nil {
-				w.Header().Set("Content-Type", "text/html; charset=utf-8")
-				fmt.Fprintf(w, `<div class="notice error">Failed: %s</div>`, html.EscapeString(err.Error()))
-				return
-			}
-			w.Header().Set("HX-Redirect", "/_stratus/ui")
-		})
-	}
-	deleteResource("sqs", func(name string) error {
+	s.deleteResource("sqs", func(_ *http.Request, name string) error {
 		return s.callJSON("AmazonSQS.DeleteQueue", "application/x-amz-json-1.0",
 			map[string]string{"QueueUrl": "http://localhost/" + s.identity.Account + "/" + name})
 	})
-	deleteResource("kinesis", func(name string) error {
+	s.deleteResource("kinesis", func(_ *http.Request, name string) error {
 		return s.callJSON("Kinesis_20131202.DeleteStream", "application/x-amz-json-1.1", map[string]string{"StreamName": name})
 	})
-	deleteResource("s3", func(name string) error {
+	s.deleteResource("s3", func(_ *http.Request, name string) error {
 		if _, err := s.targets.S3.EmptyBucket(name); err != nil { // S3 deletes only an empty bucket
 			return err
 		}
 		return s.callS3Path(http.MethodDelete, "/"+name, "")
 	})
-	deleteResource("dynamodb", func(name string) error {
+	s.deleteResource("dynamodb", func(_ *http.Request, name string) error {
 		return s.callJSON("DynamoDB_20120810.DeleteTable", "application/x-amz-json-1.0", map[string]string{"TableName": name})
 	})
-	deleteResource("states", func(name string) error {
+	s.deleteResource("states", func(_ *http.Request, name string) error {
 		return s.callJSON("AWSStepFunctions.DeleteStateMachine", "application/x-amz-json-1.0",
 			map[string]string{"stateMachineArn": s.targets.SFN.StateMachineARN(name)})
 	})
@@ -101,6 +87,23 @@ func (s *Server) registerUIResources() {
 	s.control.HandleFunc("POST /_stratus/ui/s3/{name}/object/delete", s.objectChange(func(bucket, key string, _ *http.Request) (string, error) {
 		return "/_stratus/ui/s3/" + url.PathEscape(bucket), s.callS3(http.MethodDelete, bucket, key, nil, 0, "")
 	}))
+}
+
+// deleteResource registers POST /_stratus/ui/<prefix>/{name}/delete-resource:
+// it deletes the resource and has htmx go back to the overview.
+func (s *Server) deleteResource(prefix string, do func(r *http.Request, name string) error) {
+	s.control.HandleFunc("POST /_stratus/ui/"+prefix+"/{name}/delete-resource", func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("HX-Request") != "true" {
+			http.Error(w, "only the stratus UI may post here", http.StatusForbidden)
+			return
+		}
+		if err := do(r, r.PathValue("name")); err != nil {
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			fmt.Fprintf(w, `<div class="notice error">Failed: %s</div>`, html.EscapeString(err.Error()))
+			return
+		}
+		w.Header().Set("HX-Redirect", "/_stratus/ui")
+	})
 }
 
 // objectChange runs a change on the object named by the key field, then has

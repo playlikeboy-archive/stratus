@@ -189,3 +189,34 @@ header h1 a { display: inline-flex; align-items: center; gap: 9px; }
 .logo-a { fill: var(--logo-a); }
 .logo-b { fill: var(--logo-b); }
 .wordmark { font-weight: inherit; }
+
+/* The overview: one section per service, buttons that hide or show each,
+   and a filter on names. main[data-hidden] lists the hidden services. */
+.filterbar { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: flex-end; margin: 4px 0 6px; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; flex: 1 1 560px; }
+.chip { font-size: 12px; font-weight: 600; padding: 5px 11px; border-radius: 999px; background: var(--card); color: var(--muted); }
+.chip[aria-pressed="true"] { background: color-mix(in srgb, var(--accent) 14%, var(--card)); color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 40%, var(--line)); }
+.chip.all { color: var(--text); }
+.filterbar .filter { flex: 0 1 260px; min-width: 200px; }
+.service { margin-top: 6px; }
+.service.filtered-out { display: none; }
+.grid .card[hidden] { display: none; }
+main[data-hidden~="sqs"] .service[data-service="sqs"],
+main[data-hidden~="sns"] .service[data-service="sns"],
+main[data-hidden~="events"] .service[data-service="events"],
+main[data-hidden~="scheduler"] .service[data-service="scheduler"],
+main[data-hidden~="kinesis"] .service[data-service="kinesis"],
+main[data-hidden~="dynamodb"] .service[data-service="dynamodb"],
+main[data-hidden~="s3"] .service[data-service="s3"],
+main[data-hidden~="lambda"] .service[data-service="lambda"],
+main[data-hidden~="states"] .service[data-service="states"],
+main[data-hidden~="secretsmanager"] .service[data-service="secretsmanager"],
+main[data-hidden~="ssm"] .service[data-service="ssm"],
+main[data-hidden~="iam"] .service[data-service="iam"] { display: none; }
+td.doc { white-space: normal; min-width: 220px; max-width: 460px; }
+td.doc pre { max-height: 180px; }
+td .small, td small { font-size: 11px; color: var(--muted); }
+table.top td { vertical-align: top; }
+td.row-actions { text-align: right; }
+td.row-actions form { display: inline-block; margin-left: 6px; }

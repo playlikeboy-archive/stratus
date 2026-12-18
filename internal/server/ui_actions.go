@@ -129,7 +129,7 @@ func (s *Server) operation(prefix, kind, service string, load func(*detailPage, 
 			return
 		}
 		p := s.newDetail(kind, service, r)
-		p.Self = path.Dir(r.URL.Path)
+		p.Self = path.Dir(r.URL.EscapedPath())
 		notice, err := do(p, r)
 		if err != nil {
 			notice = "Failed: " + err.Error()

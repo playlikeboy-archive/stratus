@@ -1,6 +1,7 @@
 {{if .Notice}}<div class="notice">{{.Notice}}</div>{{end}}
 <div class="updated">Updated {{.At}}</div>
 
+<section class="service" data-service="sqs">
 <h2>Queues <small>SQS · {{len .Queues}}</small></h2>
 {{if .Queues}}<div class="grid">{{range .Queues}}
   <div class="card{{if .InFlight}} amber{{else if .Visible}} green{{end}}">
@@ -11,7 +12,18 @@
       <form hx-post="/_stratus/ui/sqs/purge" hx-target="#resources" hx-swap="innerHTML" hx-confirm="Purge every message of {{.Name}}?"><input type="hidden" name="name" value="{{.Name}}"><button class="small danger">Purge</button></form></div>
   </div>{{end}}
 </div>{{else}}<div class="none">No queues.</div>{{end}}
-
+</section>
+<section class="service" data-service="sns">
+<h2>Topics <small>SNS · {{len .Topics}}</small></h2>
+{{if .Topics}}<div class="grid">{{range .Topics}}
+  <div class="card{{if .Pending}} amber{{else if .Confirmed}} green{{end}}">
+    <a class="name card-link" href="/_stratus/ui/sns/{{pathEscape .Name}}" title="{{.Name}}">{{.Name}}</a>
+    <div class="big">{{.Confirmed}}<small>subscriptions</small></div>
+    <div class="stats"><span class="{{if .Pending}}amber{{end}}"><b>{{.Pending}}</b> pending</span><span>{{if .FIFO}}FIFO{{else}}Standard{{end}}</span></div>
+  </div>{{end}}
+</div>{{else}}<div class="none">No topics.</div>{{end}}
+</section>
+<section class="service" data-service="kinesis">
 <h2>Streams <small>Kinesis · {{len .Streams}}</small></h2>
 {{if .Streams}}<div class="grid">{{range .Streams}}
   <div class="card{{if .Records}} green{{end}}">
@@ -20,7 +32,18 @@
     <div class="stats"><span><b>{{.Shards}}</b> shards</span><span><b>{{retention .RetentionHours}}</b> retention</span></div>
   </div>{{end}}
 </div>{{else}}<div class="none">No streams.</div>{{end}}
-
+</section>
+<section class="service" data-service="dynamodb">
+<h2>Tables <small>DynamoDB · {{len .Tables}}</small></h2>
+{{if .Tables}}<div class="grid">{{range .Tables}}
+  <div class="card{{if .Items}} green{{end}}">
+    <a class="name card-link" href="/_stratus/ui/dynamodb/{{.Name}}" title="{{.Name}}">{{.Name}}</a>
+    <div class="big">{{.Items}}<small>items</small></div>
+    <div class="stats"><span><b>{{.Indexes}}</b> indexes</span><span>TTL <b>{{if .TTLAttribute}}{{.TTLAttribute}}{{else}}off{{end}}</b></span></div>
+  </div>{{end}}
+</div>{{else}}<div class="none">No tables.</div>{{end}}
+</section>
+<section class="service" data-service="s3">
 <h2>Buckets <small>S3 · {{len .Buckets}}</small></h2>
 {{if .Buckets}}<div class="grid">{{range .Buckets}}
   <div class="card{{if .Uploads}} amber{{else if .Objects}} green{{end}}">
@@ -31,16 +54,8 @@
       <form hx-post="/_stratus/ui/s3/empty" hx-target="#resources" hx-swap="innerHTML" hx-confirm="Delete every object of {{.Name}}?"><input type="hidden" name="name" value="{{.Name}}"><button class="small danger">Empty</button></form></div>
   </div>{{end}}
 </div>{{else}}<div class="none">No buckets.</div>{{end}}
-
-<h2>Tables <small>DynamoDB · {{len .Tables}}</small></h2>
-{{if .Tables}}<div class="grid">{{range .Tables}}
-  <div class="card{{if .Items}} green{{end}}">
-    <a class="name card-link" href="/_stratus/ui/dynamodb/{{.Name}}" title="{{.Name}}">{{.Name}}</a>
-    <div class="big">{{.Items}}<small>items</small></div>
-    <div class="stats"><span><b>{{.Indexes}}</b> indexes</span><span>TTL <b>{{if .TTLAttribute}}{{.TTLAttribute}}{{else}}off{{end}}</b></span></div>
-  </div>{{end}}
-</div>{{else}}<div class="none">No tables.</div>{{end}}
-
+</section>
+<section class="service" data-service="states">
 <h2>State machines <small>Step Functions · {{len .Machines}}</small></h2>
 {{if .Machines}}<div class="grid">{{range .Machines}}
   <div class="card{{if .Failed}} red{{else if .Running}} amber{{else if .Succeeded}} green{{end}}">
@@ -49,3 +64,4 @@
     <div class="stats"><span><b>{{.Succeeded}}</b> succeeded</span><span class="{{if .Failed}}red{{end}}"><b>{{.Failed}}</b> failed</span><span>{{enum .Type}}</span></div>
   </div>{{end}}
 </div>{{else}}<div class="none">No state machines.</div>{{end}}
+</section>
