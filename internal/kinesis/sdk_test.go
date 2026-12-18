@@ -70,7 +70,8 @@ func (e *env) iterator(t *testing.T, stream, shard string, typ types.ShardIterat
 	return out.ShardIterator
 }
 
-// drain reads a shard from TRIM_HORIZON until a read comes back empty.
+// drain reads a shard from TRIM_HORIZON until a read comes back empty or
+// reaches the end of a closed shard.
 func (e *env) drain(t *testing.T, stream, shard string) []types.Record {
 	t.Helper()
 	it := e.iterator(t, stream, shard, types.ShardIteratorTypeTrimHorizon)
@@ -84,6 +85,9 @@ func (e *env) drain(t *testing.T, stream, shard string) []types.Record {
 			return all
 		}
 		all = append(all, out.Records...)
+		if out.NextShardIterator == nil {
+			return all
+		}
 		it = out.NextShardIterator
 	}
 }
@@ -603,7 +607,7 @@ func TestUnsupportedAndCBOR(t *testing.T) {
 	e := newEnv(t)
 	const json11 = "application/x-amz-json-1.1"
 
-	for _, op := range []string{"SubscribeToShard", "UpdateShardCount", "RegisterStreamConsumer"} {
+	for _, op := range []string{"UpdateStreamWarmThroughput", "CreateChannel", "UpdateMaxRecordSize"} {
 		status, out := post(t, e.url, json11, "Kinesis_20131202."+op, "{}")
 		if status != http.StatusBadRequest || !strings.Contains(out["message"], op) || out["__type"] != "UnsupportedOperation" {
 			t.Errorf("%s: %d %v", op, status, out)

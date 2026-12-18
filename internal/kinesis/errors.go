@@ -45,3 +45,8 @@ func errUnsupported(operation string) *awsapi.Error {
 func errConstraint(field, constraint string) *awsapi.Error {
 	return errValidation("1 validation error detected: Value at '" + field + "' failed to satisfy constraint: " + constraint)
 }
+
+// errInternal is a fault of the emulator itself, never of the request.
+func errInternal(message string) *awsapi.Error {
+	return &awsapi.Error{Status: http.StatusInternalServerError, Code: "InternalFailure", Message: message}
+}

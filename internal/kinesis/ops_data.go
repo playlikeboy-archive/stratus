@@ -183,8 +183,21 @@ func (s *Service) getRecordsOp(in getRecordsInput) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	views := make([]recordView, len(res.records))
-	for i, r := range res.records {
+	out := map[string]any{
+		"Records":            recordViews(res.records),
+		"MillisBehindLatest": res.millisBehind,
+	}
+	if res.nextIterator != "" {
+		out["NextShardIterator"] = res.nextIterator
+	} else {
+		out["ChildShards"] = res.children
+	}
+	return out, nil
+}
+
+func recordViews(records []record) []recordView {
+	views := make([]recordView, len(records))
+	for i, r := range records {
 		views[i] = recordView{
 			SequenceNumber:              formatSeq(r.seq),
 			ApproximateArrivalTimestamp: epoch(r.arrival),
@@ -192,9 +205,5 @@ func (s *Service) getRecordsOp(in getRecordsInput) (any, error) {
 			PartitionKey:                r.pk,
 		}
 	}
-	return map[string]any{
-		"Records":            views,
-		"NextShardIterator":  res.nextIterator,
-		"MillisBehindLatest": res.millisBehind,
-	}, nil
+	return views
 }
