@@ -58,7 +58,7 @@ type machine struct {
 }
 
 func New(identity awsapi.Identity, c clock.Clock) *Service {
-	return &Service{
+	s := &Service{
 		identity:     identity,
 		clock:        c,
 		machines:     map[string]*machine{},
@@ -67,6 +67,8 @@ func New(identity awsapi.Identity, c clock.Clock) *Service {
 		integrations: map[string]Integration{},
 		wakeCh:       make(chan struct{}),
 	}
+	s.registerOwnIntegrations()
+	return s
 }
 
 func (s *Service) Name() string         { return "states" }

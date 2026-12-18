@@ -84,6 +84,7 @@ func New(cfg Config) (*Server, error) {
 	tables := dynamodb.New(cfg.Identity, cfg.Clock)
 	machines := sfn.New(cfg.Identity, cfg.Clock)
 	machines.RegisterIntegration(sqsSendMessageResource, sqsSendMessage(queues))
+	registerServiceIntegrations(machines, queues, streams, tables, buckets)
 	s := &Server{
 		identity: cfg.Identity,
 		manifest: cfg.Manifest,

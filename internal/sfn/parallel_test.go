@@ -61,7 +61,8 @@ func TestParallelFailingBranchStopsTheOthers(t *testing.T) {
 	      "Branches": [
 	        {"StartAt": "Hang", "States": {"Hang": {"Type": "Task", "Resource": "arn:aws:states:::sqs:sendMessage.waitForTaskToken",
 	          "Parameters": {"Token.$": "$$.Task.Token"}, "End": true}}},
-	        {"StartAt": "Boom", "States": {"Boom": {"Type": "Fail", "Error": "Boom", "Cause": "kaput"}}}
+	        {"StartAt": "Later", "States": {"Later": {"Type": "Wait", "Seconds": 1, "Next": "Boom"},
+	          "Boom": {"Type": "Fail", "Error": "Boom", "Cause": "kaput"}}}
 	      ],
 	      "Retry": [{"ErrorEquals": ["Boom"], "IntervalSeconds": 5, "MaxAttempts": 1}],
 	      "Catch": [{"ErrorEquals": ["States.ALL"], "ResultPath": "$.error", "Next": "Caught"}],
@@ -72,9 +73,15 @@ func TestParallelFailingBranchStopsTheOthers(t *testing.T) {
 	}`
 	f.rec.result = `{}`
 	arn := f.start(t, def, `{"k":1}`)
+	eventually(t, "the first call", func() bool { return f.rec.count() == 1 })
+	settle()
+	f.advance(time.Second)
 	f.waitEvent(t, arn, "ParallelStateFailed")
 	settle()
 	f.advance(5 * time.Second)
+	eventually(t, "the second call", func() bool { return f.rec.count() == 2 })
+	settle()
+	f.advance(time.Second)
 	v := f.waitStatus(t, arn, statusSucceeded)
 	if want := `{"error":{"Cause":"kaput","Error":"Boom"},"k":1}`; v.output != want {
 		t.Errorf("output = %s, want %s", v.output, want)
