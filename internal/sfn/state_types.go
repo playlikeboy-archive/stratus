@@ -138,6 +138,9 @@ func (s *state) parseTask(m map[string]any) error {
 	if s.baseResource, s.waitToken, err = splitResource(resource); err != nil {
 		return err
 	}
+	if s.waitToken && isActivityResource(s.baseResource) {
+		return fmt.Errorf("an activity cannot be called with the .waitForTaskToken pattern")
+	}
 	return s.parseTaskTimers(m)
 }
 
@@ -161,8 +164,8 @@ func (s *state) parseTaskTimers(m map[string]any) error {
 	if (s.timeout != nil && s.timeoutPath != nil) || (s.heartbeat != nil && s.hbPath != nil) {
 		return fmt.Errorf("TimeoutSeconds and HeartbeatSeconds are mutually exclusive with their Path forms")
 	}
-	if (s.heartbeat != nil || s.hbPath != nil) && !s.waitToken {
-		return fmt.Errorf("HeartbeatSeconds is supported only with the .waitForTaskToken pattern")
+	if (s.heartbeat != nil || s.hbPath != nil) && !s.waitToken && !isActivityResource(s.baseResource) {
+		return fmt.Errorf("HeartbeatSeconds is supported only with the .waitForTaskToken pattern and activities")
 	}
 	return nil
 }

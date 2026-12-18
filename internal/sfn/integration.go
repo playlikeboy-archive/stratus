@@ -67,12 +67,12 @@ func (s *Service) integration(resource string) (Integration, bool) {
 
 func (s *Service) hasIntegration(resource string) bool {
 	_, ok := s.integration(resource)
-	return ok
+	return ok || s.isActivityARN(resource)
 }
 
 func (s *Service) hasIntegrationLocked(resource string) bool {
 	_, ok := s.integrationLocked(resource)
-	return ok
+	return ok || s.isActivityARN(resource)
 }
 
 // integrationLocked finds the integration of a Task resource: an exact

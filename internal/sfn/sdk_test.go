@@ -503,8 +503,8 @@ func TestRawHTTPStartExecution(t *testing.T) {
 	if status != http.StatusBadRequest || out["__type"] != "StateMachineDoesNotExist" {
 		t.Errorf("missing machine: %d %v", status, out)
 	}
-	status, out = rawCall(t, e.url, "CreateActivity", `{}`)
-	if status != http.StatusBadRequest || out["__type"] != "InvalidAction" || !strings.Contains(out["message"].(string), "CreateActivity") {
+	status, out = rawCall(t, e.url, "CreateStateMachineAlias", `{}`)
+	if status != http.StatusBadRequest || out["__type"] != "InvalidAction" || !strings.Contains(out["message"].(string), "CreateStateMachineAlias") {
 		t.Errorf("unsupported operation: %d %v", status, out)
 	}
 }

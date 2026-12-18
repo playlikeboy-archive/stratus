@@ -32,6 +32,7 @@ type execution struct {
 	cause   string
 	history []event
 	at      position // the state a running execution is in
+	express bool     // a synchronous Express execution: never listed or kept
 }
 
 // position is the state an execution entered last, with its input and when.
@@ -213,7 +214,7 @@ func (s *Service) listExecutions(machineARN, status string) ([]execView, error) 
 	}
 	var picked []*execution
 	for _, e := range s.executions {
-		if e.m.name == name && (status == "" || e.status == status) {
+		if e.m.name == name && !e.express && (status == "" || e.status == status) {
 			picked = append(picked, e)
 		}
 	}

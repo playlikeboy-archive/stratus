@@ -105,11 +105,16 @@ func (e *thread) attemptTask(st *state, input any, entered time.Time, retries in
 			}
 		}
 	}
-	fn, ok := e.s.integration(st.baseResource)
-	if !ok {
-		return stepResult{}, runtimeError("no integration is registered for the Task resource %q", st.baseResource)
+	var result any
+	if e.s.isActivityARN(st.baseResource) {
+		result, err = e.runActivity(st, params, timeout, heartbeat)
+	} else {
+		fn, ok := e.s.integration(st.baseResource)
+		if !ok {
+			return stepResult{}, runtimeError("no integration is registered for the Task resource %q", st.baseResource)
+		}
+		result, err = e.callTask(st, fn, params, tk, timeout, heartbeat)
 	}
-	result, err := e.callTask(st, fn, params, tk, timeout, heartbeat)
 	if err != nil {
 		return stepResult{}, err
 	}
@@ -207,7 +212,7 @@ func (e *thread) callTask(st *state, fn Integration, params any, tk *taskWait, t
 	case err != nil:
 		err = e.taskFailed(st, classify(err))
 	case tk != nil:
-		res, err = e.awaitToken(st, tk, timeout, heartbeat)
+		res, err = e.awaitToken(tk, timeout, heartbeat, func(ie *IntegrationError) error { return e.taskFailed(st, ie) })
 	default:
 		res, err = decodeResult(out)
 	}

@@ -30,7 +30,7 @@ func (s *Service) StateMachines() []MachineSummary {
 	}
 	for _, e := range s.executions {
 		sum, ok := byName[e.m.name]
-		if !ok {
+		if !ok || e.express {
 			continue
 		}
 		switch e.status {
@@ -75,7 +75,7 @@ func (s *Service) MachineDetail(name, status, nameContains string, max int) (Mac
 	info := MachineInfo{ARN: m.arn, Type: m.typ, RoleARN: m.roleARN, Created: m.created, Updated: m.updated, Definition: m.definition}
 	var all []*execution
 	for _, e := range s.executions {
-		if e.m.name == name && (status == "" || e.status == status) && strings.Contains(e.name, nameContains) {
+		if e.m.name == name && !e.express && (status == "" || e.status == status) && strings.Contains(e.name, nameContains) {
 			all = append(all, e)
 		}
 	}
