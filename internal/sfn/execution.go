@@ -39,6 +39,7 @@ type position struct {
 	state   string // empty before the first state
 	input   any
 	entered time.Time
+	vars    map[string]any // the workflow variables when the state was entered
 }
 
 // StartExecution starts an execution of the machine with the given ARN and

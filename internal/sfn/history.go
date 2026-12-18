@@ -63,13 +63,21 @@ func (e *thread) stateEntered(st *state, input any, entered time.Time) {
 		return
 	}
 	if e.top {
-		e.at = position{state: st.name, input: input, entered: entered}
+		e.at = position{state: st.name, input: input, entered: entered, vars: e.vars}
 	}
 	e.addLocked(st.typ+"StateEntered", "stateEnteredEventDetails",
 		map[string]any{"name": st.name, "input": encodeJSON(input), "inputDetails": map[string]any{"truncated": false}})
 }
 
-func (e *execution) stateExited(st *state, output any) {
-	e.add(st.typ+"StateExited", "stateExitedEventDetails",
-		map[string]any{"name": st.name, "output": encodeJSON(output), "outputDetails": map[string]any{"truncated": false}})
+func (e *execution) stateExited(st *state, output any, assigned map[string]any) {
+	details := map[string]any{"name": st.name, "output": encodeJSON(output), "outputDetails": map[string]any{"truncated": false}}
+	if len(assigned) > 0 {
+		vars := make(map[string]any, len(assigned))
+		for k, v := range assigned {
+			vars[k] = encodeJSON(v)
+		}
+		details["assignedVariables"] = vars
+		details["assignedVariablesDetails"] = map[string]any{"truncated": false}
+	}
+	e.add(st.typ+"StateExited", "stateExitedEventDetails", details)
 }

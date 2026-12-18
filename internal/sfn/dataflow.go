@@ -18,7 +18,7 @@ func applyOptRef(o optRef, what string, value any, e *env) (any, error) {
 	case o.null:
 		return map[string]any{}, nil
 	}
-	v, ok := o.r.eval(&env{input: value, ctx: e.ctx})
+	v, ok := o.r.eval(&env{input: value, ctx: e.ctx, vars: e.vars})
 	if !ok {
 		return nil, runtimeError("the %s %s could not be found in the state's data", what, o.r.p.raw)
 	}
@@ -34,18 +34,4 @@ func applyResultPath(rp resultPath, rawInput, result any) any {
 		return rawInput
 	}
 	return rp.p.set(rawInput, result)
-}
-
-// finishData runs the tail of the pipeline shared by Pass and Task:
-// ResultSelector, ResultPath and OutputPath.
-func finishData(st *state, rawInput, result any, e *env) (any, error) {
-	if st.resultSelector != nil {
-		r, err := st.resultSelector.eval(&env{input: result, ctx: e.ctx})
-		if err != nil {
-			return nil, err
-		}
-		result = r
-	}
-	merged := applyResultPath(st.resultPath, rawInput, result)
-	return applyOutputPath(st.outputPath, merged, e)
 }

@@ -12,7 +12,7 @@ import (
 
 // runTask runs a Task state with its Retry and Catch policies.
 func (e *thread) runTask(st *state, input any, entered time.Time) (outcome, error) {
-	return e.withRetry(st, input, func(retries int) (any, error) {
+	return e.withRetry(st, input, entered, func(retries int) (stepResult, error) {
 		return e.attemptTask(st, input, entered, retries)
 	})
 }
@@ -20,7 +20,7 @@ func (e *thread) runTask(st *state, input any, entered time.Time) (outcome, erro
 // withRetry makes attempts of a Task, Parallel or Map state until one
 // succeeds, its Retry policy gives up, or an error is not one a state can
 // handle; a Catch then picks the next state.
-func (e *thread) withRetry(st *state, input any, attempt func(retries int) (any, error)) (outcome, error) {
+func (e *thread) withRetry(st *state, input any, entered time.Time, attempt func(retries int) (stepResult, error)) (outcome, error) {
 	counts := make([]int, len(st.retry))
 	retries := 0
 	for {
@@ -41,24 +41,41 @@ func (e *thread) withRetry(st *state, input any, attempt func(retries int) (any,
 			continue
 		}
 		if c := matchCatch(st.catch, ie.Name); c != nil {
-			return outcome{output: applyResultPath(c.resultPath, input, errorOutput(ie)), next: c.next}, nil
+			return e.caught(st, c, input, e.newEnv(st, input, entered, retries), errorOutput(ie))
 		}
 		return outcome{}, ie
 	}
 }
 
-// attemptTask makes one try of the Task: parameters, the call, and the
-// ResultSelector / ResultPath / OutputPath tail.
-func (e *thread) attemptTask(st *state, input any, entered time.Time, retries int) (any, error) {
-	ev := e.newEnv(st, input, entered, retries)
-	eff, err := applyInputPath(st.inputPath, input, ev)
-	if err != nil {
-		return nil, err
+// caught is where a Catch sends the execution, with the error output.
+func (e *thread) caught(st *state, c *catcher, input any, ev *env, errOut map[string]any) (outcome, error) {
+	if st.jsonata {
+		je := e.jenv(ev, input, "errorOutput", errOut)
+		out, err := outputJSONata(c.output, je, errOut)
+		if err != nil {
+			return outcome{}, err
+		}
+		assigned, err := c.assign.eval(nil, je)
+		return outcome{output: out, next: c.next, assigned: assigned}, err
 	}
-	ev.input = eff
-	timeout, heartbeat, err := taskTimers(st, ev)
+	assigned, err := c.assign.eval(&env{input: errOut, ctx: ev.ctx, vars: ev.vars}, nil)
 	if err != nil {
-		return nil, err
+		return outcome{}, err
+	}
+	return outcome{output: applyResultPath(c.resultPath, input, errOut), next: c.next, assigned: assigned}, nil
+}
+
+// attemptTask makes one try of the Task: parameters or arguments, the call,
+// and the tail that makes the state's output.
+func (e *thread) attemptTask(st *state, input any, entered time.Time, retries int) (stepResult, error) {
+	ev := e.newEnv(st, input, entered, retries)
+	eff := input
+	var err error
+	if !st.jsonata {
+		if eff, err = applyInputPath(st.inputPath, input, ev); err != nil {
+			return stepResult{}, err
+		}
+		ev.input = eff
 	}
 	var tk *taskWait
 	if st.waitToken {
@@ -66,21 +83,78 @@ func (e *thread) attemptTask(st *state, input any, entered time.Time, retries in
 		defer e.s.releaseTask(tk)
 		ev.ctx["Task"] = map[string]any{"Token": tk.token}
 	}
+	var timeout, heartbeat time.Duration
 	params := eff
-	if st.parameters != nil {
-		if params, err = st.parameters.eval(ev); err != nil {
-			return nil, err
+	if st.jsonata {
+		je := e.jenv(ev, input)
+		if timeout, heartbeat, err = taskTimersJSONata(st, je); err != nil {
+			return stepResult{}, err
+		}
+		if st.args != nil {
+			if params, err = st.args.eval(je, "Arguments"); err != nil {
+				return stepResult{}, err
+			}
+		}
+	} else {
+		if timeout, heartbeat, err = taskTimers(st, ev); err != nil {
+			return stepResult{}, err
+		}
+		if st.parameters != nil {
+			if params, err = st.parameters.eval(ev); err != nil {
+				return stepResult{}, err
+			}
 		}
 	}
 	fn, ok := e.s.integration(st.baseResource)
 	if !ok {
-		return nil, runtimeError("no integration is registered for the Task resource %q", st.baseResource)
+		return stepResult{}, runtimeError("no integration is registered for the Task resource %q", st.baseResource)
 	}
 	result, err := e.callTask(st, fn, params, tk, timeout, heartbeat)
 	if err != nil {
-		return nil, err
+		return stepResult{}, err
 	}
-	return finishData(st, input, result, ev)
+	if st.jsonata {
+		return finishJSONata(st, e.jenv(ev, input, "result", result), result)
+	}
+	return finishPath(st, input, result, ev)
+}
+
+// taskTimersJSONata reads TimeoutSeconds and HeartbeatSeconds of a JSONata
+// Task, which may be expressions.
+func taskTimersJSONata(st *state, je *jenv) (timeout, heartbeat time.Duration, err error) {
+	read := func(key string) (time.Duration, error) {
+		n, ok, err := jsonataNumber(st, je, key)
+		if err != nil || !ok {
+			return 0, err
+		}
+		if n <= 0 {
+			return 0, &IntegrationError{Name: errQueryEvaluation, Cause: key + " must be a positive number"}
+		}
+		return secondsToDuration(n), nil
+	}
+	if timeout, err = read("TimeoutSeconds"); err != nil {
+		return 0, 0, err
+	}
+	heartbeat, err = read("HeartbeatSeconds")
+	return timeout, heartbeat, err
+}
+
+// jsonataNumber evaluates the field key of a JSONata state as a number; ok
+// is false when the state does not have it.
+func jsonataNumber(st *state, je *jenv, key string) (n float64, ok bool, err error) {
+	t := st.jf[key]
+	if t == nil {
+		return 0, false, nil
+	}
+	v, err := t.eval(je, key)
+	if err != nil {
+		return 0, false, err
+	}
+	n, isNum := toFloat(v)
+	if !isNum || n < 0 {
+		return 0, false, &IntegrationError{Name: errQueryEvaluation, Cause: key + " must be a non-negative number, got " + encodeJSON(v)}
+	}
+	return n, true, nil
 }
 
 // taskTimers reads TimeoutSeconds and HeartbeatSeconds, or their Path forms.

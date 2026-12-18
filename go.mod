@@ -11,6 +11,7 @@ require (
 	github.com/aws/aws-sdk-go-v2/service/sfn v1.55.0
 	github.com/aws/aws-sdk-go-v2/service/sqs v1.55.0
 	github.com/aws/smithy-go v1.30.1
+	github.com/recolabs/gnata v0.6.4
 	go.yaml.in/yaml/v3 v3.0.6
 )
 
@@ -24,4 +25,7 @@ require (
 	github.com/aws/aws-sdk-go-v2/service/internal/endpoint-discovery v1.13.17 // indirect
 	github.com/aws/aws-sdk-go-v2/service/internal/presigned-url v1.14.17 // indirect
 	github.com/aws/aws-sdk-go-v2/service/internal/s3shared v1.20.17 // indirect
+	github.com/tidwall/gjson v1.18.0 // indirect
+	github.com/tidwall/match v1.1.1 // indirect
+	github.com/tidwall/pretty v1.2.1 // indirect
 )

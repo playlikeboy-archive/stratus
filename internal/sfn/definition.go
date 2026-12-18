@@ -23,6 +23,7 @@ var branchFields = []string{"Comment", "StartAt", "States", "ProcessorConfig"}
 // names seen so far, which must be unique in the whole machine.
 type defParser struct {
 	names map[string]bool
+	ql    string // the query language of the states being read
 }
 
 // parseDefinition compiles and validates an Amazon States Language document.
@@ -36,7 +37,8 @@ func parseDefinition(text string, hasIntegration func(string) bool) (*Definition
 	if !ok {
 		return nil, fmt.Errorf("the definition must be a JSON object")
 	}
-	if err := checkQueryLanguage(m); err != nil {
+	ql, err := queryLanguage(m, queryJSONPath)
+	if err != nil {
 		return nil, err
 	}
 	for k := range m {
@@ -44,7 +46,7 @@ func parseDefinition(text string, hasIntegration func(string) bool) (*Definition
 			return nil, fmt.Errorf("the definition has an unsupported or unknown field %s", k)
 		}
 	}
-	p := &defParser{names: map[string]bool{}}
+	p := &defParser{names: map[string]bool{}, ql: ql}
 	d, err := p.parseStates(m)
 	if err != nil {
 		return nil, err

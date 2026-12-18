@@ -18,7 +18,14 @@ type pathExpr struct{ r ref }
 
 func (x pathExpr) eval(e *env) (any, error) {
 	v, ok := x.r.eval(e)
-	if !ok {
+	switch {
+	case ok:
+	case x.r.varName != "":
+		if _, defined := e.vars[x.r.varName]; !defined {
+			return nil, runtimeError("the variable $%s is not defined", x.r.varName)
+		}
+		return nil, runtimeError("the JSONPath %s could not be found in the variable $%s", x.r.p.raw, x.r.varName)
+	default:
 		return nil, runtimeError("the JSONPath %s could not be found in the input", x.r.p.raw)
 	}
 	return v, nil

@@ -67,6 +67,9 @@ func (s *state) parseMap(m map[string]any, p *defParser) error {
 			return fmt.Errorf("Label must be a string of 1 to 40 characters")
 		}
 	}
+	if s.jsonata {
+		return s.parseMapJSONata(m)
+	}
 	if cfg.itemsPath, err = optionalRef(m, "ItemsPath"); err != nil {
 		return err
 	}
@@ -206,38 +209,37 @@ const errToleratedFailures = "States.ExceedToleratedFailureThreshold"
 // runMap runs the item processor once per item of the state's input, at
 // most MaxConcurrency at once, and gathers the outputs in item order.
 func (e *thread) runMap(st *state, input any, entered time.Time) (outcome, error) {
-	return e.withRetry(st, input, func(retries int) (any, error) {
+	return e.withRetry(st, input, entered, func(retries int) (stepResult, error) {
 		ev := e.newEnv(st, input, entered, retries)
-		eff, err := applyInputPath(st.inputPath, input, ev)
-		if err != nil {
-			return nil, err
+		var (
+			plan mapPlan
+			err  error
+		)
+		if st.jsonata {
+			plan, err = e.mapPlanJSONata(st, input, ev)
+		} else {
+			plan, err = mapPlanPath(st, input, ev)
 		}
-		ev.input = eff
-		inputs, err := mapInputs(st, ev)
 		if err != nil {
-			return nil, err
+			return stepResult{}, err
 		}
-		limit, tolerate, err := mapLimits(st, ev, len(inputs))
-		if err != nil {
-			return nil, err
-		}
-		e.add("MapStateStarted", "mapStateStartedEventDetails", map[string]any{"length": len(inputs)})
-		results, err := e.fanOut(len(inputs), limit, func(th *thread, i int) (any, error) {
-			return th.runIteration(st, i, inputs[i])
-		}, tolerate)
+		e.add("MapStateStarted", "mapStateStartedEventDetails", map[string]any{"length": len(plan.inputs)})
+		results, err := e.fanOut(len(plan.inputs), plan.limit, func(th *thread, i int) (any, error) {
+			return th.runIteration(st, i, plan.inputs[i])
+		}, plan.tolerate)
 		switch {
 		case aborted(err):
 			e.add("MapStateAborted", "", nil)
-			return nil, err
+			return stepResult{}, err
 		case err != nil:
 			e.add("MapStateFailed", "", nil)
-			return nil, err
+			return stepResult{}, err
 		}
 		if results == nil {
 			results = []any{}
 		}
 		e.add("MapStateSucceeded", "", nil)
-		return finishData(st, input, results, ev)
+		return e.finishResult(st, input, results, ev)
 	})
 }
 
@@ -256,21 +258,42 @@ func (e *thread) runIteration(st *state, i int, input any) (any, error) {
 	return out, err
 }
 
-// mapInputs reads the items and builds the input of each iteration: the
-// item, or what ItemSelector makes of it, in batches with an ItemBatcher.
-func mapInputs(st *state, ev *env) ([]any, error) {
+// mapPlan is what a Map state runs: the input of each iteration, how many
+// at once, and which failures it tolerates.
+type mapPlan struct {
+	inputs   []any
+	limit    int
+	tolerate func(*IntegrationError) error
+}
+
+func withMapItem(ctx map[string]any, i int, item any) map[string]any {
+	out := make(map[string]any, len(ctx)+1)
+	for k, v := range ctx {
+		out[k] = v
+	}
+	out["Map"] = map[string]any{"Item": map[string]any{"Index": i, "Value": item}}
+	return out
+}
+
+// mapPlanPath reads the items and limits of a JSONPath Map state.
+func mapPlanPath(st *state, input any, ev *env) (mapPlan, error) {
+	eff, err := applyInputPath(st.inputPath, input, ev)
+	if err != nil {
+		return mapPlan{}, err
+	}
+	ev.input = eff
 	cfg := st.mapCfg
 	items := ev.input
 	if cfg.itemsPath != nil {
 		v, ok := cfg.itemsPath.eval(ev)
 		if !ok {
-			return nil, runtimeError("the ItemsPath %s could not be found in the state's input", cfg.itemsPath.p.raw)
+			return mapPlan{}, runtimeError("the ItemsPath %s could not be found in the state's input", cfg.itemsPath.p.raw)
 		}
 		items = v
 	}
 	list, ok := items.([]any)
 	if !ok {
-		return nil, runtimeError("the items of the Map state must be a JSON array, got %s", encodeJSON(items))
+		return mapPlan{}, runtimeError("the items of the Map state must be a JSON array, got %s", encodeJSON(items))
 	}
 	inputs := make([]any, len(list))
 	for i, item := range list {
@@ -278,37 +301,105 @@ func mapInputs(st *state, ev *env) ([]any, error) {
 		if cfg.itemSelector == nil {
 			continue
 		}
-		ctx := make(map[string]any, len(ev.ctx)+1)
-		for k, v := range ev.ctx {
-			ctx[k] = v
-		}
-		ctx["Map"] = map[string]any{"Item": map[string]any{"Index": i, "Value": item}}
-		v, err := cfg.itemSelector.eval(&env{input: ev.input, ctx: ctx})
+		v, err := cfg.itemSelector.eval(&env{input: ev.input, ctx: withMapItem(ev.ctx, i, item), vars: ev.vars})
 		if err != nil {
-			return nil, err
+			return mapPlan{}, err
 		}
 		inputs[i] = v
 	}
-	if cfg.batch == nil {
-		return inputs, nil
+	if b := cfg.batch; b != nil {
+		size, _, err := b.maxItems.value(ev, "MaxItemsPerBatch")
+		if err != nil {
+			return mapPlan{}, err
+		}
+		var extra any
+		if b.batchInput != nil {
+			if extra, err = b.batchInput.eval(ev); err != nil {
+				return mapPlan{}, err
+			}
+		}
+		inputs = batchInputs(inputs, int(size), extra)
 	}
-	return batchInputs(cfg.batch, inputs, ev)
+	conc, _, err := cfg.maxConc.value(ev, "MaxConcurrency")
+	if err != nil {
+		return mapPlan{}, err
+	}
+	count, hasCount, err := cfg.toleratedN.value(ev, "ToleratedFailureCount")
+	if err != nil {
+		return mapPlan{}, err
+	}
+	pct, hasPct, err := cfg.toleratedPct.value(ev, "ToleratedFailurePercentage")
+	if err != nil {
+		return mapPlan{}, err
+	}
+	tolerate, err := tolerance(count, hasCount, pct, hasPct, len(inputs))
+	return mapPlan{inputs: inputs, limit: int(conc), tolerate: tolerate}, err
 }
 
-func batchInputs(b *batcher, items []any, ev *env) ([]any, error) {
-	size := len(items)
-	n, ok, err := b.maxItems.value(ev, "MaxItemsPerBatch")
-	if err != nil {
-		return nil, err
-	}
-	if ok && n >= 1 {
-		size = int(n)
-	}
-	var extra any
-	if b.batchInput != nil {
-		if extra, err = b.batchInput.eval(ev); err != nil {
-			return nil, err
+// mapPlanJSONata reads the items and limits of a JSONata Map state.
+func (e *thread) mapPlanJSONata(st *state, input any, ev *env) (mapPlan, error) {
+	je := e.jenv(ev, input)
+	items := input
+	if t := st.jf["Items"]; t != nil {
+		v, err := t.eval(je, "Items")
+		if err != nil {
+			return mapPlan{}, err
 		}
+		items = v
+	}
+	list, ok := items.([]any)
+	if !ok {
+		return mapPlan{}, &IntegrationError{Name: errQueryEvaluation,
+			Cause: "the items of the Map state must be a JSON array, got " + encodeJSON(items)}
+	}
+	inputs := make([]any, len(list))
+	for i, item := range list {
+		inputs[i] = item
+		sel := st.jf["ItemSelector"]
+		if sel == nil {
+			continue
+		}
+		ije := e.jenv(&env{ctx: withMapItem(ev.ctx, i, item)}, input)
+		v, err := sel.eval(ije, "ItemSelector")
+		if err != nil {
+			return mapPlan{}, err
+		}
+		inputs[i] = v
+	}
+	if st.mapCfg.batch != nil {
+		size, _, err := jsonataNumber(st, je, "MaxItemsPerBatch")
+		if err != nil {
+			return mapPlan{}, err
+		}
+		var extra any
+		if t := st.jf["BatchInput"]; t != nil {
+			if extra, err = t.eval(je, "BatchInput"); err != nil {
+				return mapPlan{}, err
+			}
+		}
+		inputs = batchInputs(inputs, int(size), extra)
+	}
+	conc, _, err := jsonataNumber(st, je, "MaxConcurrency")
+	if err != nil {
+		return mapPlan{}, err
+	}
+	count, hasCount, err := jsonataNumber(st, je, "ToleratedFailureCount")
+	if err != nil {
+		return mapPlan{}, err
+	}
+	pct, hasPct, err := jsonataNumber(st, je, "ToleratedFailurePercentage")
+	if err != nil {
+		return mapPlan{}, err
+	}
+	tolerate, err := tolerance(count, hasCount, pct, hasPct, len(inputs))
+	return mapPlan{inputs: inputs, limit: int(conc), tolerate: tolerate}, err
+}
+
+// batchInputs groups the items in batches of size (0: one batch), each
+// with the BatchInput, when there is one.
+func batchInputs(items []any, size int, extra any) []any {
+	if size < 1 {
+		size = max(len(items), 1)
 	}
 	var out []any
 	for start := 0; start < len(items); start += size {
@@ -318,33 +409,20 @@ func batchInputs(b *batcher, items []any, ev *env) ([]any, error) {
 		}
 		out = append(out, batch)
 	}
-	return out, nil
+	return out
 }
 
-// mapLimits reads MaxConcurrency and the tolerated failures, which can be
-// paths into the state's input.
-func mapLimits(st *state, ev *env, n int) (limit int, tolerate func(*IntegrationError) error, err error) {
-	cfg := st.mapCfg
-	conc, _, err := cfg.maxConc.value(ev, "MaxConcurrency")
-	if err != nil {
-		return 0, nil, err
-	}
-	count, hasCount, err := cfg.toleratedN.value(ev, "ToleratedFailureCount")
-	if err != nil {
-		return 0, nil, err
-	}
-	pct, hasPct, err := cfg.toleratedPct.value(ev, "ToleratedFailurePercentage")
-	if err != nil {
-		return 0, nil, err
-	}
+// tolerance builds the check of a Map state's tolerated failures; nil
+// tolerates none.
+func tolerance(count float64, hasCount bool, pct float64, hasPct bool, n int) (func(*IntegrationError) error, error) {
 	if hasPct && pct > 100 {
-		return 0, nil, runtimeError("ToleratedFailurePercentage must be from 0 to 100, got %v", pct)
+		return nil, runtimeError("ToleratedFailurePercentage must be from 0 to 100, got %v", pct)
 	}
 	if !hasCount && !hasPct {
-		return int(conc), nil, nil
+		return nil, nil
 	}
 	failed := 0
-	return int(conc), func(*IntegrationError) error {
+	return func(*IntegrationError) error {
 		failed++
 		if (hasCount && float64(failed) > count) || (hasPct && float64(failed)*100 > pct*float64(n)) {
 			return &IntegrationError{Name: errToleratedFailures, Cause: "The specified tolerated failure threshold was exceeded"}

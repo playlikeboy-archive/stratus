@@ -34,6 +34,9 @@ func optionalSecs(m map[string]any, key string) (*float64, error) {
 }
 
 func (s *state) parseWait(m map[string]any) error {
+	if s.jsonata {
+		return s.parseWaitJSONata(m)
+	}
 	var err error
 	given := 0
 	for _, k := range []string{"Seconds", "SecondsPath", "Timestamp", "TimestampPath"} {
@@ -73,8 +76,12 @@ func (s *state) parseChoice(m map[string]any) error {
 	if !ok || len(list) == 0 {
 		return fmt.Errorf("a Choice state needs a non-empty Choices array")
 	}
+	parse := func(item any) (*rule, error) { return parseRule(item, true) }
+	if s.jsonata {
+		parse = parseJSONataRule
+	}
 	for i, item := range list {
-		r, err := parseRule(item, true)
+		r, err := parse(item)
 		if err != nil {
 			return fmt.Errorf("Choices[%d]: %w", i, err)
 		}
@@ -91,6 +98,9 @@ func (s *state) parseChoice(m map[string]any) error {
 }
 
 func (s *state) parseFail(m map[string]any) error {
+	if s.jsonata {
+		return s.parseFailJSONata(m)
+	}
 	var err error
 	if s.errPath, err = optionalRef(m, "ErrorPath"); err != nil {
 		return err
@@ -132,6 +142,9 @@ func (s *state) parseTask(m map[string]any) error {
 }
 
 func (s *state) parseTaskTimers(m map[string]any) error {
+	if s.jsonata {
+		return s.parseTaskTimersJSONata(m)
+	}
 	var err error
 	if s.timeout, err = optionalSecs(m, "TimeoutSeconds"); err != nil {
 		return err

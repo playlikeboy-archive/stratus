@@ -212,7 +212,7 @@ func TestSDKStateMachineErrors(t *testing.T) {
 
 	for name, def := range map[string]string{
 		"unreachable":    `{"StartAt":"A","States":{"A":{"Type":"Succeed"},"B":{"Type":"Succeed"}}}`,
-		"jsonata":        `{"QueryLanguage":"JSONata","StartAt":"A","States":{"A":{"Type":"Succeed"}}}`,
+		"jsonata":        `{"QueryLanguage":"JSONata","StartAt":"A","States":{"A":{"Type":"Succeed","Output":"{% ( %}"}}}`,
 		"no-integration": `{"StartAt":"T","States":{"T":{"Type":"Task","Resource":"arn:aws:states:::sns:publish","End":true}}}`,
 		"parallel":       `{"StartAt":"P","States":{"P":{"Type":"Parallel","Branches":[],"End":true}}}`,
 	} {

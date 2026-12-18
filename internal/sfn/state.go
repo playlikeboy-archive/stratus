@@ -63,6 +63,15 @@ type state struct {
 	// Map
 	processor *Definition
 	mapCfg    *mapConfig
+
+	// Variables, in both query languages
+	assign *assigner
+
+	// JSONata
+	jsonata bool
+	args    *jtemplate            // Arguments
+	output  *jtemplate            // Output
+	jf      map[string]*jtemplate // the other fields that take an expression, by name
 }
 
 // targets lists every state this state can move to, for graph validation.
@@ -86,21 +95,36 @@ func (s *state) targets() []string {
 // common fields every state type may carry.
 var commonFields = []string{"Type", "Comment"}
 
-// fieldsByType lists the fields a state of each type may have.
+// fieldsByType lists the fields a JSONPath state of each type may have.
 var fieldsByType = map[string][]string{
-	"Pass":    {"Next", "End", "InputPath", "OutputPath", "ResultPath", "Parameters", "Result"},
-	"Wait":    {"Next", "End", "InputPath", "OutputPath", "Seconds", "SecondsPath", "Timestamp", "TimestampPath"},
-	"Choice":  {"Choices", "Default", "InputPath", "OutputPath"},
+	"Pass":    {"Next", "End", "InputPath", "OutputPath", "ResultPath", "Parameters", "Result", "Assign"},
+	"Wait":    {"Next", "End", "InputPath", "OutputPath", "Seconds", "SecondsPath", "Timestamp", "TimestampPath", "Assign"},
+	"Choice":  {"Choices", "Default", "InputPath", "OutputPath", "Assign"},
 	"Succeed": {"InputPath", "OutputPath"},
 	"Fail":    {"Error", "Cause", "ErrorPath", "CausePath"},
 	"Task": {"Resource", "Next", "End", "InputPath", "OutputPath", "ResultPath", "Parameters", "ResultSelector",
-		"Retry", "Catch", "TimeoutSeconds", "TimeoutSecondsPath", "HeartbeatSeconds", "HeartbeatSecondsPath"},
+		"Retry", "Catch", "TimeoutSeconds", "TimeoutSecondsPath", "HeartbeatSeconds", "HeartbeatSecondsPath", "Assign"},
 	"Parallel": {"Branches", "Next", "End", "InputPath", "OutputPath", "ResultPath", "Parameters", "ResultSelector",
-		"Retry", "Catch"},
+		"Retry", "Catch", "Assign"},
 	"Map": {"ItemProcessor", "Iterator", "ItemsPath", "ItemSelector", "Parameters", "MaxConcurrency",
 		"MaxConcurrencyPath", "ToleratedFailureCount", "ToleratedFailureCountPath", "ToleratedFailurePercentage",
 		"ToleratedFailurePercentagePath", "ItemReader", "ItemBatcher", "ResultWriter", "Label", "Next", "End",
-		"InputPath", "OutputPath", "ResultPath", "ResultSelector", "Retry", "Catch"},
+		"InputPath", "OutputPath", "ResultPath", "ResultSelector", "Retry", "Catch", "Assign"},
+}
+
+// jsonataFieldsByType lists the fields a JSONata state of each type may have.
+var jsonataFieldsByType = map[string][]string{
+	"Pass":    {"Next", "End", "Output", "Assign"},
+	"Wait":    {"Next", "End", "Seconds", "Timestamp", "Output", "Assign"},
+	"Choice":  {"Choices", "Default", "Output", "Assign"},
+	"Succeed": {"Output"},
+	"Fail":    {"Error", "Cause"},
+	"Task": {"Resource", "Next", "End", "Arguments", "Output", "Assign", "Retry", "Catch", "TimeoutSeconds",
+		"HeartbeatSeconds"},
+	"Parallel": {"Branches", "Next", "End", "Arguments", "Output", "Assign", "Retry", "Catch"},
+	"Map": {"ItemProcessor", "Iterator", "Items", "ItemSelector", "MaxConcurrency", "ToleratedFailureCount",
+		"ToleratedFailurePercentage", "ItemReader", "ItemBatcher", "ResultWriter", "Label", "Next", "End",
+		"Output", "Assign", "Retry", "Catch"},
 }
 
 // onlyFields rejects any key of m that is not allowed, sorted so the error is
@@ -128,39 +152,48 @@ func contains(list []string, s string) bool {
 	return false
 }
 
-// unsupportedStateFields are JSONata and variable features.
-var unsupportedStateFields = []string{"Assign", "Output", "Arguments", "Credentials"}
-
 func (p *defParser) parseState(name string, v any) (*state, error) {
 	m, ok := v.(map[string]any)
 	if !ok {
 		return nil, fmt.Errorf("must be an object")
 	}
 	typ, _ := m["Type"].(string)
-	switch typ {
-	case "":
+	if typ == "" {
 		return nil, fmt.Errorf("has no Type")
 	}
 	allowed, known := fieldsByType[typ]
 	if !known {
 		return nil, fmt.Errorf("has an unknown state type %q", typ)
 	}
-	for _, f := range unsupportedStateFields {
-		if _, has := m[f]; has {
-			return nil, fmt.Errorf("the %s field is not supported by stratus (JSONata and variables are out of scope)", f)
-		}
-	}
-	if err := checkQueryLanguage(m); err != nil {
+	ql, err := p.stateLanguage(m)
+	if err != nil {
 		return nil, err
+	}
+	s := &state{name: name, typ: typ, jsonata: ql == queryJSONata}
+	if s.jsonata {
+		allowed = jsonataFieldsByType[typ]
+	}
+	if _, has := m["Credentials"]; has {
+		return nil, fmt.Errorf("the Credentials field is not supported by stratus")
 	}
 	if err := onlyFields(m, "the state", append(allowed, "QueryLanguage")...); err != nil {
+		if s.jsonata {
+			err = fmt.Errorf("%w (in a JSONata state)", err)
+		}
 		return nil, err
 	}
-	s := &state{name: name, typ: typ}
-	if err := s.parseCommon(m); err != nil {
+	if s.jsonata {
+		err = s.parseJSONataCommon(m)
+	} else {
+		err = s.parseCommon(m)
+	}
+	if err != nil {
 		return nil, err
 	}
-	var err error
+	// Branches and item processors are in the language of their state.
+	outer := p.ql
+	p.ql = ql
+	defer func() { p.ql = outer }()
 	switch typ {
 	case "Pass":
 		err = s.parsePass(m)
@@ -183,11 +216,30 @@ func (p *defParser) parseState(name string, v any) (*state, error) {
 	return s, s.checkTermination(m)
 }
 
-func checkQueryLanguage(m map[string]any) error {
-	if ql, has := m["QueryLanguage"]; has && ql != "JSONPath" {
-		return fmt.Errorf("QueryLanguage %s is not supported by stratus: only JSONPath is", encodeJSON(ql))
+// queryLanguage reads a QueryLanguage field; def is the language when the
+// field is absent.
+func queryLanguage(m map[string]any, def string) (string, error) {
+	v, has := m["QueryLanguage"]
+	if !has {
+		return def, nil
 	}
-	return nil
+	if v != queryJSONPath && v != queryJSONata {
+		return "", fmt.Errorf("QueryLanguage must be JSONPath or JSONata, not %s", encodeJSON(v))
+	}
+	return v.(string), nil
+}
+
+// stateLanguage is the query language of a state: its own, or the one it
+// is in. A state of a JSONata machine cannot go back to JSONPath.
+func (p *defParser) stateLanguage(m map[string]any) (string, error) {
+	ql, err := queryLanguage(m, p.ql)
+	if err != nil {
+		return "", err
+	}
+	if ql == queryJSONPath && p.ql == queryJSONata {
+		return "", fmt.Errorf("a state cannot use JSONPath when the state machine uses JSONata")
+	}
+	return ql, nil
 }
 
 // checkTermination makes sure a state that continues has exactly one of Next
@@ -243,11 +295,12 @@ func (s *state) parseCommon(m map[string]any) error {
 		}
 	}
 	if v, has := m["Catch"]; has {
-		if s.catch, err = parseCatch(v); err != nil {
+		if s.catch, err = parseCatch(v, false); err != nil {
 			return err
 		}
 	}
-	return nil
+	s.assign, err = parseAssign(m, false)
+	return err
 }
 
 func parseOptRef(m map[string]any, key string) (optRef, error) {
@@ -292,6 +345,9 @@ func parseResultPath(m map[string]any) (resultPath, error) {
 }
 
 func (s *state) parsePass(m map[string]any) error {
+	if s.jsonata {
+		return nil
+	}
 	if v, has := m["Result"]; has {
 		s.result, s.hasResult = v, true
 	}

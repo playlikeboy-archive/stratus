@@ -49,6 +49,8 @@ type executionSnapshot struct {
 	State      string    `json:"state,omitempty"`
 	StateInput string    `json:"stateInput,omitempty"`
 	Entered    time.Time `json:"entered"`
+	// Variables are the workflow variables when the state was entered.
+	Variables string `json:"variables,omitempty"`
 }
 
 type eventSnapshot struct {
@@ -95,6 +97,9 @@ func (s *Service) Snapshot(keep func(name string) bool) ([]byte, error) {
 		}
 		if e.status == statusRunning && e.at.state != "" {
 			es.State, es.StateInput, es.Entered = e.at.state, encodeJSON(e.at.input), e.at.entered
+			if len(e.at.vars) > 0 {
+				es.Variables = encodeJSON(e.at.vars)
+			}
 		}
 		snap.Executions = append(snap.Executions, es)
 	}
@@ -108,6 +113,7 @@ type resumption struct {
 	state   string
 	input   any
 	entered time.Time
+	vars    map[string]any
 }
 
 // Restore replaces every machine and execution with those of a snapshot and
@@ -156,7 +162,7 @@ func (s *Service) Restore(data []byte, keep func(name string) bool) error {
 	s.mu.Unlock()
 	waitAll(done)
 	for _, r := range resume {
-		go r.e.runFrom(r.state, r.input, r.entered)
+		go r.e.runFrom(r.state, r.input, r.entered, r.vars)
 	}
 	return nil
 }
@@ -207,6 +213,14 @@ func (s *Service) restoreExecution(es executionSnapshot, machines map[string]*ma
 	if err != nil {
 		return nil, nil, fmt.Errorf("reading the input of its state: %w", err)
 	}
-	e.at = position{state: es.State, input: stateInput, entered: es.Entered}
-	return e, &resumption{e: e, state: es.State, input: stateInput, entered: es.Entered}, nil
+	var vars map[string]any
+	if es.Variables != "" {
+		v, err := decodeJSON(es.Variables)
+		if err != nil {
+			return nil, nil, fmt.Errorf("reading its variables: %w", err)
+		}
+		vars, _ = v.(map[string]any)
+	}
+	e.at = position{state: es.State, input: stateInput, entered: es.Entered, vars: vars}
+	return e, &resumption{e: e, state: es.State, input: stateInput, entered: es.Entered, vars: vars}, nil
 }

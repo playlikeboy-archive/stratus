@@ -236,3 +236,28 @@ func TestNestedExecutions(t *testing.T) {
 		t.Errorf("child executions = %d, %v; want 4", len(list.Executions), err)
 	}
 }
+
+func TestJSONataWorkflowWithDynamoDB(t *testing.T) {
+	srv := stratustest.Start(t, stratustest.WithManifest(integrationsManifest))
+	out := runMachine(t, sfnClient(srv), "jsonata", `{
+	  "QueryLanguage": "JSONata",
+	  "StartAt": "Save",
+	  "States": {
+	    "Save": {"Type": "Map", "Items": "{% $states.input.ids %}", "MaxConcurrency": 2,
+	      "ItemProcessor": {"StartAt": "Put", "States": {"Put": {"Type": "Task",
+	        "Resource": "arn:aws:states:::dynamodb:putItem",
+	        "Arguments": {"TableName": "counters", "Item": {"id": {"S": "{% $states.input %}"}, "hash": {"S": "{% $hash($states.input, 'MD5') %}"}}},
+	        "End": true}}},
+	      "Assign": {"saved": "{% $count($states.result) %}"}, "Output": "{% $states.input %}", "Next": "Read"},
+	    "Read": {"Type": "Task", "Resource": "arn:aws:states:::aws-sdk:dynamodb:getItem",
+	      "Arguments": {"TableName": "counters", "Key": {"id": {"S": "{% $states.input.ids[0] %}"}}},
+	      "Output": {"saved": "{% $saved %}", "hash": "{% $states.result.Item.hash.S %}"}, "End": true}
+	  }
+	}`, `{"ids":["a","b","c"]}`)
+	if out.Status != sfntypes.ExecutionStatusSucceeded {
+		t.Fatalf("status = %s (%s: %s)", out.Status, aws.ToString(out.Error), aws.ToString(out.Cause))
+	}
+	if got := aws.ToString(out.Output); got != `{"hash":"0cc175b9c0f1b6a831c399e269772661","saved":3}` {
+		t.Errorf("output = %s", got)
+	}
+}

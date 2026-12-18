@@ -65,3 +65,39 @@ func TestSDKParallelAndMap(t *testing.T) {
 		}
 	}
 }
+
+func TestSDKJSONataAndVariables(t *testing.T) {
+	e := newEnv(t)
+	arn := e.create(t, "jsonata", `{
+	  "QueryLanguage": "JSONata",
+	  "StartAt": "Count",
+	  "States": {
+	    "Count": {"Type": "Pass", "Assign": {"n": "{% $count($states.input.items) %}"}, "Next": "Send"},
+	    "Send": {"Type": "Task", "Resource": "arn:aws:states:::sqs:sendMessage",
+	      "Arguments": {"Body": "{% $join($states.input.items, ',') %}"},
+	      "Output": {"id": "{% $states.result.MessageId %}", "n": "{% $n %}"}, "End": true}
+	  }
+	}`)
+	started, err := e.client.StartExecution(t.Context(), &awssfn.StartExecutionInput{
+		StateMachineArn: aws.String(arn), Input: aws.String(`{"items":["a","b"]}`),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := e.wait(t, aws.ToString(started.ExecutionArn), types.ExecutionStatusSucceeded)
+	if got := aws.ToString(out.Output); got != `{"id":"m-1","n":2}` {
+		t.Errorf("output = %s", got)
+	}
+	if calls := e.calledWith(); len(calls) != 1 || calls[0] != `{"Body":"a,b"}` {
+		t.Errorf("calls = %v", calls)
+	}
+	found := false
+	for _, ev := range e.history(t, aws.ToString(started.ExecutionArn)) {
+		if d := ev.StateExitedEventDetails; d != nil && aws.ToString(d.Name) == "Count" {
+			found = d.AssignedVariables["n"] == "2" && d.AssignedVariablesDetails != nil
+		}
+	}
+	if !found {
+		t.Error("the history does not report the assigned variable")
+	}
+}

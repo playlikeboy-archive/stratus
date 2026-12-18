@@ -149,10 +149,12 @@ func setAt(cur any, steps []step, val any) any {
 	return out
 }
 
-// ref is a path into the state input ("$...") or the context object ("$$...").
+// ref is a path into the state input ("$..."), the context object
+// ("$$...") or a workflow variable ("$name...").
 type ref struct {
-	ctx bool
-	p   path
+	ctx     bool
+	varName string
+	p       path
 }
 
 func parseRef(raw string) (ref, error) {
@@ -160,20 +162,49 @@ func parseRef(raw string) (ref, error) {
 		p, err := parsePath(raw[1:])
 		return ref{ctx: true, p: path{raw: raw, steps: p.steps}}, err
 	}
+	if name, rest, ok := variableRef(raw); ok {
+		p, err := parsePath("$" + rest)
+		return ref{varName: name, p: path{raw: raw, steps: p.steps}}, err
+	}
 	p, err := parsePath(raw)
 	return ref{p: p}, err
 }
 
+// variableRef splits "$name.rest" into the variable name and the path in
+// it, when raw starts with a variable.
+func variableRef(raw string) (name, rest string, ok bool) {
+	if len(raw) < 2 || raw[0] != '$' || !isNameStart(raw[1]) {
+		return "", "", false
+	}
+	end := 2
+	for end < len(raw) && isNameChar(raw[end]) {
+		end++
+	}
+	return raw[1:end], raw[end:], true
+}
+
+func isNameStart(c byte) bool { return c == '_' || (c|0x20) >= 'a' && (c|0x20) <= 'z' }
+
+func isNameChar(c byte) bool { return isNameStart(c) || c >= '0' && c <= '9' }
+
 func (r ref) eval(e *env) (any, bool) {
-	if r.ctx {
+	switch {
+	case r.ctx:
 		return r.p.get(e.ctx)
+	case r.varName != "":
+		v, ok := e.vars[r.varName]
+		if !ok {
+			return nil, false
+		}
+		return r.p.get(v)
 	}
 	return r.p.get(e.input)
 }
 
-// env is what a path or an intrinsic function reads: the state input and the
-// context object.
+// env is what a path or an intrinsic function reads: the state input, the
+// context object and the workflow variables.
 type env struct {
 	input any
 	ctx   map[string]any
+	vars  map[string]any
 }
