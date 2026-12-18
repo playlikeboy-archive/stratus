@@ -29,7 +29,11 @@ func (s *Service) createBucket(w http.ResponseWriter, r *http.Request, name stri
 			return errIllegalLocation(cfg.LocationConstraint)
 		}
 	}
-	if err := s.CreateBucket(name, BucketOptions{}); err != nil {
+	opts, err := s.createBucketOptions(r.Header)
+	if err != nil {
+		return err
+	}
+	if err := s.CreateBucket(name, opts); err != nil {
 		return err
 	}
 	w.Header().Set("Location", "/"+name)
@@ -155,7 +159,13 @@ func (s *Service) putBucketVersioning(w http.ResponseWriter, r *http.Request, na
 	if cfg.Status != versioningEnabled && cfg.Status != versioningSuspended {
 		return errMalformedXML()
 	}
-	if err := s.updateBucket(name, func(b *bucket) error { b.versioning = cfg.Status; return nil }); err != nil {
+	if err := s.updateBucket(name, func(b *bucket) error {
+		if b.cfg.ObjectLock != nil && cfg.Status != versioningEnabled {
+			return errInvalidBucketState("An Object Lock configuration is present on this bucket, so the versioning state cannot be changed.")
+		}
+		b.versioning = cfg.Status
+		return nil
+	}); err != nil {
 		return err
 	}
 	w.WriteHeader(http.StatusOK)

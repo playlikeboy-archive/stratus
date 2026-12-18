@@ -27,6 +27,7 @@ type bucket struct {
 	lifecycle     []LifecycleRule // nil: no lifecycle configuration
 	notifications notificationConfiguration
 	tags          map[string]string // nil: no tag set
+	cfg           bucketConfig      // CORS, policy, ACL, object lock and the other stored configuration
 	// objects holds every version of every key, oldest first; the last one is
 	// the latest, which may be a delete marker.
 	objects    map[string][]*object
@@ -45,7 +46,9 @@ type object struct {
 	lastModified time.Time
 	meta         objectMeta
 	checksum     checksum
-	partSizes    []int64 // the part sizes of a multipart object
+	partSizes    []int64      // the part sizes of a multipart object
+	enc          encInfo      // the server-side encryption it reports; immutable
+	state        *objectState // ACL, retention and legal hold; only under the service's lock
 }
 
 // objectMeta is the metadata a client sets on an object.

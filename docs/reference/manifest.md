@@ -98,7 +98,16 @@ The queue URL is `http://<host>:4566/<account>/<name>`, with account `0000000000
 | `notifications[].queue` | string | required | a standard queue of the manifest |
 | `notifications[].events` | list | `[s3:ObjectCreated:*]` | S3 event types |
 | `notifications[].prefix`, `.suffix` | string | none | filter on the object key |
+| `cors[].allowedOrigins`, `.allowedMethods` | list | required | origins (one `*` wildcard each) and methods (`GET`, `PUT`, `POST`, `DELETE`, `HEAD`) a rule allows |
+| `cors[].allowedHeaders`, `.exposeHeaders` | list | none | request headers a preflight may list; response headers a browser may read |
+| `cors[].maxAgeSeconds`, `.id` | int, string | none | how long a browser may cache a preflight; the rule's id |
+| `policy` | JSON string or mapping | none | the bucket policy, stored and returned, not enforced |
+| `policyFile` | path | none | the policy in a JSON file, relative to the manifest; not with `policy` |
 | `persistence` | bool | the service's | see above |
+
+CORS rules are enforced (see [S3](services.md#cors)). `cors` and `policy` are set on every start,
+also on a bucket kept in `-state-dir`: a rule or a policy a test put through the API is replaced
+by the manifest's, or removed when the manifest has none.
 
 ```yaml
 s3:
@@ -109,6 +118,13 @@ s3:
         - {prefix: tmp/, expirationDays: 7}
       notifications:
         - {queue: uploads, prefix: incoming/, suffix: .zip}
+      cors:
+        - allowedOrigins: ["https://app.example.com"]
+          allowedMethods: [GET, PUT]
+          allowedHeaders: ["*"]
+          exposeHeaders: [ETag]
+          maxAgeSeconds: 3000
+      policyFile: packages-policy.json
 ```
 
 ## `dynamodb.tables[]`

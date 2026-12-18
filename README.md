@@ -38,9 +38,9 @@ all other state in memory.
 
 | Service | Covers | Not emulated |
 |---|---|---|
-| **SQS** | standard and FIFO queues, delays, visibility timeouts, long polling, message attributes, dead-letter queues, message move tasks, batch operations, retention, tags; JSON and query protocols | permissions (`AddPermission`, `RemovePermission`) |
+| **SQS** | standard and FIFO queues, delays, visibility timeouts, long polling, message attributes, dead-letter queues, message move tasks, batch operations, retention, tags, permissions (`AddPermission`, `RemovePermission`, stored not enforced); JSON and query protocols | — |
 | **Kinesis** | streams and shards, `PutRecord`/`PutRecords`, every shard iterator type with expiry (a checkpoint of an earlier stream of the name, deleted or from before a restart, is refused as `InvalidArgumentException`), `GetRecords` with `MillisBehindLatest`, retention, tags, server-side encryption settings | enhanced fan-out (`SubscribeToShard`), shard split and merge |
-| **S3** | objects, multipart uploads, versioning, range and conditional requests, all checksum algorithms, `aws-chunked` bodies, presigned URLs, lifecycle expiry, bucket and object tagging, event notifications to queues | ACLs, policies, object lock, replication |
+| **S3** | objects, multipart uploads, versioning, range and conditional requests, all checksum algorithms, `aws-chunked` bodies, presigned URLs, lifecycle expiry, bucket and object tagging, event notifications to queues, CORS (enforced), `GetObjectAttributes`, object lock (retention and legal hold enforced on deleting a version), policies, ACLs, encryption, public access block, ownership controls, website, logging, replication and other bucket configuration (stored and returned, not enforced) | `SelectObjectContent`, website endpoint, actual replication |
 | **DynamoDB** | tables, items, `Query`/`Scan`, the full expression language, local and global secondary indexes, batches, transactions, TTL | streams, `UpdateTable` |
 | **Step Functions** | Amazon States Language with `Pass`, `Task`, `Wait`, `Choice`, `Succeed`, `Fail`, `Retry`/`Catch`, task tokens; the `sqs:sendMessage` integration | `Parallel`, `Map`, `.sync` integrations, JSONata, activities |
 

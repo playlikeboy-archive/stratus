@@ -27,6 +27,9 @@ func (s *Service) createMultipartUpload(w http.ResponseWriter, r *http.Request, 
 		}
 	}
 	u := &upload{key: key, meta: metaFromHeaders(r.Header), tags: tags, algorithm: algorithm, checksumType: typ}
+	if u.enc, u.state, err = s.objectWriteHeaders(r.Header); err != nil {
+		return err
+	}
 	if err := s.createUpload(bucketName, u); err != nil {
 		return err
 	}
@@ -34,6 +37,7 @@ func (s *Service) createMultipartUpload(w http.ResponseWriter, r *http.Request, 
 		w.Header().Set("x-amz-checksum-algorithm", algorithm)
 		w.Header().Set("x-amz-checksum-type", typ)
 	}
+	setEncryptionHeaders(w.Header(), u.enc)
 	writeXML(w, initiateMultipartUploadResult{
 		XMLName: xmlName("InitiateMultipartUploadResult"), Bucket: bucketName, Key: key, UploadID: u.id,
 	})
@@ -186,6 +190,7 @@ func (s *Service) completeMultipartUpload(w http.ResponseWriter, r *http.Request
 		return err
 	}
 	setVersionHeader(w.Header(), stored)
+	setEncryptionHeaders(w.Header(), stored.enc)
 	c := stored.checksum
 	writeXML(w, completeMultipartUploadResult{
 		XMLName: xmlName("CompleteMultipartUploadResult"), Location: "/" + bucketName + "/" + key,

@@ -30,6 +30,7 @@ type bucketSnapshot struct {
 	Lifecycle     []LifecycleRule           `json:"lifecycle,omitempty"`
 	Notifications notificationConfiguration `json:"notifications"`
 	Tags          map[string]string         `json:"tags,omitempty"`
+	Config        *bucketConfig             `json:"config,omitempty"`
 	Objects       []objectSnapshot          `json:"objects"` // every version of every key, oldest first per key
 	Uploads       []uploadSnapshot          `json:"uploads,omitempty"`
 }
@@ -66,6 +67,8 @@ type objectSnapshot struct {
 	Checksum     checksumSnapshot  `json:"checksum"`
 	PartSizes    []int64           `json:"partSizes,omitempty"`
 	Tags         map[string]string `json:"tags,omitempty"`
+	Enc          *encInfo          `json:"enc,omitempty"`
+	State        *objectState      `json:"state,omitempty"`
 }
 
 type uploadSnapshot struct {
@@ -76,6 +79,8 @@ type uploadSnapshot struct {
 	Tags         map[string]string `json:"tags,omitempty"`
 	Algorithm    string            `json:"algorithm,omitempty"`
 	ChecksumType string            `json:"checksumType,omitempty"`
+	Enc          *encInfo          `json:"enc,omitempty"`
+	State        *objectState      `json:"state,omitempty"`
 	Parts        []partSnapshot    `json:"parts,omitempty"`
 }
 
@@ -108,6 +113,7 @@ func snapshotBucket(b *bucket) bucketSnapshot {
 		Name: b.name, Region: b.region, CreatedAt: b.createdAt, Versioning: b.versioning,
 		Lifecycle: b.lifecycle, Notifications: b.notifications, Tags: maps.Clone(b.tags),
 	}
+	bs.Config = &b.cfg
 	for _, key := range b.sortedKeys() {
 		for _, o := range b.objects[key] {
 			ob := objectSnapshot{
@@ -115,6 +121,7 @@ func snapshotBucket(b *bucket) bucketSnapshot {
 				LastModified: o.lastModified, Meta: snapshotMeta(o.meta), PartSizes: o.partSizes,
 				Checksum: checksumSnapshot{Algorithm: o.checksum.algorithm, Value: o.checksum.value, Type: o.checksum.typ},
 				Tags:     maps.Clone(b.objectTags[tagTarget{key: o.key, versionID: o.versionID}]),
+				Enc:      encSnapshot(o.enc), State: o.state,
 			}
 			if o.body != nil {
 				ob.Body = &blobRef{File: o.body.name(), Size: o.body.size}
@@ -124,7 +131,8 @@ func snapshotBucket(b *bucket) bucketSnapshot {
 	}
 	for _, u := range b.uploads {
 		us := uploadSnapshot{ID: u.id, Key: u.key, Initiated: u.initiated, Meta: snapshotMeta(u.meta),
-			Tags: maps.Clone(u.tags), Algorithm: u.algorithm, ChecksumType: u.checksumType}
+			Tags: maps.Clone(u.tags), Algorithm: u.algorithm, ChecksumType: u.checksumType,
+			Enc: encSnapshot(u.enc), State: u.state}
 		for _, p := range u.parts {
 			us.Parts = append(us.Parts, partSnapshot{Number: p.number, Body: blobRef{File: p.body.name(), Size: p.body.size},
 				ETag: p.etag, LastModified: p.lastModified, Checksum: p.checksum})
@@ -134,6 +142,20 @@ func snapshotBucket(b *bucket) bucketSnapshot {
 	}
 	sort.Slice(bs.Uploads, func(i, j int) bool { return bs.Uploads[i].ID < bs.Uploads[j].ID })
 	return bs
+}
+
+func encSnapshot(e encInfo) *encInfo {
+	if e == (encInfo{}) {
+		return nil
+	}
+	return &e
+}
+
+func encRestored(e *encInfo) encInfo {
+	if e == nil {
+		return encInfo{}
+	}
+	return *e
 }
 
 func snapshotMeta(m objectMeta) metaSnapshot {
@@ -184,11 +206,15 @@ func (s *Service) Restore(data []byte, keep func(name string) bool) error {
 func (s *Service) restoreBucket(bs bucketSnapshot, keep map[string]bool) *bucket {
 	b := newBucket(bs.Name, bs.Region, bs.CreatedAt)
 	b.versioning, b.lifecycle, b.notifications, b.tags = bs.Versioning, bs.Lifecycle, bs.Notifications, maps.Clone(bs.Tags)
+	if bs.Config != nil {
+		b.cfg = *bs.Config
+	}
 	for _, ob := range bs.Objects {
 		o := &object{
 			key: ob.Key, versionID: ob.VersionID, deleteMarker: ob.DeleteMarker, etag: ob.ETag,
 			lastModified: ob.LastModified, meta: restoreMeta(ob.Meta), partSizes: ob.PartSizes,
 			checksum: checksum{algorithm: ob.Checksum.Algorithm, value: ob.Checksum.Value, typ: ob.Checksum.Type},
+			enc:      encRestored(ob.Enc), state: ob.State,
 		}
 		if ob.Body != nil {
 			body, err := s.blobs.adopt(ob.Body.File, ob.Body.Size)
@@ -207,7 +233,8 @@ func (s *Service) restoreBucket(bs bucketSnapshot, keep map[string]bool) *bucket
 	}
 	for _, us := range bs.Uploads {
 		u := &upload{id: us.ID, key: us.Key, initiated: us.Initiated, meta: restoreMeta(us.Meta),
-			tags: maps.Clone(us.Tags), algorithm: us.Algorithm, checksumType: us.ChecksumType, parts: map[int]*part{}}
+			tags: maps.Clone(us.Tags), algorithm: us.Algorithm, checksumType: us.ChecksumType, parts: map[int]*part{},
+			enc: encRestored(us.Enc), state: us.State}
 		for _, ps := range us.Parts {
 			body, err := s.blobs.adopt(ps.Body.File, ps.Body.Size)
 			if err != nil {

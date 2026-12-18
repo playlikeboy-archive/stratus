@@ -28,6 +28,8 @@ type upload struct {
 	tags         map[string]string
 	algorithm    string // the checksum algorithm named at creation; empty: none
 	checksumType string // checksumFullObject or checksumComposite when algorithm is set
+	enc          encInfo
+	state        *objectState // the ACL, retention and legal hold the request named; a template
 	parts        map[int]*part
 }
 
@@ -241,7 +243,8 @@ func (s *Service) assemble(u *upload, parts []*part, objectSize int64, sent requ
 	if err != nil {
 		return nil, err
 	}
-	return &object{key: u.key, body: body, etag: multipartETag(etags), meta: u.meta, checksum: sum, partSizes: sizes}, nil
+	return &object{key: u.key, body: body, etag: multipartETag(etags), meta: u.meta, checksum: sum, partSizes: sizes,
+		enc: u.enc, state: u.state.clone()}, nil
 }
 
 // wholeObjectAlgorithm is the algorithm of the checksum computed over all the
