@@ -10,7 +10,7 @@ import (
 func TestTemplatesUseTheSharedComponents(t *testing.T) {
 	details := regexp.MustCompile(`<details[^>]*>`)
 	control := regexp.MustCompile(`<(select|textarea|input)\b[^>]*>`)
-	for _, name := range []string{"ui/page.html", "ui/resources.html", "ui/detail.html"} {
+	for _, name := range []string{"ui/page.html", "ui/resources.html", "ui/detail.html", "ui/services.html"} {
 		b, err := uiFiles.ReadFile(name)
 		if err != nil {
 			t.Fatal(err)

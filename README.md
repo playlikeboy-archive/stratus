@@ -260,14 +260,17 @@ saves at once; `POST /_stratus/reset` empties every resource, and the next save 
 
 ## Web panel
 
-Open `http://localhost:4566/_stratus/ui` in a browser. The overview shows a card per queue,
-stream, bucket, table and state machine with its counts, refreshed every 2 seconds, and creates
-resources of each kind. **Reset** returns to the manifest's state, **Expire TTL** deletes expired
+Open `http://localhost:4566/_stratus/ui` in a browser. The overview groups a card per resource by
+service: queues, topics, event buses, schedule groups, streams, tables, buckets, functions, state
+machines, secrets, parameter paths and IAM identities, each with its counts, refreshed every 2
+seconds. A button per service shows or hides its section (the choice is kept in the browser;
+Alt-click shows that service alone), and a field filters the cards by name. Resources of each kind
+can be created from it. **Reset** returns to the manifest's state, **Expire TTL** deletes expired
 DynamoDB items.
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="assets/screenshots/panel-overview-light.png">
-  <img src="assets/screenshots/panel-overview-dark.png" alt="The overview of the web panel: a card per queue, stream, bucket, table and state machine with its counts">
+  <img src="assets/screenshots/panel-overview-dark.png" alt="The overview of the web panel: cards grouped by service, with a button per service to show or hide it and a filter by name">
 </picture>
 
 A resource's name opens its page: its settings, a search suited to the service, its operations and
@@ -276,13 +279,27 @@ its data, refreshed every 3 seconds (not while you edit it).
 | Resource | Settings | Search | Change |
 |---|---|---|---|
 | Queue | attributes, dead-letter queue and its sources | text in bodies and attributes | send; edit (a new message replaces the old: SQS cannot change one); delete; purge; redrive a DLQ to its source |
-| Stream | ARN, mode, retention, shards with hash ranges and record counts | partition key, shard, text in the decoded data | put a record (records cannot be changed or deleted) |
-| Bucket | versioning, lifecycle rules, notifications | key prefix and text | upload a file or store text; edit a text object; delete; empty |
-| Table | key schema, indexes, TTL, item count and size | partition key value, in the table or an index; text | put, edit and delete items as DynamoDB JSON |
-| State machine | ARN, type, role, definition | execution status and name | start an execution; stop a running one |
+| Topic (SNS) | attributes, access and delivery policies, tags | subscription protocol or endpoint | publish (subject, body, attributes, FIFO group); subscribe a queue, an HTTP(S) endpoint or a Lambda function, with raw delivery and a filter policy; unsubscribe |
+| Event bus (EventBridge) | ARN, policy, rules with their pattern or schedule, state and targets | rule name, state | put a test event and see which rules matched; create a rule; enable or disable it; add and remove targets; fire a scheduled rule now (default bus) |
+| Schedule group (Scheduler) | ARN, state, schedules with expression, time zone, target and state | schedule name, state | create a schedule with an SQS, SNS, Step Functions or Lambda target and its input; enable or disable it; delete it |
+| Stream (Kinesis) | ARN, mode, retention, shards with hash ranges, record counts and lineage (parents, closed) | partition key, shard, text in the decoded data | put a record (records cannot be changed or deleted); register and deregister consumers, which the page lists |
+| Table (DynamoDB) | key schema, indexes, TTL, item count and size, stream status and view type, tags | partition key value, in the table or an index; text | put, edit and delete items as DynamoDB JSON; the stream's latest records, with old and new images |
+| Bucket (S3) | versioning, lifecycle rules, notifications, tags, object lock, ACL; CORS rules, policy and other stored configuration (read-only) | key prefix and text | upload a file or store text; edit a text object; delete; empty |
+| Function (Lambda) | runtime, how it runs (endpoint or native), handler, timeout, environment, versions, aliases | event source mappings by state and source | invoke with a JSON payload and see the result, function error and log tail; publish a version; create or move an alias; enable, disable or delete an event source mapping, with its state and last result |
+| State machine (Step Functions) | ARN, type, role, definition | execution status and name | start an execution of the latest definition, a version or an alias; stop a running one; publish versions; create, move (with a weighted second version) and delete aliases |
+| Secret (Secrets Manager) | description, encryption key, rotation, tags, versions and their stages | version or stage | reveal the current value or a version's, only on request; store a new value; schedule deletion; restore |
+| Parameters (SSM), by top-level path | type, version, labels and history of each parameter | path prefix, name | put a parameter or a new version; delete; reveal a SecureString value, only on request |
+| Role, user, group (IAM) | ARN, trust policy, attached and inline policies as indented JSON, groups or members, access keys (never their secrets), tags | policy name | attach and detach managed policies |
+| Managed policy (IAM) | document of each version, what it is attached to | version or document text | store a new default version |
 
 Every resource can also be deleted from its page. Changes go through the emulator's own AWS API,
-so they are validated and have their usual effects, such as S3 notifications to queues.
+so they are validated and have their usual effects, such as S3 notifications to queues, a
+published message reaching its subscribed queues, or an event reaching a rule's targets. IAM is shown
+as it is stored: stratus never evaluates a policy.
+
+**Secret values stay hidden.** A secret's value and a SecureString parameter's value never appear
+on the overview or in a refreshed part of a page: they are fetched only when you open their
+**Reveal**, and shown there alone.
 
 **Kinesis data is decoded.** A record aggregated by the Kinesis Producer Library is split into its
 user records, each with its partition key; gzip and zlib payloads are decompressed (up to 1 MiB)

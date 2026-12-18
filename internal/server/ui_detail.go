@@ -43,18 +43,37 @@ type detailPage struct {
 	Bucket   *s3.BucketInfo
 	Table    *dynamodb.TableInfo
 	Machine  *sfn.MachineInfo
-	Shards   []string // a stream's shard ids, for the shard filter
-	Indexes  []string // a table's index names, for the index filter
-	Messages []sqs.PeekedMessage
-	Records  []recordRow
-	Objects  []s3.ObjectView
-	Object   *objectPreview
-	Items    []string
-	Runs     []sfn.ExecutionView
+	Topic    *topicInfo
+	Function *functionInfo
+	Bus      *busInfo
+	Group    *groupInfo
+	Secret   *secretInfo
+	Path     *pathInfo
+	Entity   *entityInfo
+	Policy   *policyInfo
+
+	TableExtra   *tableExtra
+	Consumers    []consumerRow
+	MachineExtra *machineExtra
+	BucketConfig *s3.BucketConfigView
+	Shards       []string // a stream's shard ids, for the shard filter
+	Indexes      []string // a table's index names, for the index filter
+	Messages     []sqs.PeekedMessage
+	Records      []recordRow
+	Objects      []s3.ObjectView
+	Object       *objectPreview
+	Items        []string
+	Runs         []sfn.ExecutionView
 
 	// A table's key in DynamoDB JSON with empty values, to start the put and
 	// delete forms from.
 	ItemTemplate, KeyTemplate string
+}
+
+// Deletable tells whether the page offers to delete its resource: the
+// default bus and schedule group cannot be deleted.
+func (p *detailPage) Deletable() bool {
+	return !(p.Bus != nil && p.Bus.Default) && !(p.Group != nil && p.Group.Default)
 }
 
 // filters are a detail page's search fields, read from the query of a look
@@ -107,6 +126,7 @@ func (s *Server) registerUIDetails() {
 	s.control.HandleFunc("GET /_stratus/ui/s3/{name}/object", s.uiDetail("object", "S3", s.loadObject))
 	s.control.HandleFunc("GET /_stratus/ui/s3/{name}/download", s.handleUIDownload)
 	s.registerUIOperations()
+	s.registerUIExtras()
 	s.registerUIResources()
 }
 
@@ -118,7 +138,7 @@ func (s *Server) newDetail(kind, service string, r *http.Request) *detailPage {
 	return &detailPage{
 		Kind: kind, Service: service, Name: r.PathValue("name"),
 		Region: s.identity.Region, Account: s.identity.Account,
-		At: time.Now().Format("15:04:05"), Self: r.URL.Path, F: filtersOf(r),
+		At: time.Now().Format("15:04:05"), Self: r.URL.EscapedPath(), F: filtersOf(r),
 	}
 }
 
@@ -184,6 +204,7 @@ func (s *Server) loadStream(p *detailPage, _ *http.Request) error {
 		return err
 	}
 	p.Stream = &info
+	s.loadStreamExtra(p)
 	for _, sh := range info.Shards {
 		p.Shards = append(p.Shards, sh.ID)
 	}
@@ -230,6 +251,7 @@ func (s *Server) loadBucket(p *detailPage, _ *http.Request) error {
 		return err
 	}
 	p.Bucket = &info
+	s.loadBucketExtra(p)
 	objs, more, err := s.targets.S3.ListObjectViews(p.Name, p.F.Prefix, p.F.Q, maxShownObjects)
 	p.Objects = objs
 	p.Summary = fmt.Sprintf("%d objects", len(objs))
@@ -273,6 +295,7 @@ func (s *Server) loadTable(p *detailPage, _ *http.Request) error {
 		return err
 	}
 	p.Table = &info
+	s.loadTableExtra(p)
 	for _, idx := range append(slices.Clone(info.Spec.LocalIndexes), info.Spec.GlobalIndexes...) {
 		p.Indexes = append(p.Indexes, idx.Name)
 	}
@@ -290,6 +313,7 @@ func (s *Server) loadMachine(p *detailPage, _ *http.Request) error {
 		return err
 	}
 	p.Machine, p.Runs = &info, runs
+	s.loadMachineExtra(p)
 	p.Summary = shown(len(runs), matched, "execution", "executions")
 	return nil
 }
