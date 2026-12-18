@@ -25,7 +25,7 @@ import (
 )
 
 // DefaultImage is the stratus release this module is tested with.
-const DefaultImage = "stratusemulator/stratus:0.1.0"
+const DefaultImage = "stratusemulator/stratus:0.4.0"
 
 const (
 	port         = "4566/tcp"
