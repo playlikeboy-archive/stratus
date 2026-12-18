@@ -467,3 +467,75 @@ provides it.
   restore the subscription.
 - Filter policies are checked for their syntax and for the limit of 150 combinations; the limits on
   the number of keys and of policies per account are not applied.
+
+## Lambda
+
+REST-JSON protocol. See [Lambda functions](../guides/lambda.md) for how code runs.
+
+`AddPermission` · `CreateAlias` · `CreateEventSourceMapping` · `CreateFunction` ·
+`CreateFunctionUrlConfig` · `DeleteAlias` · `DeleteEventSourceMapping` · `DeleteFunction` ·
+`DeleteFunctionConcurrency` · `DeleteFunctionEventInvokeConfig` · `DeleteFunctionUrlConfig` ·
+`GetAccountSettings` · `GetAlias` · `GetEventSourceMapping` · `GetFunction` ·
+`GetFunctionConcurrency` · `GetFunctionConfiguration` · `GetFunctionEventInvokeConfig` ·
+`GetFunctionUrlConfig` · `GetPolicy` · `Invoke` · `InvokeAsync` · `ListAliases` ·
+`ListEventSourceMappings` · `ListFunctionEventInvokeConfigs` · `ListFunctionUrlConfigs` ·
+`ListFunctions` · `ListTags` · `ListVersionsByFunction` · `PublishVersion` ·
+`PutFunctionConcurrency` · `PutFunctionEventInvokeConfig` · `RemovePermission` · `TagResource` ·
+`UntagResource` · `UpdateAlias` · `UpdateEventSourceMapping` · `UpdateFunctionCode` ·
+`UpdateFunctionConfiguration` · `UpdateFunctionEventInvokeConfig` · `UpdateFunctionUrlConfig`
+
+**Covers:** functions with zip code (`ZipFile`, or `S3Bucket`/`S3Key`/`S3ObjectVersion` from the
+emulator's S3) or an `ImageUri`, `CodeSha256`, `CodeSize`, `RevisionId` and its preconditions,
+environment, timeout, memory, handler, role, architectures; `State: Active` and
+`LastUpdateStatus: Successful` at once; versions (`PublishVersion`, unchanged code and
+configuration giving the latest version again) and aliases with weighted routing; qualifiers by
+version, alias, `name:qualifier` and full or partial ARNs; `Invoke` with `RequestResponse`,
+`Event` and `DryRun`, `LogType: Tail`, `ClientContext`, payload size limits and
+`X-Amz-Executed-Version`; asynchronous invocations retried by `MaximumRetryAttempts` (default 2)
+and `MaximumEventAgeInSeconds`, with `OnSuccess`/`OnFailure` destinations to SQS, SNS and Lambda
+and a dead-letter queue (`DeadLetterConfig`, SQS or SNS), in the record formats Lambda uses;
+reserved concurrency (invocations beyond it are throttled with `TooManyRequestsException`); event
+source mappings for SQS (standard and FIFO, batch size, batching window,
+`ReportBatchItemFailures`, deletion of handled messages, failed ones left to the queue's redrive
+policy), Kinesis and DynamoDB streams (`TRIM_HORIZON`, `LATEST`, `AT_TIMESTAMP` for Kinesis,
+ordering per shard, children after their parents after a reshard, retry until success,
+`MaximumRetryAttempts`, `MaximumRecordAgeInSeconds`, `BisectBatchOnFunctionError`,
+`ReportBatchItemFailures`, on-failure destinations to SQS and SNS), with the events Lambda sends
+and `Enabled`/`Disabled`; SNS subscriptions with the `lambda` protocol; S3
+`LambdaFunctionConfigurations`; the Step Functions `arn:aws:states:::lambda:invoke` integration
+(also `.waitForTaskToken`) and function ARNs as a `Task` `Resource`; function URLs served under
+`/_stratus/lambda/url/<function>/` with the payload format 2.0; `GetFunction`'s `Code.Location`,
+a URL on the emulator that serves the zip. Permissions (`AddPermission`, `GetPolicy`), event
+invoke configurations, tags, account settings and function URL settings (`AuthType`, CORS) are
+stored and returned.
+
+**Not emulated:** built-in language runtimes: a function runs only behind an endpoint or as a
+native `provided.*` bootstrap, and invoking any other one fails with `InvalidRuntimeException`;
+layers (accepted and returned, not added to the code); `InvokeWithResponseStream`; code signing;
+provisioned concurrency; SnapStart; recursive loop detection; VPC configuration, file systems and
+X-Ray (stored); event sources other than SQS, Kinesis and DynamoDB streams (Kafka, MQ, DocumentDB);
+`FilterCriteria`, `ScalingConfig`, tumbling windows and `ParallelizationFactor` (stored, not
+applied); Kinesis enhanced fan-out consumers as event sources; tags on event source mappings;
+EventBridge and S3 destinations (stored, a record for them is logged and dropped).
+
+**Differences from Lambda:**
+
+- `InvalidRuntimeException` answers with status 400, not 502, so SDKs do not retry it.
+- Functions are `Active` at once and mappings `Enabled` at once; there is no `Pending`, `Creating`
+  or `Enabling` state.
+- Asynchronous retries wait 1 and 2 seconds, not about one and two minutes, and the queue of
+  asynchronous events is not kept across restarts.
+- An endpoint function's error is recognised by `X-Amz-Function-Error` or by an answer that is
+  exactly an error document (`errorType` and `errorMessage`, and optionally `stackTrace`,
+  `requestId`, `cause`). An endpoint that cannot be reached, or that answers with a status other
+  than 200, gives the function errors `Stratus.EndpointUnreachable` and `Stratus.EndpointError`.
+- An endpoint function's environment, memory and handler are not passed to its endpoint: they are
+  the container's.
+- A native `bootstrap` without the executable bit is made executable. Native processes get the
+  dummy credentials `stratus`/`stratus`, and their output goes to stratus's log, not to CloudWatch
+  Logs.
+- Deleting a function deletes its event source mappings; Lambda keeps them.
+- An SQS mapping reads one batch at a time; Lambda scales to several pollers.
+- The DynamoDB on-failure record names its shard `stream`, as the emulated stream has one shard.
+- Weighted alias routing picks a version at random for each invocation.
+- Permissions and function URL authentication are not enforced.
