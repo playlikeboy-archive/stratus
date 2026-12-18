@@ -11,6 +11,7 @@ stratus [flags]
 | `-region` | `eu-central-1` | region of every resource |
 | `-account` | `000000000000` | account id of every resource |
 | `-ttl-interval` | `0` (off) | how often to delete expired DynamoDB items in the background, for example `1m` |
+| `-schedule-interval` | `0` (off) | how often to fire the EventBridge scheduled rules whose time has come, for example `10s`; off, they fire only on `POST /_stratus/fire-schedules` |
 | `-data-dir` | user cache dir, else `/var/tmp` | existing directory under which S3 object bytes are kept, in a directory removed on exit |
 | `-state-dir` | none | directory to keep data in across restarts, S3 object bytes included; the manifest's `persistence` says which resources. *Since 0.2.0* |
 | `-state-interval` | `10s` | how often to save the state to `-state-dir`, besides on exit. *Since 0.2.0* |

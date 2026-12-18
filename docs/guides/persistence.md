@@ -34,6 +34,7 @@ That is all. Unless the manifest says otherwise, every resource now keeps its da
 | DynamoDB | tables, items, the TTL attribute, tags, settings changed by `UpdateTable`, streams and their records |
 | Step Functions | state machines and executions; a running execution resumes where it was |
 | SNS | topics, their subscriptions (pending ones included), tags, FIFO deduplication and sequence numbers |
+| EventBridge | buses with their policies and tags, rules with their targets, and when each scheduled rule fires next |
 
 stratus saves every `-state-interval` (10 s) and on exit. `docker stop` sends SIGTERM, so a
 clean stop loses nothing, and a crash loses at most the last interval. `POST /_stratus/save`
