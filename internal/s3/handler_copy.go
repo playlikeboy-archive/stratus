@@ -94,6 +94,9 @@ func (s *Service) copyObject(w http.ResponseWriter, r *http.Request, bucketName,
 	if err != nil {
 		return err
 	}
+	if obj.enc, obj.state, err = s.objectWriteHeaders(r.Header); err != nil {
+		return err
+	}
 	cond, err := writeConditionOf(r.Header)
 	if err != nil {
 		return err
@@ -114,6 +117,7 @@ func (s *Service) copyObject(w http.ResponseWriter, r *http.Request, bucketName,
 		return err
 	}
 	setVersionHeader(w.Header(), stored)
+	setEncryptionHeaders(w.Header(), stored.enc)
 	if src.versionID != "" {
 		w.Header().Set("x-amz-copy-source-version-id", src.versionID)
 	}

@@ -49,6 +49,8 @@ var operations = map[string]operation{
 	"StartMessageMoveTask":         op((*Service).startMessageMoveTask),
 	"ListMessageMoveTasks":         op((*Service).listMessageMoveTasks),
 	"CancelMessageMoveTask":        op((*Service).cancelMessageMoveTask),
+	"AddPermission":                op((*Service).addPermission),
+	"RemovePermission":             op((*Service).removePermission),
 }
 
 // op adapts a typed operation: it decodes the request body into In.

@@ -40,6 +40,15 @@ type BucketOptions struct {
 	Lifecycle []LifecycleRule
 	// Notifications are the queues told about object events.
 	Notifications []QueueNotification
+	// CORS is the bucket's CORS configuration, enforced on requests that carry an Origin.
+	CORS []CORSRule
+	// Policy is the bucket policy as JSON; it is stored and returned, never evaluated.
+	Policy string
+
+	// objectLock, acl and ownership come from the headers of CreateBucket.
+	objectLock bool
+	acl        *aclPolicy
+	ownership  string
 }
 
 // LifecycleRule is one lifecycle rule. A rule applies to the keys under
@@ -118,6 +127,9 @@ func (s *Service) CreateBucket(name string, opts BucketOptions) error {
 	if err := validateLifecycle(opts.Lifecycle); err != nil {
 		return err
 	}
+	if err := validateBucketConfig(opts); err != nil {
+		return err
+	}
 	notifications, err := notificationsFromQueues(opts.Notifications)
 	if err != nil {
 		return err
@@ -133,6 +145,16 @@ func (s *Service) CreateBucket(name string, opts BucketOptions) error {
 	}
 	b.lifecycle = slices.Clone(opts.Lifecycle)
 	b.notifications = notifications
+	b.cfg.CORS = slices.Clone(opts.CORS)
+	b.cfg.Policy = opts.Policy
+	b.cfg.ACL = opts.acl
+	if opts.ownership != "" {
+		b.cfg.setRaw("ownershipControls", ownershipDocument(opts.ownership))
+	}
+	if opts.objectLock {
+		b.versioning = versioningEnabled
+		b.cfg.ObjectLock = &objectLockConfig{}
+	}
 	s.buckets[name] = b
 	return nil
 }

@@ -65,6 +65,12 @@ type Bucket struct {
 	Versioning    bool                 `yaml:"versioning"`
 	Lifecycle     []BucketExpiration   `yaml:"lifecycle"`
 	Notifications []BucketNotification `yaml:"notifications"`
+	// CORS is the bucket's CORS configuration, enforced.
+	CORS []BucketCORS `yaml:"cors"`
+	// Policy is the bucket policy, as a JSON string or a mapping; PolicyFile
+	// names a JSON file relative to the manifest instead. Stored, not enforced.
+	Policy     BucketPolicy `yaml:"policy"`
+	PolicyFile string       `yaml:"policyFile"`
 }
 
 // BucketExpiration expires the objects under Prefix after ExpirationDays.
@@ -156,6 +162,9 @@ func Load(path string) (Manifest, error) {
 		return Manifest{}, fmt.Errorf("manifest %s: %w", path, err)
 	}
 	if err := m.readDefinitionFiles(filepath.Dir(path)); err != nil {
+		return Manifest{}, fmt.Errorf("manifest %s: %w", path, err)
+	}
+	if err := m.readPolicyFiles(filepath.Dir(path)); err != nil {
 		return Manifest{}, fmt.Errorf("manifest %s: %w", path, err)
 	}
 	return m, nil
@@ -250,6 +259,9 @@ func (m Manifest) validate() error {
 				return fmt.Errorf("s3.buckets: %q notifies the FIFO queue %q; S3 delivers only to standard queues", b.Name, n.Queue)
 			}
 		}
+	}
+	if err := m.validateBucketConfig(); err != nil {
+		return err
 	}
 	if err := m.DynamoDB.validate(); err != nil {
 		return err
@@ -385,7 +397,7 @@ func (q Queue) attributes() map[string]string {
 }
 
 func (b Bucket) options(identity awsapi.Identity) s3.BucketOptions {
-	opts := s3.BucketOptions{Versioning: b.Versioning}
+	opts := s3.BucketOptions{Versioning: b.Versioning, CORS: b.corsRules(), Policy: string(b.Policy)}
 	for _, rule := range b.Lifecycle {
 		opts.Lifecycle = append(opts.Lifecycle, s3.LifecycleRule{Prefix: rule.Prefix, ExpirationDays: rule.ExpirationDays})
 	}

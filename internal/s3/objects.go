@@ -57,6 +57,9 @@ func etagMatches(list, etag string) bool {
 type eventSource struct {
 	requestID string
 	sourceIP  string
+	// bypassGovernance is x-amz-bypass-governance-retention: true, which lets
+	// a delete of a version under governance retention through.
+	bypassGovernance bool
 }
 
 // store makes obj, which the caller built and nobody else references, the
@@ -82,6 +85,9 @@ func (s *Service) commitWithTags(bucketName string, obj *object, cond writeCondi
 	b, err := s.bucketOf(bucketName)
 	if err == nil {
 		err = cond.check(b.current(obj.key))
+	}
+	if err == nil {
+		err = s.finishWrite(b, obj)
 	}
 	if err == nil {
 		err = claim(b)
@@ -143,6 +149,14 @@ func (s *Service) deleteObject(bucketName, key, wireVersionID string, src eventS
 	if err != nil {
 		s.mu.Unlock()
 		return deleteResult{}, err
+	}
+	if wireVersionID != "" {
+		if o := b.version(key, wireVersionID); o != nil {
+			if err := s.checkDeleteVersion(o, src.bypassGovernance); err != nil {
+				s.mu.Unlock()
+				return deleteResult{}, err
+			}
+		}
 	}
 	res, deliveries := s.deleteLocked(b, key, wireVersionID, s.clock.Now(), src)
 	s.mu.Unlock()

@@ -39,6 +39,9 @@ func (s *Service) putObject(w http.ResponseWriter, r *http.Request, bucketName, 
 		return err
 	}
 	obj := &object{key: key, body: body, etag: etagOf(p.data), meta: metaFromHeaders(r.Header), checksum: sum}
+	if obj.enc, obj.state, err = s.objectWriteHeaders(r.Header); err != nil {
+		return err
+	}
 	stored, err := s.commitWithTags(bucketName, obj, cond, eventPut, sourceOf(w, r),
 		func(*bucket) error { return nil },
 		func(*bucket) map[string]string { return tags })
@@ -49,6 +52,7 @@ func (s *Service) putObject(w http.ResponseWriter, r *http.Request, bucketName, 
 	h.Set("ETag", stored.etag)
 	setVersionHeader(h, stored)
 	setChecksumHeaders(h, stored.checksum)
+	setEncryptionHeaders(h, stored.enc)
 	w.WriteHeader(http.StatusOK)
 	return nil
 }
@@ -124,6 +128,7 @@ func (s *Service) getObject(w http.ResponseWriter, r *http.Request, bucketName, 
 	}); tagCount > 0 {
 		h.Set("x-amz-tagging-count", strconv.Itoa(tagCount))
 	}
+	s.lockHeaders(h, bucketName, o)
 	applyOverrides(h, q)
 	off, n, status := int64(0), o.size(), http.StatusOK
 	if partial {
@@ -190,6 +195,7 @@ func writeObjectHeaders(h http.Header, o *object, withChecksum bool) {
 		h["X-Amz-Meta-"+k] = []string{v}
 	}
 	setVersionHeader(h, o)
+	setEncryptionHeaders(h, o.enc)
 	if o.partSizes != nil {
 		h.Set("x-amz-mp-parts-count", strconv.Itoa(len(o.partSizes)))
 	}
