@@ -224,12 +224,15 @@ it ignores a TTL attribute that is not a number, and one more than five years in
 
 ## Step Functions
 
-`CreateActivity` · `CreateStateMachine` · `DeleteActivity` · `DeleteStateMachine` ·
-`DescribeActivity` · `DescribeExecution` · `DescribeStateMachine` · `GetActivityTask` ·
-`GetExecutionHistory` · `ListActivities` · `ListExecutions` · `ListStateMachines` ·
-`ListTagsForResource` · `SendTaskFailure` · `SendTaskHeartbeat` · `SendTaskSuccess` ·
-`StartExecution` · `StartSyncExecution` · `StopExecution` · `TagResource` · `UntagResource` ·
-`UpdateStateMachine` · `ValidateStateMachineDefinition`
+`CreateActivity` · `CreateStateMachine` · `CreateStateMachineAlias` · `DeleteActivity` ·
+`DeleteStateMachine` · `DeleteStateMachineAlias` · `DeleteStateMachineVersion` ·
+`DescribeActivity` · `DescribeExecution` · `DescribeStateMachine` · `DescribeStateMachineAlias` ·
+`GetActivityTask` · `GetExecutionHistory` · `ListActivities` · `ListExecutions` ·
+`ListStateMachineAliases` · `ListStateMachineVersions` · `ListStateMachines` ·
+`ListTagsForResource` · `PublishStateMachineVersion` · `SendTaskFailure` · `SendTaskHeartbeat` ·
+`SendTaskSuccess` · `StartExecution` · `StartSyncExecution` · `StopExecution` · `TagResource` ·
+`UntagResource` · `UpdateStateMachine` · `UpdateStateMachineAlias` ·
+`ValidateStateMachineDefinition`
 
 **Covers:** Amazon States Language with `Pass`, `Task`, `Wait`, `Choice`, `Parallel`, `Map`,
 `Succeed` and `Fail`; `InputPath`, `Parameters`, `ResultSelector`, `ResultPath`, `OutputPath`;
@@ -241,7 +244,14 @@ every intrinsic function (`States.Format`, `StringToJson`, `JsonToString`, `Arra
 (`Assign` with JSONPath or JSONata, `$name` in paths and expressions, `$states.input`, `.result`,
 `.errorOutput`, `.context`); `Retry` and `Catch`; timeouts and heartbeats; task tokens
 (`.waitForTaskToken`); activities and their workers; tags on state machines and activities;
-`StartSyncExecution` for `EXPRESS` machines. Every execution event is recorded, including
+`StartSyncExecution` for `EXPRESS` machines; versions (`PublishStateMachineVersion`, `publish` and
+`versionDescription` on `CreateStateMachine` and `UpdateStateMachine`, `revisionId` checks,
+version ARNs `…:stateMachine:name:N` in `DescribeStateMachine`, `StartExecution`,
+`StartSyncExecution`, `ListExecutions` and nested `startExecution` tasks) and aliases (`…:name:alias`,
+routing to one or two versions by weight, a version an alias routes to cannot be deleted, 1000
+versions and 100 aliases per machine); `DescribeExecution`, `ListExecutions` and the
+`ExecutionStarted` event report the version and alias an execution started from. Versions and
+aliases are kept with `-state-dir` and dropped by a reset. Every execution event is recorded, including
 `ParallelState*`, `MapState*`, `MapIteration*`, `Activity*` and the assigned variables of
 `*StateExited`. `CreateStateMachine` refuses an invalid definition with `InvalidDefinition`, and
 `ValidateStateMachineDefinition` reports the same problem as its one diagnostic.
@@ -271,8 +281,7 @@ JSONata is evaluated by [gnata](https://github.com/recolabs/gnata) (JSONata 2.x,
 Functions' own functions `$partition`, `$range`, `$hash`, `$random`, `$uuid` and `$parse`; `$eval`
 is refused, as in Step Functions.
 
-**Not emulated:** versions and aliases (`PublishStateMachineVersion`, `*StateMachineAlias`,
-`ListStateMachineVersions`), `ItemReader` and `ResultWriter` (a definition with either is
+**Not emulated:** `ItemReader` and `ResultWriter` (a definition with either is
 refused), map runs (`DescribeMapRun`, `ListMapRuns`, `UpdateMapRun`), `RedriveExecution`,
 `TestState`, `DescribeStateMachineForExecution`, `Credentials` on a Task, integrations with
 services stratus does not emulate, and `aws-sdk:s3` actions not listed above.
@@ -296,6 +305,17 @@ services stratus does not emulate, and `aws-sdk:s3` actions not listed above.
 - `aws-sdk:` results have no `SdkHttpMetadata` or `SdkResponseMetadata`; an unknown action fails
   when the task runs, not when the machine is created.
 - A task on an activity that does not exist fails with `States.ActivityDoesNotExist`.
+- A state machine gets a new `revisionId` only when an update changes its definition or role; a
+  machine never updated has none (`PublishStateMachineVersion` takes `INITIAL` for it). Logging,
+  tracing and encryption settings are not stored, so they are not part of a revision.
+- `UpdateStateMachine` with a version or alias ARN, `DescribeStateMachine` with an alias ARN, and
+  `PublishStateMachineVersion` or `ListStateMachineVersions` with a qualified ARN fail with
+  `InvalidArn`. `ListStateMachineVersions` of a missing machine fails with
+  `StateMachineDoesNotExist`; `DeleteStateMachineAlias` of a missing alias with `ResourceNotFound`.
+- `DescribeExecution`'s `stateMachineArn` is the unqualified ARN for every execution, and the
+  context object's `$$.StateMachine.Id` too; the version and alias are in
+  `stateMachineVersionArn` and `stateMachineAliasArn`.
+- An alias change applies to the very next `StartExecution`, not within a few seconds.
 
 ## Secrets Manager
 

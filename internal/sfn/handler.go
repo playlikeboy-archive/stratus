@@ -49,6 +49,15 @@ var operations = map[string]operation{
 	"ListTagsForResource":            op((*Service).opListTagsForResource),
 	"StartSyncExecution":             opCtx((*Service).opStartSyncExecution),
 	"ValidateStateMachineDefinition": op((*Service).opValidateDefinition),
+
+	"PublishStateMachineVersion": op((*Service).opPublishStateMachineVersion),
+	"ListStateMachineVersions":   op((*Service).opListStateMachineVersions),
+	"DeleteStateMachineVersion":  op((*Service).opDeleteStateMachineVersion),
+	"CreateStateMachineAlias":    op((*Service).opCreateStateMachineAlias),
+	"DescribeStateMachineAlias":  op((*Service).opDescribeStateMachineAlias),
+	"UpdateStateMachineAlias":    op((*Service).opUpdateStateMachineAlias),
+	"DeleteStateMachineAlias":    op((*Service).opDeleteStateMachineAlias),
+	"ListStateMachineAliases":    op((*Service).opListStateMachineAliases),
 }
 
 // op adapts a typed operation: it decodes the request body into In.
@@ -136,11 +145,17 @@ type createStateMachineInput struct {
 	RoleArn    string //nolint:revive // the wire name
 	Type       string
 	Tags       []tag
+
+	Publish            bool
+	VersionDescription *string
 }
 
 func (s *Service) opCreateStateMachine(in createStateMachineInput) (any, error) {
 	if in.Name == "" || in.Definition == "" {
 		return nil, apiError("MissingRequiredParameter", "name and definition are required.")
+	}
+	if err := checkVersionDescription(in.Publish, in.VersionDescription); err != nil {
+		return nil, err
 	}
 	opts := []CreateOption{WithRoleARN(in.RoleArn), withTags(in.Tags)}
 	if in.Type != "" {
@@ -153,24 +168,45 @@ func (s *Service) opCreateStateMachine(in createStateMachineInput) (any, error) 
 	if err != nil {
 		return nil, err
 	}
-	return map[string]any{"stateMachineArn": m.arn, "creationDate": epoch(m.created)}, nil
+	out := map[string]any{"stateMachineArn": m.arn, "creationDate": epoch(m.created)}
+	if in.Publish {
+		v, err := s.publishVersion(m.arn, "", deref(in.VersionDescription))
+		if err != nil {
+			return nil, err
+		}
+		out["stateMachineVersionArn"] = s.versionARN(v.name, v.version)
+	}
+	return out, nil
 }
 
 type updateStateMachineInput struct {
 	StateMachineArn string //nolint:revive // the wire name
 	Definition      string
 	RoleArn         string //nolint:revive // the wire name
+
+	Publish            bool
+	VersionDescription *string
 }
 
 func (s *Service) opUpdateStateMachine(in updateStateMachineInput) (any, error) {
 	if in.Definition == "" && in.RoleArn == "" {
 		return nil, apiError("MissingRequiredParameter", "Either the definition or the role ARN must be specified.")
 	}
-	at, err := s.updateStateMachine(in.StateMachineArn, in.Definition, in.RoleArn)
+	if err := checkVersionDescription(in.Publish, in.VersionDescription); err != nil {
+		return nil, err
+	}
+	m, v, err := s.updateMachine(in.StateMachineArn, in.Definition, in.RoleArn, in.Publish, deref(in.VersionDescription))
 	if err != nil {
 		return nil, err
 	}
-	return map[string]any{"updateDate": epoch(at)}, nil
+	out := map[string]any{"updateDate": epoch(m.updated)}
+	if m.revision != "" {
+		out["revisionId"] = m.revision
+	}
+	if v != nil {
+		out["stateMachineVersionArn"] = s.versionARN(v.name, v.version)
+	}
+	return out, nil
 }
 
 type machineInput struct {
@@ -178,7 +214,7 @@ type machineInput struct {
 }
 
 func (s *Service) opDescribeStateMachine(in machineInput) (any, error) {
-	m, err := s.describeMachine(in.StateMachineArn)
+	m, err := s.describeTarget(in.StateMachineArn)
 	if err != nil {
 		return nil, err
 	}
@@ -186,12 +222,14 @@ func (s *Service) opDescribeStateMachine(in machineInput) (any, error) {
 	if role == "" {
 		role = s.identity.ARN("iam", "role/stratus")
 	}
-	return map[string]any{
+	out := map[string]any{
 		"stateMachineArn": m.arn, "name": m.name, "status": "ACTIVE", "definition": m.definition,
 		"roleArn": role, "type": m.typ, "creationDate": epoch(m.created),
 		"loggingConfiguration": map[string]any{"level": "OFF", "includeExecutionData": false},
 		"tracingConfiguration": map[string]any{"enabled": false},
-	}, nil
+	}
+	describeVersion(out, m)
+	return out, nil
 }
 
 type listInput struct {
@@ -289,6 +327,12 @@ func summary(v execView) map[string]any {
 	}
 	if v.status != statusRunning {
 		out["stopDate"] = epoch(v.stopped)
+	}
+	if v.versionARN != "" {
+		out["stateMachineVersionArn"] = v.versionARN
+	}
+	if v.aliasARN != "" {
+		out["stateMachineAliasArn"] = v.aliasARN
 	}
 	return out
 }
