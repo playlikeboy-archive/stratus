@@ -17,6 +17,7 @@ import (
 	"github.com/stratus-emulator/stratus/internal/gateway"
 	"github.com/stratus-emulator/stratus/internal/iam"
 	"github.com/stratus-emulator/stratus/internal/kinesis"
+	"github.com/stratus-emulator/stratus/internal/lambda"
 	"github.com/stratus-emulator/stratus/internal/manifest"
 	"github.com/stratus-emulator/stratus/internal/s3"
 	"github.com/stratus-emulator/stratus/internal/secretsmanager"
@@ -66,6 +67,8 @@ type Server struct {
 
 	closeOnce sync.Once
 	closed    chan struct{} // closed by Close; stops the background TTL expiry
+
+	lambdaDir string // where Lambda keeps function code; removed by Close unless it is under stateDir
 }
 
 func New(cfg Config) (*Server, error) {
@@ -95,6 +98,16 @@ func New(cfg Config) (*Server, error) {
 	tokens := sts.New(cfg.Identity, cfg.Clock, identities)
 	topics := sns.New(cfg.Identity, cfg.Clock)
 	wireSNS(topics, queues, buckets, machines)
+	fnDir, err := lambdaDirOf(cfg)
+	if err != nil {
+		if cfg.StateDir == "" {
+			_ = os.RemoveAll(dataDir)
+		}
+		return nil, err
+	}
+	functions := lambda.New(lambda.Config{Identity: cfg.Identity, Clock: cfg.Clock, Dir: fnDir,
+		SQS: queues, Kinesis: streams, DynamoDB: tables, SNS: topics, S3: buckets})
+	wireLambda(functions, topics, buckets, machines)
 	s := &Server{
 		identity: cfg.Identity,
 		manifest: cfg.Manifest,
@@ -112,6 +125,9 @@ func New(cfg Config) (*Server, error) {
 	s.gateway.Add(identities, tokens)
 	s.targets.SNS = topics
 	s.control.Handle(sns.ControlPath, topics.ControlHandler())
+	s.targets.Lambda, s.lambdaDir = functions, fnDir
+	s.gateway.Add(functions)
+	s.control.Handle(lambda.ControlPath, functions.ControlHandler())
 	s.control.HandleFunc("GET /_stratus/ready", s.handleReady)
 	s.control.HandleFunc("POST /_stratus/reset", s.handleReset)
 	s.control.HandleFunc("POST /_stratus/save", s.handleSave)
@@ -210,6 +226,9 @@ func DefaultDataDir() string {
 func (s *Server) Close() error {
 	first := false
 	s.closeOnce.Do(func() { close(s.closed); first = true })
+	if first {
+		s.closeLambda()
+	}
 	if s.stateDir != "" {
 		if !first {
 			return nil
@@ -226,6 +245,7 @@ func (s *Server) Close() error {
 // state directory, object files included, as it found it.
 func (s *Server) closeWithoutSaving() {
 	s.closeOnce.Do(func() { close(s.closed) })
+	s.closeLambda()
 	if s.stateDir != "" {
 		s.targets.S3.KeepFiles()
 		return

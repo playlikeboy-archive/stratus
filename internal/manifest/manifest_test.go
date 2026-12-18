@@ -60,7 +60,7 @@ func TestParseRejects(t *testing.T) {
 		yaml string
 		want string
 	}{
-		{"an unknown service", "lambda:\n  functions: []\n", "lambda"},
+		{"an unknown service", "kafka:\n  clusters: []\n", "kafka"},
 		{"an unknown queue key", "sqs:\n  queues:\n    - name: a\n      fifo: true\n", "fifo"},
 		{"a queue without a name", "sqs:\n  queues:\n    - delaySeconds: 1\n", "name is required"},
 		{"a duplicate queue", "sqs:\n  queues:\n    - name: a\n    - name: a\n", "declared twice"},
