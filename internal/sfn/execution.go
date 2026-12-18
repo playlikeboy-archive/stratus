@@ -33,6 +33,9 @@ type execution struct {
 	history []event
 	at      position // the state a running execution is in
 	express bool     // a synchronous Express execution: never listed or kept
+	// versionARN and aliasARN are the version and alias it started from,
+	// empty when it started from the machine itself.
+	versionARN, aliasARN string
 }
 
 // position is the state an execution entered last, with its input and when.
@@ -55,8 +58,7 @@ func (s *Service) StartExecution(machineARN, name, input string) (string, error)
 	if err != nil {
 		return "", errInvalidInput(err.Error())
 	}
-	machineName, err := s.machineName(machineARN)
-	if err != nil {
+	if _, err := s.parseTarget(machineARN); err != nil {
 		return "", err
 	}
 	if name != "" {
@@ -66,10 +68,11 @@ func (s *Service) StartExecution(machineARN, name, input string) (string, error)
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	m, ok := s.machines[machineName]
-	if !ok {
-		return "", errMachineNotFound(machineARN)
+	st, err := s.resolveStartLocked(machineARN)
+	if err != nil {
+		return "", err
 	}
+	m, machineName := st.m, st.m.name
 	if err := s.checkIntegrationsLocked(m); err != nil {
 		return "", err
 	}
@@ -84,6 +87,7 @@ func (s *Service) StartExecution(machineARN, name, input string) (string, error)
 		return "", errExecutionExists(name)
 	}
 	e := s.newExecutionLocked(m, arn, name, input, parsed)
+	e.setStartedFromLocked(st)
 	go e.run()
 	return arn, nil
 }
@@ -181,13 +185,15 @@ type execView struct {
 	errName, cause        string
 	started, stopped      time.Time
 	history               []event
+	versionARN, aliasARN  string
 }
 
 func (e *execution) viewLocked() execView {
 	return execView{
 		arn: e.arn, name: e.name, machineARN: e.m.arn, status: e.status, input: e.rawInput,
 		output: e.output, errName: e.errName, cause: e.cause, started: e.started, stopped: e.stopped,
-		history: append([]event(nil), e.history...),
+		history:    append([]event(nil), e.history...),
+		versionARN: e.versionARN, aliasARN: e.aliasARN,
 	}
 }
 
@@ -203,18 +209,15 @@ func (s *Service) describeExecution(arn string) (execView, error) {
 
 // listExecutions returns the executions of a machine, newest first.
 func (s *Service) listExecutions(machineARN, status string) ([]execView, error) {
-	name, err := s.machineName(machineARN)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	name, match, err := s.executionFilterLocked(machineARN)
 	if err != nil {
 		return nil, err
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if _, ok := s.machines[name]; !ok {
-		return nil, errMachineNotFound(machineARN)
-	}
 	var picked []*execution
 	for _, e := range s.executions {
-		if e.m.name == name && !e.express && (status == "" || e.status == status) {
+		if e.m.name == name && !e.express && match(e) && (status == "" || e.status == status) {
 			picked = append(picked, e)
 		}
 	}

@@ -13,8 +13,7 @@ func (s *Service) startSyncExecution(ctx context.Context, machineARN, name, inpu
 	if err != nil {
 		return execView{}, errInvalidInput(err.Error())
 	}
-	machineName, err := s.machineName(machineARN)
-	if err != nil {
+	if _, err := s.parseTarget(machineARN); err != nil {
 		return execView{}, err
 	}
 	if name != "" {
@@ -25,11 +24,12 @@ func (s *Service) startSyncExecution(ctx context.Context, machineARN, name, inpu
 		name = newName()
 	}
 	s.mu.Lock()
-	m, ok := s.machines[machineName]
-	if !ok {
+	st, err := s.resolveStartLocked(machineARN)
+	if err != nil {
 		s.mu.Unlock()
-		return execView{}, errMachineNotFound(machineARN)
+		return execView{}, err
 	}
+	m, machineName := st.m, st.m.name
 	if m.typ != typeExpress {
 		s.mu.Unlock()
 		return execView{}, errTypeNotSupported("This operation is only supported for EXPRESS state machines.")
@@ -41,6 +41,7 @@ func (s *Service) startSyncExecution(ctx context.Context, machineARN, name, inpu
 	arn := s.identity.ARN("states", "express:"+machineName+":"+name+":"+newName())
 	e := s.newExecutionLocked(m, arn, name, input, parsed)
 	e.express = true
+	e.setStartedFromLocked(st)
 	go e.run()
 	s.mu.Unlock()
 

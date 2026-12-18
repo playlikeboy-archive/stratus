@@ -20,6 +20,11 @@ type snapshot struct {
 	Activities []activitySnapshot  `json:"activities,omitempty"`
 	// Tags are the tags of the machines and activities, by ARN.
 	Tags map[string]map[string]string `json:"tags,omitempty"`
+	// Versions are the published versions; LastVersions the last version
+	// number given, by machine name, so that a number is never reused.
+	Versions     []machineSnapshot `json:"versions,omitempty"`
+	LastVersions map[string]int    `json:"lastVersions,omitempty"`
+	Aliases      []aliasSnapshot   `json:"aliases,omitempty"`
 }
 
 // activitySnapshot is an activity. Its waiting tasks are not kept: the Task
@@ -37,6 +42,11 @@ type machineSnapshot struct {
 	Type       string    `json:"type"`
 	Created    time.Time `json:"created"`
 	Updated    time.Time `json:"updated"`
+	// Revision identifies the definition and role; Version and Description
+	// are those of a published version.
+	Revision    string `json:"revision,omitempty"`
+	Version     int    `json:"version,omitempty"`
+	Description string `json:"description,omitempty"`
 }
 
 type executionSnapshot struct {
@@ -62,6 +72,9 @@ type executionSnapshot struct {
 	Entered    time.Time `json:"entered"`
 	// Variables are the workflow variables when the state was entered.
 	Variables string `json:"variables,omitempty"`
+	// VersionARN and AliasARN are the version and alias it started from.
+	VersionARN string `json:"versionArn,omitempty"`
+	AliasARN   string `json:"aliasArn,omitempty"`
 }
 
 type eventSnapshot struct {
@@ -74,7 +87,7 @@ type eventSnapshot struct {
 
 func snapshotMachine(m *machine) machineSnapshot {
 	return machineSnapshot{Name: m.name, Definition: m.definition, RoleARN: m.roleARN, Type: m.typ,
-		Created: m.created, Updated: m.updated}
+		Created: m.created, Updated: m.updated, Revision: m.revision, Version: m.version, Description: m.description}
 }
 
 // Snapshot returns the state machines and their executions. A running
@@ -101,7 +114,7 @@ func (s *Service) Snapshot(keep func(name string) bool) ([]byte, error) {
 		es := executionSnapshot{
 			ARN: e.arn, Name: e.name, Machine: snapshotMachine(e.m), Input: e.rawInput, Started: e.started,
 			Deadline: e.deadline, Seq: e.seq, Status: e.status, Stopped: e.stopped, Output: e.output,
-			Error: e.errName, Cause: e.cause,
+			Error: e.errName, Cause: e.cause, VersionARN: e.versionARN, AliasARN: e.aliasARN,
 		}
 		for _, ev := range e.history {
 			es.History = append(es.History, eventSnapshot{ID: ev.id, Type: ev.typ, At: ev.at, Key: ev.key, Details: ev.details})
@@ -121,6 +134,7 @@ func (s *Service) Snapshot(keep func(name string) bool) ([]byte, error) {
 		}
 	}
 	sort.Slice(snap.Activities, func(i, j int) bool { return snap.Activities[i].Name < snap.Activities[j].Name })
+	s.snapshotLineagesLocked(&snap, kept)
 	for arn, tags := range s.tags {
 		if kept(arn[strings.LastIndexByte(arn, ':')+1:]) {
 			if snap.Tags == nil {
@@ -196,10 +210,16 @@ func (s *Service) Restore(data []byte, keep func(name string) bool) error {
 		}
 	}
 
+	lineages, err := s.restoreLineages(snap, machines)
+	if err != nil {
+		return err
+	}
+
 	s.mu.Lock()
 	done := s.cancelRunningLocked(func(*execution) bool { return true })
 	s.machines, s.executions, s.tasks, s.seq = machines, executions, map[string]*taskWait{}, snap.Seq
 	s.activities, s.tags = activities, tags
+	s.lineages = lineages
 	s.mu.Unlock()
 	waitAll(done)
 	for _, r := range resume {
@@ -214,7 +234,8 @@ func (s *Service) restoreMachine(ms machineSnapshot) (*machine, error) {
 		return nil, fmt.Errorf("state machine %q: %w", ms.Name, err)
 	}
 	return &machine{name: ms.Name, arn: s.StateMachineARN(ms.Name), definition: ms.Definition,
-		roleARN: ms.RoleARN, typ: ms.Type, def: def, created: ms.Created, updated: ms.Updated}, nil
+		roleARN: ms.RoleARN, typ: ms.Type, def: def, created: ms.Created, updated: ms.Updated,
+		revision: ms.Revision, version: ms.Version, description: ms.Description}, nil
 }
 
 func (s *Service) restoreExecution(es executionSnapshot, machines map[string]*machine) (*execution, *resumption, error) {
@@ -235,6 +256,7 @@ func (s *Service) restoreExecution(es executionSnapshot, machines map[string]*ma
 		s: s, m: m, arn: es.ARN, name: es.Name, rawInput: es.Input, input: input, started: es.Started,
 		deadline: es.Deadline, seq: es.Seq, ctx: ctx, cancel: cancel, done: make(chan struct{}),
 		status: es.Status, stopped: es.Stopped, output: es.Output, errName: es.Error, cause: es.Cause,
+		versionARN: es.VersionARN, aliasARN: es.AliasARN,
 	}
 	for _, ev := range es.History {
 		e.history = append(e.history, event{id: ev.ID, typ: ev.Type, at: ev.At, key: ev.Key, details: ev.Details})

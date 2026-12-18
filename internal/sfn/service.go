@@ -42,6 +42,8 @@ type Service struct {
 	activities   map[string]*activity
 	tags         map[string]map[string]string // by resource ARN
 	seq          int64                        // orders executions that start in the same millisecond
+	lineages     map[string]*lineage          // versions and aliases, by machine name
+	pick         func(n int) int              // chooses an alias's version; nil: at random
 
 	wakeMu sync.Mutex
 	wakeCh chan struct{}
@@ -57,6 +59,11 @@ type machine struct {
 	def        *Definition
 	created    time.Time
 	updated    time.Time
+	// revision identifies the definition and role; empty until an update
+	// changes either. version and description are set on a published copy.
+	revision    string
+	version     int
+	description string
 }
 
 func New(identity awsapi.Identity, c clock.Clock) *Service {
@@ -69,6 +76,7 @@ func New(identity awsapi.Identity, c clock.Clock) *Service {
 		integrations: map[string]Integration{},
 		activities:   map[string]*activity{},
 		tags:         map[string]map[string]string{},
+		lineages:     map[string]*lineage{},
 		wakeCh:       make(chan struct{}),
 	}
 	s.registerOwnIntegrations()
@@ -108,6 +116,7 @@ func (s *Service) Reset() {
 	s.tasks = map[string]*taskWait{}
 	s.activities = map[string]*activity{}
 	s.tags = map[string]map[string]string{}
+	s.lineages = map[string]*lineage{}
 	s.mu.Unlock()
 	waitAll(done)
 }
@@ -212,32 +221,8 @@ func (s *Service) compile(definition string) (*Definition, error) {
 }
 
 func (s *Service) updateStateMachine(arn, definition, roleARN string) (time.Time, error) {
-	name, err := s.machineName(arn)
-	if err != nil {
-		return time.Time{}, err
-	}
-	var def *Definition
-	if definition != "" {
-		if def, err = s.compile(definition); err != nil {
-			return time.Time{}, err
-		}
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	old, ok := s.machines[name]
-	if !ok {
-		return time.Time{}, errMachineNotFound(arn)
-	}
-	next := *old
-	next.updated = s.clock.Now()
-	if def != nil {
-		next.definition, next.def = definition, def
-	}
-	if roleARN != "" {
-		next.roleARN = roleARN
-	}
-	s.machines[name] = &next
-	return next.updated, nil
+	m, _, err := s.updateMachine(arn, definition, roleARN, false, "")
+	return m.updated, err
 }
 
 // DeleteStateMachine removes the machine, aborts its running executions and
@@ -253,6 +238,7 @@ func (s *Service) deleteStateMachine(arn string) error {
 		return nil // deleting a missing machine succeeds, as in AWS
 	}
 	delete(s.machines, name)
+	delete(s.lineages, name)
 	delete(s.tags, arn)
 	done := s.cancelRunningLocked(func(e *execution) bool { return e.m.name == name })
 	s.mu.Unlock()
