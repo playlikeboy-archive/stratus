@@ -18,8 +18,10 @@ import (
 	"github.com/stratus-emulator/stratus/internal/kinesis"
 	"github.com/stratus-emulator/stratus/internal/manifest"
 	"github.com/stratus-emulator/stratus/internal/s3"
+	"github.com/stratus-emulator/stratus/internal/secretsmanager"
 	"github.com/stratus-emulator/stratus/internal/sfn"
 	"github.com/stratus-emulator/stratus/internal/sqs"
+	"github.com/stratus-emulator/stratus/internal/ssm"
 )
 
 // Config is what an emulator is built from. Zero fields take the defaults.
@@ -82,13 +84,15 @@ func New(cfg Config) (*Server, error) {
 	buckets := s3.New(cfg.Identity, cfg.Clock, dataDir)
 	buckets.SetQueueNotifier(notifyQueue(queues))
 	tables := dynamodb.New(cfg.Identity, cfg.Clock)
+	secrets := secretsmanager.New(cfg.Identity, cfg.Clock)
+	parameters := ssm.New(cfg.Identity, cfg.Clock)
 	machines := sfn.New(cfg.Identity, cfg.Clock)
 	machines.RegisterIntegration(sqsSendMessageResource, sqsSendMessage(queues))
 	s := &Server{
 		identity: cfg.Identity,
 		manifest: cfg.Manifest,
-		targets:  manifest.Targets{Identity: cfg.Identity, SQS: queues, Kinesis: streams, S3: buckets, DynamoDB: tables, SFN: machines},
-		gateway:  gateway.New(queues, streams, buckets, tables, machines).WithFallback(buckets),
+		targets:  manifest.Targets{Identity: cfg.Identity, SQS: queues, Kinesis: streams, S3: buckets, DynamoDB: tables, SFN: machines, SecretsManager: secrets, SSM: parameters},
+		gateway:  gateway.New(queues, streams, buckets, tables, machines, secrets, parameters).WithFallback(buckets),
 		control:  http.NewServeMux(),
 		dataDir:  dataDir,
 		closed:   make(chan struct{}),

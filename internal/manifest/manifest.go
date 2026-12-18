@@ -21,8 +21,10 @@ import (
 	"github.com/stratus-emulator/stratus/internal/dynamodb"
 	"github.com/stratus-emulator/stratus/internal/kinesis"
 	"github.com/stratus-emulator/stratus/internal/s3"
+	"github.com/stratus-emulator/stratus/internal/secretsmanager"
 	"github.com/stratus-emulator/stratus/internal/sfn"
 	"github.com/stratus-emulator/stratus/internal/sqs"
+	"github.com/stratus-emulator/stratus/internal/ssm"
 )
 
 // Targets is the services a manifest creates its resources in.
@@ -33,6 +35,9 @@ type Targets struct {
 	S3       *s3.Service
 	DynamoDB *dynamodb.Service
 	SFN      *sfn.Service
+
+	SecretsManager *secretsmanager.Service
+	SSM            *ssm.Service
 }
 
 // Manifest is the resources to create; the zero value creates nothing.
@@ -46,6 +51,10 @@ type Manifest struct {
 	Kinesis  Kinesis  `yaml:"kinesis"`
 	S3       S3       `yaml:"s3"`
 	DynamoDB DynamoDB `yaml:"dynamodb"`
+
+	SecretsManager SecretsManager `yaml:"secretsManager"`
+	SSM            SSM            `yaml:"ssm"`
+
 	// StepFunctions is applied last: a state machine may refer to the other resources.
 	StepFunctions StepFunctions `yaml:"stepFunctions"`
 }
@@ -158,6 +167,9 @@ func Load(path string) (Manifest, error) {
 	if err := m.readDefinitionFiles(filepath.Dir(path)); err != nil {
 		return Manifest{}, fmt.Errorf("manifest %s: %w", path, err)
 	}
+	if err := m.SecretsManager.readValueFiles(filepath.Dir(path)); err != nil {
+		return Manifest{}, fmt.Errorf("manifest %s: %w", path, err)
+	}
 	return m, nil
 }
 
@@ -254,6 +266,12 @@ func (m Manifest) validate() error {
 	if err := m.DynamoDB.validate(); err != nil {
 		return err
 	}
+	if err := m.SecretsManager.validate(); err != nil {
+		return err
+	}
+	if err := m.SSM.validate(); err != nil {
+		return err
+	}
 	machines := map[string]bool{}
 	for i, sm := range m.StepFunctions.StateMachines {
 		switch {
@@ -292,6 +310,12 @@ func (m Manifest) Apply(t Targets) error {
 		}
 	}
 	if err := m.DynamoDB.apply(t.DynamoDB); err != nil {
+		return err
+	}
+	if err := m.SecretsManager.apply(t.SecretsManager); err != nil {
+		return err
+	}
+	if err := m.SSM.apply(t.SSM); err != nil {
 		return err
 	}
 	for _, sm := range m.StepFunctions.StateMachines {

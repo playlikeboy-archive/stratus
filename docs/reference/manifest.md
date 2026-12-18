@@ -16,6 +16,10 @@ dynamodb:
   tables: [...]
 stepFunctions:
   stateMachines: [...]
+secretsManager:
+  secrets: [...]
+ssm:
+  parameters: [...]
 ```
 
 Every section is optional. Resources may be listed in any order: a queue may name a dead-letter
@@ -33,7 +37,9 @@ The start fails, naming the key, when the manifest has:
 - a lifecycle rule without `expirationDays`;
 - a negative shard count;
 - a table without `partitionKey`;
-- a state machine with both, or neither, of `definition` and `definitionFile`.
+- a state machine with both, or neither, of `definition` and `definitionFile`;
+- a secret with both, or neither, of `value` and `valueFile`, or a `valueFile` that cannot be read;
+- a parameter without a `value`, or with a `type` other than `String`, `StringList` or `SecureString`.
 
 The AWS services' own rules apply on top, for example to queue and bucket names, or to an
 invalid state machine definition.
@@ -46,8 +52,8 @@ invalid state machine definition.
 | Level | Key | Applies to |
 |---|---|---|
 | manifest | `persistence` at the root | every resource |
-| service | `sqs.persistence`, `kinesis.persistence`, `s3.persistence`, `dynamodb.persistence`, `stepFunctions.persistence` | every resource of the service, declared or created through the API |
-| resource | `persistence` on a queue, stream, bucket, table or state machine | that resource |
+| service | `sqs.persistence`, `kinesis.persistence`, `s3.persistence`, `dynamodb.persistence`, `stepFunctions.persistence`, `secretsManager.persistence`, `ssm.persistence` | every resource of the service, declared or created through the API |
+| resource | `persistence` on a queue, stream, bucket, table, state machine, secret or parameter | that resource |
 
 Unset everywhere, everything is kept whenever `-state-dir` is given. Without `-state-dir` nothing
 is kept, whatever the manifest says. See [Keeping data across restarts](../guides/persistence.md).
@@ -166,6 +172,49 @@ stepFunctions:
 ```
 
 The state machines are created last, so a definition can refer to the other resources.
+
+## `secretsManager.secrets[]`
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `name` | string | required | the secret name |
+| `value` | string | | the secret string, inline |
+| `valueFile` | string | | a file with it, relative to the manifest; the whole file is the value |
+| `persistence` | bool | the service's | see above |
+
+Exactly one of `value` and `valueFile` is required. The secret has one version, `AWSCURRENT`, and
+its ARN ends in a random suffix, as in AWS.
+
+```yaml
+secretsManager:
+  secrets:
+    - name: db/password
+      value: hunter2
+    - name: tls/private-key
+      valueFile: certs/key.pem
+```
+
+## `ssm.parameters[]`
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `name` | string | required | the parameter name, such as `/app/feature-flag` |
+| `value` | string | required | the value |
+| `type` | `String`, `StringList` or `SecureString` | `String` | the type; a `SecureString` is kept as plain text |
+| `persistence` | bool | the service's | see above |
+
+```yaml
+ssm:
+  parameters:
+    - name: /app/feature-flag
+      value: "on"
+    - name: /app/hosts
+      value: a.example.com,b.example.com
+      type: StringList
+```
+
+A secret or parameter is created at version 1 when it does not exist. One that exists, kept from an
+earlier run with `-state-dir`, keeps its value and versions: the manifest never overwrites it.
 
 ## Applied over saved data
 
