@@ -129,9 +129,9 @@ func serve(ctx context.Context, handler http.Handler, listener, secure net.Liste
 	served := make(chan error, 2)
 	go func() { served <- plain.Serve(listener) }()
 	if secure != nil {
-		s := &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second, TLSConfig: tlsConfig}
+		s, l := newHTTPSServer(handler, secure, tlsConfig)
 		servers = append(servers, s)
-		go func() { served <- s.ServeTLS(secure, "", "") }()
+		go func() { served <- s.Serve(l) }()
 	}
 
 	select {

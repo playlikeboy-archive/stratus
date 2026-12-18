@@ -29,7 +29,7 @@ That is all. Unless the manifest says otherwise, every resource now keeps its da
 | | Kept |
 |---|---|
 | SQS | queues, messages (in-flight ones keep their receipt handle and visibility), tags, FIFO deduplication |
-| Kinesis | streams, records, and the sequence numbers, so consumers' checkpoints stay valid |
+| Kinesis | streams, records, and the sequence numbers, so consumers' checkpoints stay valid; closed shards and their lineage, enhanced fan-out consumers (not their open subscriptions), monitoring settings and resource policies |
 | S3 | buckets, every object version, multipart uploads in progress; the bytes stay on disk |
 | DynamoDB | tables, items, the TTL attribute |
 | Step Functions | state machines and executions; a running execution resumes where it was |
@@ -99,6 +99,11 @@ If the stream's data is *not* kept but the checkpoints are, which happens after 
 stratus alone or with `persistence: false` on the stream, a consumer resuming from an old checkpoint
 gets `InvalidArgumentException`, as it would from Kinesis. Drop the checkpoints together with the
 stream.
+
+The manifest's `shards` is compared with the stream's open shards. A stream resharded at run time
+(`SplitShard`, `MergeShards`, `UpdateShardCount`) whose open shard count then differs from the
+manifest stops the next start, as any change of the shard count does; set `shards` to the new
+count, or `persistence: false` on the stream.
 
 ## Step Functions
 
