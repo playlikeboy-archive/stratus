@@ -14,6 +14,7 @@ type Update struct {
 	remove []Path
 	add    []valueAction
 	delete []valueAction
+	legacy []legacyAction // the ADD and DELETE actions of AttributeUpdates
 }
 
 type setAction struct {
@@ -212,6 +213,9 @@ func (u *Update) Paths() []Path {
 		out = append(out, a.path)
 	}
 	for _, a := range u.delete {
+		out = append(out, a.path)
+	}
+	for _, a := range u.legacy {
 		out = append(out, a.path)
 	}
 	return out

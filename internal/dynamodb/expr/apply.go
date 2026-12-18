@@ -50,6 +50,11 @@ func (u *Update) Apply(item attr.Item) (attr.Item, error) {
 			return nil, err
 		}
 	}
+	for _, a := range u.legacy {
+		if root, err = modify(root, a.path, a.create, a.fn); err != nil {
+			return nil, err
+		}
+	}
 	return root.M, nil
 }
 
