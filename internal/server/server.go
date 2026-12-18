@@ -19,6 +19,7 @@ import (
 	"github.com/stratus-emulator/stratus/internal/manifest"
 	"github.com/stratus-emulator/stratus/internal/s3"
 	"github.com/stratus-emulator/stratus/internal/sfn"
+	"github.com/stratus-emulator/stratus/internal/sns"
 	"github.com/stratus-emulator/stratus/internal/sqs"
 )
 
@@ -84,11 +85,13 @@ func New(cfg Config) (*Server, error) {
 	tables := dynamodb.New(cfg.Identity, cfg.Clock)
 	machines := sfn.New(cfg.Identity, cfg.Clock)
 	machines.RegisterIntegration(sqsSendMessageResource, sqsSendMessage(queues))
+	topics := sns.New(cfg.Identity, cfg.Clock)
+	wireSNS(topics, queues, buckets, machines)
 	s := &Server{
 		identity: cfg.Identity,
 		manifest: cfg.Manifest,
 		targets:  manifest.Targets{Identity: cfg.Identity, SQS: queues, Kinesis: streams, S3: buckets, DynamoDB: tables, SFN: machines},
-		gateway:  gateway.New(queues, streams, buckets, tables, machines).WithFallback(buckets),
+		gateway:  gateway.New(queues, streams, buckets, tables, machines, topics).WithFallback(buckets),
 		control:  http.NewServeMux(),
 		dataDir:  dataDir,
 		closed:   make(chan struct{}),
@@ -96,6 +99,8 @@ func New(cfg Config) (*Server, error) {
 		stateDir:    cfg.StateDir,
 		persistence: cfg.Manifest.PersistenceFor(cfg.StateDir != ""),
 	}
+	s.targets.SNS = topics
+	s.control.Handle(sns.ControlPath, topics.ControlHandler())
 	s.control.HandleFunc("GET /_stratus/ready", s.handleReady)
 	s.control.HandleFunc("POST /_stratus/reset", s.handleReset)
 	s.control.HandleFunc("POST /_stratus/save", s.handleSave)

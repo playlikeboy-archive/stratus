@@ -9,6 +9,7 @@ require (
 	github.com/aws/aws-sdk-go-v2/service/kinesis v1.60.0
 	github.com/aws/aws-sdk-go-v2/service/s3 v1.119.0
 	github.com/aws/aws-sdk-go-v2/service/sfn v1.55.0
+	github.com/aws/aws-sdk-go-v2/service/sns v1.50.0
 	github.com/aws/aws-sdk-go-v2/service/sqs v1.55.0
 	github.com/aws/smithy-go v1.30.1
 	go.yaml.in/yaml/v3 v3.0.6

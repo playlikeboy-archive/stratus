@@ -10,7 +10,7 @@ func (s *Service) EnsureBucket(name string, opts BucketOptions) error {
 	if err := validateLifecycle(opts.Lifecycle); err != nil {
 		return err
 	}
-	notifications, err := notificationsFromQueues(opts.Notifications)
+	notifications, err := notificationsFromOptions(opts)
 	if err != nil {
 		return err
 	}

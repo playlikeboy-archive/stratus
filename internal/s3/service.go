@@ -30,6 +30,9 @@ type Service struct {
 	buckets  map[string]*bucket
 	notifier func(queueARN, messageBody string) error
 	sequence uint64 // orders notification events
+
+	// topicNotifier publishes an event message to an SNS topic.
+	topicNotifier func(topicARN, messageBody string) error
 }
 
 // BucketOptions configures a bucket created through the Go API.
@@ -40,6 +43,8 @@ type BucketOptions struct {
 	Lifecycle []LifecycleRule
 	// Notifications are the queues told about object events.
 	Notifications []QueueNotification
+	// TopicNotifications are the SNS topics told about object events.
+	TopicNotifications []TopicNotification
 }
 
 // LifecycleRule is one lifecycle rule. A rule applies to the keys under
@@ -118,7 +123,7 @@ func (s *Service) CreateBucket(name string, opts BucketOptions) error {
 	if err := validateLifecycle(opts.Lifecycle); err != nil {
 		return err
 	}
-	notifications, err := notificationsFromQueues(opts.Notifications)
+	notifications, err := notificationsFromOptions(opts)
 	if err != nil {
 		return err
 	}

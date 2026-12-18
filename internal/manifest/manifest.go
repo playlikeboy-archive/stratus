@@ -22,6 +22,7 @@ import (
 	"github.com/stratus-emulator/stratus/internal/kinesis"
 	"github.com/stratus-emulator/stratus/internal/s3"
 	"github.com/stratus-emulator/stratus/internal/sfn"
+	"github.com/stratus-emulator/stratus/internal/sns"
 	"github.com/stratus-emulator/stratus/internal/sqs"
 )
 
@@ -33,6 +34,7 @@ type Targets struct {
 	S3       *s3.Service
 	DynamoDB *dynamodb.Service
 	SFN      *sfn.Service
+	SNS      *sns.Service
 }
 
 // Manifest is the resources to create; the zero value creates nothing.
@@ -46,6 +48,7 @@ type Manifest struct {
 	Kinesis  Kinesis  `yaml:"kinesis"`
 	S3       S3       `yaml:"s3"`
 	DynamoDB DynamoDB `yaml:"dynamodb"`
+	SNS      SNS      `yaml:"sns"`
 	// StepFunctions is applied last: a state machine may refer to the other resources.
 	StepFunctions StepFunctions `yaml:"stepFunctions"`
 }
@@ -76,6 +79,8 @@ type BucketExpiration struct {
 // BucketNotification sends the bucket's events to a queue of this manifest.
 type BucketNotification struct {
 	Queue string `yaml:"queue"`
+	// Topic sends them to a topic of this manifest instead.
+	Topic string `yaml:"topic"`
 	// Events defaults to "s3:ObjectCreated:*".
 	Events []string `yaml:"events"`
 	Prefix string   `yaml:"prefix"`
@@ -243,6 +248,12 @@ func (m Manifest) validate() error {
 			}
 		}
 		for _, n := range b.Notifications {
+			if n.Topic != "" {
+				if err := m.SNS.checkBucketTopic(b.Name, n); err != nil {
+					return err
+				}
+				continue
+			}
 			if !names[n.Queue] {
 				return fmt.Errorf("s3.buckets: %q notifies the queue %q, which is not declared", b.Name, n.Queue)
 			}
@@ -252,6 +263,9 @@ func (m Manifest) validate() error {
 		}
 	}
 	if err := m.DynamoDB.validate(); err != nil {
+		return err
+	}
+	if err := m.SNS.validate(names); err != nil {
 		return err
 	}
 	machines := map[string]bool{}
@@ -272,6 +286,9 @@ func (m Manifest) validate() error {
 // Apply creates the manifest's resources.
 func (m Manifest) Apply(t Targets) error {
 	if err := m.applyQueues(t.Identity, t.SQS); err != nil {
+		return err
+	}
+	if err := m.SNS.apply(t.Identity, t.SNS); err != nil {
 		return err
 	}
 	for _, st := range m.Kinesis.Streams {
@@ -390,6 +407,12 @@ func (b Bucket) options(identity awsapi.Identity) s3.BucketOptions {
 		opts.Lifecycle = append(opts.Lifecycle, s3.LifecycleRule{Prefix: rule.Prefix, ExpirationDays: rule.ExpirationDays})
 	}
 	for _, n := range b.Notifications {
+		if n.Topic != "" {
+			opts.TopicNotifications = append(opts.TopicNotifications, s3.TopicNotification{
+				TopicARN: identity.ARN("sns", n.Topic), Events: n.Events, Prefix: n.Prefix, Suffix: n.Suffix,
+			})
+			continue
+		}
 		opts.Notifications = append(opts.Notifications, s3.QueueNotification{
 			QueueARN: identity.ARN("sqs", n.Queue),
 			Events:   n.Events,
