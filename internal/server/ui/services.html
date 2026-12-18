@@ -235,3 +235,86 @@
       <form hx-post="{{$.Self}}/delete-schedule" hx-target="#detail" hx-swap="innerHTML" hx-include="#filters" hx-confirm="Delete schedule {{.Name}}?"><input type="hidden" name="schedule" value="{{.Name}}"><button class="small danger">Delete</button></form></td>
   </tr>{{end}}
 </table></div>{{else}}<div class="none">{{if or $.F.Q $.F.Status}}No schedule matches.{{else}}No schedules in this group.{{end}}</div>{{end}}{{end}}{{end}}
+
+{{/* ---------- a value shown only when asked for ---------- */}}
+{{define "revealed"}}{{if .Error}}<div class="notice error">Failed: {{.Error}}</div>{{else}}<pre class="secret">{{.Value}}</pre>{{if .Note}}<small class="hint">{{.Note}}</small>{{end}}{{end}}{{end}}
+
+{{/* ---------- Secrets Manager secret ---------- */}}
+{{define "info-secret"}}{{with .Secret}}
+  {{if .Entry.Deleted}}<div class="notice error">Scheduled for deletion on {{time .Deleted}}. Restore it from the operations to keep it.</div>{{end}}
+  <dl><div><dt>ARN</dt><dd>{{.Entry.ARN}}</dd></div>
+  <div><dt>Description</dt><dd>{{if .Entry.Description}}{{.Entry.Description}}{{else}}None{{end}}</dd></div>
+  <div><dt>Created</dt><dd>{{time .Created}}</dd></div>
+  <div><dt>Last changed</dt><dd>{{if .Changed.IsZero}}Never{{else}}{{time .Changed}}{{end}}</dd></div>
+  <div><dt>Last read</dt><dd>{{if .Accessed.IsZero}}Never{{else}}{{time .Accessed}}{{end}}</dd></div>
+  <div><dt>Encryption key</dt><dd>{{if .Entry.KmsKeyId}}{{.Entry.KmsKeyId}}{{else}}aws/secretsmanager{{end}}</dd></div>
+  <div><dt>Rotation</dt><dd>{{if .Entry.RotationEnabled}}On{{with .Entry.RotationRules}}, every {{.AutomaticallyAfterDays}} days{{end}}{{if .Entry.RotationLambdaARN}} by {{arnName .Entry.RotationLambdaARN}}{{end}}{{else}}Off{{end}}</dd></div>
+  <div><dt>Tags</dt><dd>{{template "tags" .Tags}}</dd></div></dl>
+  <details class="dropdown panel reveal" hx-post="{{$.Self}}/reveal" hx-trigger="toggle once" hx-target="find .revealed" hx-swap="innerHTML">
+    <summary>Reveal the current value</summary><div class="revealed"><p class="hint">Reading…</p></div></details>
+{{end}}{{end}}
+
+{{define "filters-secret"}}{{template "field" (field "q" "Version or stage contains" "placeholder=AWSPREVIOUS" | val .F.Q)}}{{end}}
+
+{{define "ops-secret"}}{{with .Secret}}
+  <form class="op" hx-post="{{$.Self}}/put-value" hx-target="#detail" hx-swap="innerHTML" hx-include="#filters">
+    <h3>Store a new value</h3><p>It becomes the AWSCURRENT version; the one before becomes AWSPREVIOUS.</p>
+    {{template "field" (field "value" "Value" "rows=4" "required" `placeholder={"password": "…"}`)}}
+    <button>Store</button></form>
+  {{if .Entry.Deleted}}<form class="op" hx-post="{{$.Self}}/restore" hx-target="#detail" hx-swap="innerHTML" hx-include="#filters">
+    <h3>Restore</h3><p>Cancel the scheduled deletion.</p><button>Restore the secret</button></form>
+  {{else}}<form class="op" hx-post="{{$.Self}}/schedule-deletion" hx-target="#detail" hx-swap="innerHTML" hx-include="#filters" hx-confirm="Schedule the deletion of {{$.Name}}?">
+    <h3>Schedule deletion</h3><p>Clients can no longer read it; it can be restored until the window ends.</p>
+    {{template "field" (field "days" "Recovery window in days" "inputmode=numeric" "placeholder=30" "hint=7 to 30.")}}
+    <button class="danger">Schedule deletion</button></form>{{end}}
+{{end}}{{end}}
+
+{{define "body-secret"}}{{with .Secret}}{{if .Versions}}<div class="scroll"><table class="top">
+  <tr><th>Version</th><th>Stages</th><th>Created</th><th>Last read</th><th>Value</th></tr>
+  {{range .Versions}}<tr>
+    <td class="key">{{.VersionId}}</td>
+    <td>{{range .VersionStages}}<span class="badge">{{.}}</span> {{else}}<span class="hint">deprecated</span>{{end}}</td>
+    <td>{{time .Created}}</td><td>{{with .LastAccessedDate}}{{time (epochTime .)}}{{else}}Never{{end}}</td>
+    <td class="doc"><details class="dropdown inline reveal" hx-post="{{$.Self}}/reveal?version={{queryEscape .VersionId}}" hx-trigger="toggle once" hx-target="find .revealed" hx-swap="innerHTML">
+      <summary>Reveal</summary><div class="revealed"></div></details></td>
+  </tr>{{end}}
+</table></div>{{else}}<div class="none">{{if $.F.Q}}No version matches.{{else}}No versions.{{end}}</div>{{end}}{{end}}{{end}}
+
+{{/* ---------- SSM parameters under a path ---------- */}}
+{{define "info-path"}}{{with .Path}}<dl><div><dt>Path</dt><dd><code>{{.Path}}</code></dd></div>
+  <div><dt>Values</dt><dd>SecureString values are shown only when revealed.</dd></div></dl>{{end}}{{end}}
+
+{{define "filters-path"}}{{template "field" (field "prefix" "Path prefix" (printf "placeholder=%s/" (pathPrefix .Name)) | val .F.Prefix)}}
+  {{template "field" (field "q" "Name contains" | val .F.Q)}}{{end}}
+
+{{define "ops-path"}}
+  <form class="op" hx-post="{{.Self}}/put" hx-target="#detail" hx-swap="innerHTML" hx-include="#filters">
+    <h3>Put a parameter</h3><p>A new parameter, or a new version of one.</p>
+    {{template "field" (field "parameter" "Name" "required" | val (printf "%s/" (pathPrefix .Name)))}}
+    {{template "field" (field "type" "Type" | choose parameterTypes)}}
+    {{template "field" (field "value" "Value" "rows=3" "required")}}
+    {{template "field" (field "description" "Description" "placeholder=Optional")}}
+    <button>Put</button></form>
+{{end}}
+
+{{define "parameter-value"}}{{if .Secure}}<details class="dropdown inline reveal" hx-post="{{.URL}}" hx-trigger="toggle once" hx-target="find .revealed" hx-swap="innerHTML">
+  <summary>Reveal</summary><div class="revealed"></div></details>{{else}}<pre>{{.Value}}</pre>{{end}}{{end}}
+
+{{define "body-path"}}{{with .Path}}<div class="list">{{range .Parameters}}
+  <div class="entry">
+    <div class="meta"><span class="name">{{.Name}}</span><span class="badge">{{.Type}}</span><span>Version <b>{{.Version}}</b></span>
+      <span>Modified <b>{{time .Modified}}</b></span>{{range .Labels}}<span class="badge">label {{.}}</span>{{end}}
+      <span class="buttons"><form hx-post="{{$.Self}}/delete" hx-target="#detail" hx-swap="innerHTML" hx-include="#filters" hx-confirm="Delete {{.Name}} and its history?"><input type="hidden" name="parameter" value="{{.Name}}"><button class="small danger">Delete</button></form></span></div>
+    {{if .Description}}<div class="meta">{{.Description}}</div>{{end}}
+    {{template "parameter-value" (paramValue $.Self .Name 0 .Type .Value)}}
+    <details class="dropdown inline"><summary>New value</summary>
+      <form hx-post="{{$.Self}}/put" hx-target="#detail" hx-swap="innerHTML" hx-include="#filters">
+        <input type="hidden" name="parameter" value="{{.Name}}"><input type="hidden" name="type" value="{{.Type}}">
+        {{template "field" (field "value" "Value" "rows=3" "required" "hint=Stored as a new version." | val .Value)}}
+        <button>Store</button></form></details>
+    <details class="dropdown inline"><summary>History · {{len .History}} versions</summary>
+      <div class="scroll"><table class="top"><tr><th class="n">Version</th><th>Modified</th><th>Labels</th><th>Value</th></tr>
+      {{$name := .Name}}{{range .History}}<tr><td class="n">{{.Version}}</td><td>{{time .Modified}}</td><td>{{range .Labels}}<span class="badge">{{.}}</span> {{end}}</td>
+        <td class="doc">{{template "parameter-value" (paramValue $.Self $name .Version .Type .Value)}}</td></tr>{{end}}</table></div></details>
+  </div>{{else}}<div class="none">No parameter matches.</div>{{end}}
+</div>{{end}}{{end}}

@@ -95,3 +95,23 @@
   </div>{{end}}
 </div>{{else}}<div class="none">No state machines.</div>{{end}}
 </section>
+<section class="service" data-service="secretsmanager">
+<h2>Secrets <small>Secrets Manager · {{len .Secrets}}</small></h2>
+{{if .Secrets}}<div class="grid">{{range .Secrets}}
+  <div class="card{{if .Deleted}} red{{end}}">
+    <a class="name card-link" href="/_stratus/ui/secretsmanager/{{pathEscape .Name}}" title="{{.Name}}">{{.Name}}</a>
+    <div class="big">{{.Versions}}<small>versions</small></div>
+    <div class="stats">{{if .Deleted}}<span class="red"><b>deletion scheduled</b></span>{{else if not .Changed.IsZero}}<span>changed <b>{{time .Changed}}</b></span>{{end}}</div>
+  </div>{{end}}
+</div>{{else}}<div class="none">No secrets.</div>{{end}}
+</section>
+<section class="service" data-service="ssm">
+<h2>Parameters <small>SSM · {{len .Paths}} paths</small></h2>
+{{if .Paths}}<div class="grid">{{range .Paths}}
+  <div class="card">
+    <a class="name card-link" href="/_stratus/ui/ssm/{{pathEscape .Path}}" title="{{.Path}}">{{.Path}}</a>
+    <div class="big">{{.Parameters}}<small>parameters</small></div>
+    <div class="stats"><span><b>{{.Secure}}</b> secure</span><span>changed <b>{{time .Changed}}</b></span></div>
+  </div>{{end}}
+</div>{{else}}<div class="none">No parameters.</div>{{end}}
+</section>

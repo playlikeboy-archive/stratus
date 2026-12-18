@@ -268,6 +268,11 @@ var servicePosts = []string{
 	"/_stratus/ui/create/schedule", "/_stratus/ui/create/schedule-group", "/_stratus/ui/scheduler/default/create-schedule",
 	"/_stratus/ui/scheduler/default/schedule-state", "/_stratus/ui/scheduler/default/delete-schedule",
 	"/_stratus/ui/scheduler/default/delete-resource",
+	"/_stratus/ui/create/secret", "/_stratus/ui/secretsmanager/db%2Fpassword/put-value",
+	"/_stratus/ui/secretsmanager/db%2Fpassword/schedule-deletion", "/_stratus/ui/secretsmanager/db%2Fpassword/restore",
+	"/_stratus/ui/secretsmanager/db%2Fpassword/reveal", "/_stratus/ui/secretsmanager/db%2Fpassword/delete-resource",
+	"/_stratus/ui/create/parameter", "/_stratus/ui/ssm/%2Fapp/put", "/_stratus/ui/ssm/%2Fapp/delete",
+	"/_stratus/ui/ssm/%2Fapp/reveal", "/_stratus/ui/ssm/%2Fapp/delete-resource",
 }
 
 // Names and values a user chose are shown as text, never as markup.
@@ -492,5 +497,161 @@ func TestUISchedules(t *testing.T) {
 	}
 	if code, _ := get(t, base+"/_stratus/ui/scheduler/reminders"); code != http.StatusNotFound {
 		t.Errorf("the deleted group's page = %d", code)
+	}
+}
+
+// pollBody gets a detail page's refreshed part, as htmx polls it.
+func pollBody(t *testing.T, target string) string {
+	t.Helper()
+	req, _ := http.NewRequest(http.MethodGet, target, nil)
+	req.Header.Set("HX-Request", "true")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	b, _ := io.ReadAll(resp.Body)
+	return string(b)
+}
+
+func TestUISecretValueIsShownOnlyWhenRevealed(t *testing.T) {
+	srv, base := newServicesServer(t)
+	_, overview := get(t, base+"/_stratus/ui")
+	_, resources := get(t, base+"/_stratus/ui/resources")
+	_, page := get(t, base+"/_stratus/ui/secretsmanager/db%2Fpassword")
+	poll := pollBody(t, base+"/_stratus/ui/secretsmanager/db%2Fpassword")
+	for what, text := range map[string]string{"the overview": overview, "the refresh": resources, "the secret page": page, "its poll": poll} {
+		if strings.Contains(text, "hunter2") {
+			t.Errorf("%s shows the secret's value", what)
+		}
+	}
+	mustContain(t, "the overview", overview, `href="/_stratus/ui/secretsmanager/db%2Fpassword"`)
+	mustContain(t, "the secret page", page, "Reveal the current value", "AWSCURRENT", "Store a new value", "Schedule deletion")
+
+	code, body := uiPost(t, base+"/_stratus/ui/secretsmanager/db%2Fpassword/reveal", nil, true)
+	if code != http.StatusOK || !strings.Contains(body, "hunter2") {
+		t.Fatalf("reveal = %d: %.300s", code, body)
+	}
+	if code, body := uiPost(t, base+"/_stratus/ui/secretsmanager/db%2Fpassword/reveal", nil, false); code != http.StatusForbidden || strings.Contains(body, "hunter2") {
+		t.Errorf("a reveal without HX-Request = %d", code)
+	}
+
+	// A new value; the old one stays reachable by its version.
+	body = op(t, base, "/_stratus/ui/secretsmanager/db%2Fpassword/put-value", map[string][]string{"value": {"correct-horse"}})
+	if !strings.Contains(body, "now AWSCURRENT") || !strings.Contains(body, "AWSPREVIOUS") || strings.Contains(body, "correct-horse") {
+		t.Fatalf("put value: %.400s", body)
+	}
+	if _, body := uiPost(t, base+"/_stratus/ui/secretsmanager/db%2Fpassword/reveal", nil, true); !strings.Contains(body, "correct-horse") {
+		t.Errorf("the current value after the put: %.200s", body)
+	}
+	var versions struct{ Versions []secretVersion }
+	_ = srv.secretsCall("ListSecretVersionIds", map[string]string{"SecretId": "db/password"}, &versions)
+	for _, v := range versions.Versions {
+		if len(v.VersionStages) == 1 && v.VersionStages[0] == "AWSPREVIOUS" {
+			if _, body := uiPost(t, base+"/_stratus/ui/secretsmanager/db%2Fpassword/reveal?version="+v.VersionId, nil, true); !strings.Contains(body, "hunter2") {
+				t.Errorf("revealing the previous version: %.200s", body)
+			}
+		}
+	}
+
+	// Schedule the deletion, restore, then delete for good.
+	body = op(t, base, "/_stratus/ui/secretsmanager/db%2Fpassword/schedule-deletion", map[string][]string{"days": {"7"}})
+	if !strings.Contains(body, "Scheduled the deletion in 7 days") {
+		t.Fatalf("schedule deletion: %.300s", body)
+	}
+	if _, page := get(t, base+"/_stratus/ui/secretsmanager/db%2Fpassword"); !strings.Contains(page, "Scheduled for deletion on") || !strings.Contains(page, "Restore the secret") {
+		t.Errorf("the page of a secret scheduled for deletion does not say so")
+	}
+	if body := op(t, base, "/_stratus/ui/secretsmanager/db%2Fpassword/schedule-deletion", map[string][]string{"days": {"3"}}); !strings.Contains(body, "Failed:") {
+		t.Errorf("a recovery window of 3 days should fail: %.200s", body)
+	}
+	if body := op(t, base, "/_stratus/ui/secretsmanager/db%2Fpassword/restore", nil); !strings.Contains(body, "Restored the secret.") {
+		t.Fatalf("restore: %.300s", body)
+	}
+	code, redirect, _ := uiPostHeaders(t, base+"/_stratus/ui/secretsmanager/db%2Fpassword/delete-resource", nil, "HX-Redirect")
+	if code != http.StatusOK || redirect != "/_stratus/ui" {
+		t.Fatalf("delete = %d, %q", code, redirect)
+	}
+	if code, _ := get(t, base+"/_stratus/ui/secretsmanager/db%2Fpassword"); code != http.StatusNotFound {
+		t.Errorf("the deleted secret's page = %d", code)
+	}
+}
+
+func TestUICreatesSecrets(t *testing.T) {
+	_, base := newServicesServer(t)
+	body := op(t, base, "/_stratus/ui/create/secret", map[string][]string{"name": {"api/token"}, "value": {"t0ps3cret"}, "description": {"The API token"}})
+	if !strings.Contains(body, "Created secret api/token.") || strings.Contains(body, "t0ps3cret") {
+		t.Fatalf("create: %.300s", body)
+	}
+	if body := op(t, base, "/_stratus/ui/create/secret", map[string][]string{"name": {"api/token"}, "value": {"x"}}); !strings.Contains(body, "Failed:") {
+		t.Errorf("creating a secret twice should fail: %.200s", body)
+	}
+}
+
+func TestUIParameters(t *testing.T) {
+	_, base := newServicesServer(t)
+	_, overview := get(t, base+"/_stratus/ui")
+	mustContain(t, "the overview", overview, `href="/_stratus/ui/ssm/%2Fapp"`, "<b>1</b> secure")
+	if strings.Contains(overview, "s3cr3t-key") {
+		t.Errorf("the overview shows a SecureString")
+	}
+	_, page := get(t, base+"/_stratus/ui/ssm/%2Fapp")
+	mustContain(t, "the path page", page, "/app/feature-flag", "/app/api-key", "SecureString", "<pre>on</pre>", "History · 1 versions")
+	if strings.Contains(page, "s3cr3t-key") || strings.Contains(pollBody(t, base+"/_stratus/ui/ssm/%2Fapp"), "s3cr3t-key") {
+		t.Errorf("the path page shows a SecureString's value")
+	}
+	if _, page := get(t, base+"/_stratus/ui/ssm/%2Fapp?prefix=%2Fapp%2Ffeature"); !strings.Contains(page, "showing 1 of 2 parameters") {
+		t.Errorf("the prefix search does not find only the feature flag")
+	}
+
+	// A new version, its history, a SecureString revealed by version.
+	body := op(t, base, "/_stratus/ui/ssm/%2Fapp/put", map[string][]string{"parameter": {"/app/feature-flag"}, "value": {"off"}, "type": {"String"}})
+	if !strings.Contains(body, "Stored /app/feature-flag, version 2.") || !strings.Contains(body, "History · 2 versions") {
+		t.Fatalf("put: %.300s", body)
+	}
+	op(t, base, "/_stratus/ui/ssm/%2Fapp/put", map[string][]string{"parameter": {"/app/api-key"}, "value": {"rotated"}, "type": {"SecureString"}})
+	if body := pollBody(t, base+"/_stratus/ui/ssm/%2Fapp"); strings.Contains(body, "rotated") || strings.Contains(body, "s3cr3t-key") {
+		t.Errorf("the history shows a SecureString's value")
+	}
+	if _, body := uiPost(t, base+"/_stratus/ui/ssm/%2Fapp/reveal?parameter=%2Fapp%2Fapi-key&version=1", nil, true); !strings.Contains(body, "s3cr3t-key") {
+		t.Errorf("revealing version 1: %.200s", body)
+	}
+	if _, body := uiPost(t, base+"/_stratus/ui/ssm/%2Fapp/reveal?parameter=%2Fapp%2Fapi-key", nil, true); !strings.Contains(body, "rotated") {
+		t.Errorf("revealing the current value: %.200s", body)
+	}
+	if code, _ := uiPost(t, base+"/_stratus/ui/ssm/%2Fapp/reveal?parameter=%2Fapp%2Fapi-key", nil, false); code != http.StatusForbidden {
+		t.Errorf("a reveal without HX-Request = %d", code)
+	}
+	if _, body := uiPost(t, base+"/_stratus/ui/ssm/%2Fother/reveal?parameter=%2Fapp%2Fapi-key", nil, true); strings.Contains(body, "rotated") {
+		t.Errorf("a reveal through another path's page shows the value")
+	}
+	if body := op(t, base, "/_stratus/ui/ssm/%2Fapp/put", map[string][]string{"parameter": {"/elsewhere/x"}, "value": {"1"}}); !strings.Contains(body, "Failed: that parameter is not under /app") {
+		t.Errorf("a put outside the path: %.200s", body)
+	}
+	if body := op(t, base, "/_stratus/ui/ssm/%2Fapp/delete", map[string][]string{"parameter": {"/app/feature-flag"}}); !strings.Contains(body, "Deleted /app/feature-flag.") || !strings.Contains(body, "1 parameter") {
+		t.Fatalf("delete: %.300s", body)
+	}
+
+	// Create from the overview, then delete the whole path.
+	if body := op(t, base, "/_stratus/ui/create/parameter", map[string][]string{"parameter": {"/db/host"}, "value": {"localhost"}, "type": {"String"}}); !strings.Contains(body, "Stored /db/host, version 1.") || !strings.Contains(body, `href="/_stratus/ui/ssm/%2Fdb"`) {
+		t.Fatalf("create: %.300s", body)
+	}
+	if body := op(t, base, "/_stratus/ui/create/parameter", map[string][]string{"parameter": {"/db/bad"}, "value": {"x"}, "type": {"Number"}}); !strings.Contains(body, "Failed:") {
+		t.Errorf("an unknown type should fail: %.200s", body)
+	}
+	code, redirect, _ := uiPostHeaders(t, base+"/_stratus/ui/ssm/%2Fapp/delete-resource", nil, "HX-Redirect")
+	if code != http.StatusOK || redirect != "/_stratus/ui" {
+		t.Fatalf("delete path = %d, %q", code, redirect)
+	}
+	if code, _ := get(t, base+"/_stratus/ui/ssm/%2Fapp"); code != http.StatusNotFound {
+		t.Errorf("the emptied path's page = %d", code)
+	}
+}
+
+func TestParameterPath(t *testing.T) {
+	for name, want := range map[string]string{"/app/db/host": "/app", "/app/x": "/app", "/flag": "/", "plain": "/"} {
+		if got := parameterPath(name); got != want {
+			t.Errorf("parameterPath(%q) = %q, want %q", name, got, want)
+		}
 	}
 }

@@ -92,4 +92,15 @@
 {{if eq .Kind "schedule-group"}}<form class="op" hx-post="/_stratus/ui/create/schedule-group" hx-target="#resources" hx-swap="innerHTML">
   {{template "field" (field "name" "Name" "required" "placeholder=reminders")}}
   <button>Create schedule group</button></form>{{end}}
+{{if eq .Kind "secret"}}<form class="op" hx-post="/_stratus/ui/create/secret" hx-target="#resources" hx-swap="innerHTML">
+  {{template "field" (field "name" "Name" "required" "placeholder=db/password")}}
+  {{template "field" (field "value" "Value" "rows=3" "required" "hint=Never shown on the overview; a secret's page shows it only when you reveal it.")}}
+  {{template "field" (field "description" "Description" "placeholder=Optional")}}
+  <button>Create secret</button></form>{{end}}
+{{if eq .Kind "parameter"}}<form class="op" hx-post="/_stratus/ui/create/parameter" hx-target="#resources" hx-swap="innerHTML">
+  {{template "field" (field "parameter" "Name" "required" "placeholder=/app/feature-flag")}}
+  {{template "field" (field "type" "Type" | choose parameterTypes)}}
+  {{template "field" (field "value" "Value" "rows=2" "required")}}
+  {{template "field" (field "description" "Description" "placeholder=Optional")}}
+  <button>Create parameter</button></form>{{end}}
 {{end}}

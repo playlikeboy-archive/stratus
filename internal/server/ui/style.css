@@ -239,3 +239,6 @@ h3.sub { font-size: 13px; margin: 14px 0 6px; color: var(--muted); font-weight: 
 .entry .meta b.green-text { color: var(--green); }
 .entry .meta b.amber-text { color: var(--amber); }
 .entry .meta b.red-text { color: var(--red); }
+.reveal .revealed { display: grid; gap: 4px; margin-top: 6px; }
+.dropdown.panel.reveal > summary { color: var(--accent); }
+pre.secret { border: 1px dashed color-mix(in srgb, var(--amber) 55%, var(--line)); }

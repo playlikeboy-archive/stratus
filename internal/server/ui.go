@@ -64,7 +64,11 @@ var uiTemplates = template.Must(template.New("").Funcs(template.FuncMap{
 	"ruleStates": func() []choice {
 		return withEmpty("Any state", []choice{{"ENABLED", "Enabled"}, {"DISABLED", "Disabled"}})
 	},
-	"seconds": func(n int) string { return humanDuration(time.Duration(n) * time.Second) },
+	"epochTime":      fromEpoch,
+	"pathPrefix":     func(p string) string { return strings.TrimSuffix(p, "/") },
+	"parameterTypes": func() []choice { return parameterTypes },
+	"paramValue":     paramValue,
+	"seconds":        func(n int) string { return humanDuration(time.Duration(n) * time.Second) },
 }).ParseFS(uiFiles, "ui/fields.html", "ui/page.html", "ui/resources.html", "ui/detail.html", "ui/services.html"))
 
 func (s *Server) registerUI() {
@@ -83,6 +87,7 @@ func (s *Server) registerUI() {
 	s.registerUISNS()
 	s.registerUILambda()
 	s.registerUIEvents()
+	s.registerUISecrets()
 	s.control.HandleFunc("POST /_stratus/ui/reset", s.uiAction(func(*http.Request) (string, error) {
 		if err := s.Reset(); err != nil {
 			return "", err
@@ -167,10 +172,25 @@ var resourceTypes = []choice{
 	{"", "Choose a type"}, {"queue", "SQS queue"}, {"stream", "Kinesis stream"}, {"bucket", "S3 bucket"},
 	{"table", "DynamoDB table"}, {"machine", "Step Functions state machine"}, {"topic", "SNS topic"}, {"function", "Lambda function"},
 	{"bus", "EventBridge event bus"}, {"schedule", "EventBridge Scheduler schedule"}, {"schedule-group", "EventBridge Scheduler schedule group"},
+	{"secret", "Secrets Manager secret"}, {"parameter", "SSM parameter"},
 }
 
 // filterScopes are what an SNS filter policy can read.
 var filterScopes = []choice{{"MessageAttributes", "The message attributes"}, {"MessageBody", "The message body (JSON)"}}
+
+// parameterTypes are the types of an SSM parameter.
+var parameterTypes = []choice{{"String", "String"}, {"StringList", "StringList (comma-separated)"}, {"SecureString", "SecureString (shown only when revealed)"}}
+
+// parameterValue is how a template shows a parameter's value: as it is, or
+// behind a Reveal that posts to URL.
+type parameterValue struct {
+	URL, Value string
+	Secure     bool
+}
+
+func paramValue(self, name string, version int64, typ, value string) parameterValue {
+	return parameterValue{URL: revealURL(self, name, version), Value: value, Secure: typ == "SecureString"}
+}
 
 // uiServices are the services of the overview, in the order it shows them,
 // with the names its filter buttons show.
@@ -178,6 +198,7 @@ var uiServices = []choice{
 	{"sqs", "SQS"}, {"sns", "SNS"}, {"events", "EventBridge"}, {"scheduler", "Scheduler"},
 	{"kinesis", "Kinesis"}, {"dynamodb", "DynamoDB"}, {"s3", "S3"},
 	{"lambda", "Lambda"}, {"states", "Step Functions"},
+	{"secretsmanager", "Secrets Manager"}, {"ssm", "SSM"},
 }
 
 // overview is everything the UI shows.
@@ -197,6 +218,8 @@ type overview struct {
 	Functions []functionSummary
 	Buses     []busSummary
 	Groups    []groupSummary
+	Secrets   []secretSummary
+	Paths     []pathSummary
 	// For the create form of a schedule only: its groups and targets.
 	GroupNames    []string
 	CreateTargets []choice
@@ -225,6 +248,8 @@ func (s *Server) overview(notice string) overview {
 		Functions: s.functionSummaries(),
 		Buses:     s.busSummaries(),
 		Groups:    s.groupSummaries(),
+		Secrets:   s.secretSummaries(),
+		Paths:     s.pathSummaries(),
 	}
 }
 

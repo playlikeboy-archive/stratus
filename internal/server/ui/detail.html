@@ -82,6 +82,8 @@ function editing() {
 {{end}}{{end}}
 {{if eq .Kind "topic"}}{{template "info-topic" .}}{{end}}
 {{if eq .Kind "function"}}{{template "info-function" .}}{{end}}
+{{if eq .Kind "path"}}{{template "info-path" .}}{{end}}
+{{if eq .Kind "secret"}}{{template "info-secret" .}}{{end}}
 {{if eq .Kind "group"}}{{template "info-group" .}}{{end}}
 {{if eq .Kind "bus"}}{{template "info-bus" .}}{{end}}
 {{if eq .Kind "object"}}{{with .Object}}
@@ -110,6 +112,8 @@ function editing() {
   {{template "field" (field "q" "Execution name contains" | val .F.Q)}}{{end}}
 {{if eq .Kind "topic"}}{{template "filters-topic" .}}{{end}}
 {{if eq .Kind "function"}}{{template "filters-function" .}}{{end}}
+{{if eq .Kind "path"}}{{template "filters-path" .}}{{end}}
+{{if eq .Kind "secret"}}{{template "filters-secret" .}}{{end}}
 {{if eq .Kind "group"}}{{template "filters-group" .}}{{end}}
 {{if eq .Kind "bus"}}{{template "filters-bus" .}}{{end}}
 {{end}}
@@ -176,13 +180,15 @@ function editing() {
 {{end}}
 {{if eq .Kind "topic"}}{{template "ops-topic" .}}{{end}}
 {{if eq .Kind "function"}}{{template "ops-function" .}}{{end}}
+{{if eq .Kind "path"}}{{template "ops-path" .}}{{end}}
+{{if eq .Kind "secret"}}{{template "ops-secret" .}}{{end}}
 {{if eq .Kind "group"}}{{template "ops-group" .}}{{end}}
 {{if eq .Kind "bus"}}{{template "ops-bus" .}}{{end}}
 {{end}}
 
 {{define "delete-resource"}}<form class="op" hx-post="{{.Self}}/delete-resource" hx-target="#detail" hx-swap="afterbegin"
     hx-confirm="Delete {{.Name}} and everything in it? Reset brings back only what the manifest declares.">
-    <h3>Delete {{.Name}}</h3><p>{{if eq .Kind "bucket"}}Its objects are deleted first.{{else}}With everything it holds.{{end}}</p>
+    <h3>Delete {{.Name}}</h3><p>{{if eq .Kind "bucket"}}Its objects are deleted first.{{else if eq .Kind "secret"}}Now, with every version and without a recovery window.{{else if eq .Kind "path"}}Every parameter under it, with its history.{{else}}With everything it holds.{{end}}</p>
     <button class="danger">Delete</button></form>{{end}}
 
 {{/* ---------- the polled part: what happened, then the data ---------- */}}
@@ -265,6 +271,8 @@ function editing() {
 </div>{{end}}
 {{if eq .Kind "topic"}}{{template "body-topic" .}}{{end}}
 {{if eq .Kind "function"}}{{template "body-function" .}}{{end}}
+{{if eq .Kind "path"}}{{template "body-path" .}}{{end}}
+{{if eq .Kind "secret"}}{{template "body-secret" .}}{{end}}
 {{if eq .Kind "group"}}{{template "body-group" .}}{{end}}
 {{if eq .Kind "bus"}}{{template "body-bus" .}}{{end}}
 {{end}}
