@@ -52,6 +52,8 @@ var listMembers = map[string]string{
 	"MessageSystemAttributeName":               "MessageSystemAttributeNames",
 	"MessageAttributeName":                     "MessageAttributeNames",
 	"TagKey":                                   "TagKeys",
+	"AWSAccountId":                             "AWSAccountIds",
+	"ActionName":                               "Actions",
 	"SendMessageBatchRequestEntry":             "Entries",
 	"DeleteMessageBatchRequestEntry":           "Entries",
 	"ChangeMessageVisibilityBatchRequestEntry": "Entries",
@@ -61,6 +63,7 @@ var listMembers = map[string]string{
 var noResult = map[string]bool{
 	"DeleteQueue": true, "PurgeQueue": true, "SetQueueAttributes": true, "DeleteMessage": true,
 	"ChangeMessageVisibility": true, "TagQueue": true, "UntagQueue": true,
+	"AddPermission": true, "RemovePermission": true,
 }
 
 func (s *Service) serveQuery(w http.ResponseWriter, r *http.Request) {
