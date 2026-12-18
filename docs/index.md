@@ -21,9 +21,10 @@ docker run --rm -p 4566:4566 stratusemulator/stratus
   [with Testcontainers](guides/testcontainers.md).
 - **Keeps data when you want it to.** With `-state-dir`, the services keep their data across
   restarts, chosen [per resource](guides/persistence.md).
-- **A panel to look inside.** `/_stratus/ui` shows, searches and edits queues, streams, buckets, tables and
-  state machines, and decodes
-  Kinesis records aggregated by the KPL.
+- **A panel to look inside.** `/_stratus/ui` shows, searches and edits every service: queues, topics,
+  event buses and schedules, streams, tables, buckets, functions, state machines, secrets, parameters
+  and IAM identities. It invokes functions, publishes messages, puts test events, reveals secrets
+  only on request, and decodes Kinesis records aggregated by the KPL.
 
 ## Next steps
 

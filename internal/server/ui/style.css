@@ -198,7 +198,7 @@ header h1 a { display: inline-flex; align-items: center; gap: 9px; }
 .chip[aria-pressed="true"] { background: color-mix(in srgb, var(--accent) 14%, var(--card)); color: var(--accent);
   border-color: color-mix(in srgb, var(--accent) 40%, var(--line)); }
 .chip.all { color: var(--text); }
-.filterbar .filter { flex: 0 1 220px; min-width: 180px; }
+.filterbar .filter { flex: 0 1 190px; min-width: 150px; }
 .service { margin-top: 6px; }
 .service.filtered-out { display: none; }
 .grid .card[hidden] { display: none; }
