@@ -16,6 +16,11 @@ dynamodb:
   tables: [...]
 stepFunctions:
   stateMachines: [...]
+iam:
+  policies: [...]
+  groups: [...]
+  roles: [...]
+  users: [...]
 ```
 
 Every section is optional. Resources may be listed in any order: a queue may name a dead-letter
@@ -33,7 +38,11 @@ The start fails, naming the key, when the manifest has:
 - a lifecycle rule without `expirationDays`;
 - a negative shard count;
 - a table without `partitionKey`;
-- a state machine with both, or neither, of `definition` and `definitionFile`.
+- a state machine with both, or neither, of `definition` and `definitionFile`;
+- an IAM role without `assumeRolePolicy`, a policy without `document`, an inline policy without a
+  name or a document, a `managedPolicies` entry that is neither an ARN nor a policy of
+  `iam.policies`, or a user in a group that is not declared. IAM names are compared regardless of
+  case.
 
 The AWS services' own rules apply on top, for example to queue and bucket names, or to an
 invalid state machine definition.
@@ -48,6 +57,8 @@ invalid state machine definition.
 | manifest | `persistence` at the root | every resource |
 | service | `sqs.persistence`, `kinesis.persistence`, `s3.persistence`, `dynamodb.persistence`, `stepFunctions.persistence` | every resource of the service, declared or created through the API |
 | resource | `persistence` on a queue, stream, bucket, table or state machine | that resource |
+
+IAM takes `iam.persistence`, and `persistence` on a policy, group, role or user.
 
 Unset everywhere, everything is kept whenever `-state-dir` is given. Without `-state-dir` nothing
 is kept, whatever the manifest says. See [Keeping data across restarts](../guides/persistence.md).
@@ -166,6 +177,77 @@ stepFunctions:
 ```
 
 The state machines are created last, so a definition can refer to the other resources.
+
+## `iam`
+
+IAM is global, so its section names no region. The policies are created first, then the groups,
+the roles and the users, so each can refer to those before it; all of them before the other
+services' resources.
+
+A policy document, wherever one is expected, is given in one of three forms:
+
+- the name of a file, relative to the manifest (`trust.json`); with `stratustest.WithManifest`,
+  relative to the working directory of the test;
+- inline JSON, as a string starting with `{`;
+- inline YAML, written as JSON.
+
+It must be JSON with a `Statement`: see [IAM](services.md#iam).
+
+### `iam.policies[]`
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `name` | string | required | the customer managed policy's name |
+| `document` | document | required | the policy |
+| `path` | string | `/` | its path |
+| `description` | string | none | its description |
+| `tags` | map | none | its tags |
+| `persistence` | bool | the service's | see above |
+
+Over a policy kept from an earlier run, a changed document becomes a new default version; the
+oldest other version makes room when it has five.
+
+### `iam.roles[]`
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `name` | string | required | the role's name |
+| `assumeRolePolicy` | document | required | the trust policy |
+| `path` | string | `/` | its path; cannot change for a role kept from an earlier run |
+| `description` | string | none | its description |
+| `maxSessionDuration` | int | `3600` | the longest session `AssumeRole` grants, in seconds |
+| `policies` | list | none | inline policies: a file name, whose base name without its extension names the policy, or `{name, document}` |
+| `managedPolicies` | list | none | managed policies to attach: a name from `iam.policies`, or an ARN such as `arn:aws:iam::aws:policy/ReadOnlyAccess` |
+| `tags` | map | none | its tags |
+| `persistence` | bool | the service's | see above |
+
+### `iam.groups[]`
+
+`name`, `path`, `policies`, `managedPolicies` and `persistence`, as for a role.
+
+### `iam.users[]`
+
+`name`, `path`, `policies`, `managedPolicies`, `tags` and `persistence`, as for a role, and
+`groups`, the groups of `iam.groups` the user is in. Access keys are created through the API.
+
+```yaml
+iam:
+  policies:
+    - name: read-orders
+      document: read-orders.json
+  roles:
+    - name: billing-worker
+      assumeRolePolicy: trust.json        # a file relative to the manifest, or inline JSON or YAML
+      policies: [billing-worker.json]     # inline policies, named billing-worker
+      managedPolicies:
+        - read-orders
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+  users:
+    - name: ci
+```
+
+Applied over a role, group or user kept from an earlier run, the manifest's inline policies are
+put and its managed policies attached; those added through the API stay.
 
 ## Applied over saved data
 

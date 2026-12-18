@@ -43,6 +43,8 @@ all other state in memory.
 | **S3** | objects, multipart uploads, versioning, range and conditional requests, all checksum algorithms, `aws-chunked` bodies, presigned URLs, lifecycle expiry, bucket and object tagging, event notifications to queues | ACLs, policies, object lock, replication |
 | **DynamoDB** | tables, items, `Query`/`Scan`, the full expression language, local and global secondary indexes, batches, transactions, TTL | streams, `UpdateTable` |
 | **Step Functions** | Amazon States Language with `Pass`, `Task`, `Wait`, `Choice`, `Succeed`, `Fail`, `Retry`/`Catch`, task tokens; the `sqs:sendMessage` integration | `Parallel`, `Map`, `.sync` integrations, JSONata, activities |
+| **STS** | `AssumeRole`, `AssumeRoleWithWebIdentity` (unsigned), `AssumeRoleWithSAML`, `GetSessionToken`, `GetFederationToken`, `GetAccessKeyInfo`; temporary credentials that `GetCallerIdentity` answers as the assumed role | policy enforcement: any role can be assumed; token and assertion signatures |
+| **IAM** | users, groups, roles, managed policies with versions, inline policies, attachments, access keys, instance profiles, permissions boundaries, tags, pagination, IAM's typed errors | policy enforcement (every request is allowed), login profiles, MFA, OIDC and SAML providers |
 
 An operation that is not emulated answers with an error that names it. Some optional request
 settings are accepted and have no effect: server-side encryption, and DynamoDB stream and tag settings
