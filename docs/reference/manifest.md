@@ -77,7 +77,8 @@ invalid state machine definition.
 
 IAM takes `iam.persistence`, and `persistence` on a policy, group, role or user.
 EventBridge takes `eventBridge.persistence`, and `persistence` on a bus, which covers its rules
-and their targets.
+and their targets. EventBridge Scheduler has no manifest keys: its groups and schedules follow the
+root `persistence`.
 | service | `sqs.persistence`, `kinesis.persistence`, `s3.persistence`, `dynamodb.persistence`, `stepFunctions.persistence`, `sns.persistence` | every resource of the service, declared or created through the API |
 | resource | `persistence` on a queue, stream, bucket, table, state machine or topic (with its subscriptions) | that resource |
 

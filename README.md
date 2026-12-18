@@ -49,6 +49,7 @@ all other state in memory.
 | **IAM** | users, groups, roles, managed policies with versions, inline policies, attachments, access keys, instance profiles, permissions boundaries, tags, pagination, IAM's typed errors | policy enforcement (every request is allowed), login profiles, MFA, OIDC and SAML providers |
 | **SNS** | standard and FIFO topics, subscriptions of queues and HTTP(S) endpoints with confirmation, `Publish`/`PublishBatch`, the signed message envelope, raw delivery, filter policies on attributes and body, dead-letter queues, tags; S3 notifications to topics | email, SMS, mobile push, Firehose, delivery retries |
 | **EventBridge** | event buses, permissions (stored, not enforced), rules with complete event patterns, `PutEvents` with per-entry errors, targets delivered before `PutEvents` returns (SQS with FIFO groups, SNS, Kinesis, Step Functions, other buses), `Input`/`InputPath`/`InputTransformer`, dead-letter queues, scheduled rules (`rate`, `cron`) fired on demand or every `-schedule-interval`, `TestEventPattern`, tags; S3 and Step Functions events on the default bus, the Step Functions `events:putEvents` integration | archives and replays, API destinations and connections, global endpoints, partner event sources, schema registry, Pipes, delivery retries; CloudWatch Logs and other targets are accepted, not delivered |
+| **EventBridge Scheduler** | schedule groups, schedules with `at`, `rate` and `cron` in any time zone, start and end dates, `ActionAfterCompletion`, templated targets (SQS, SNS, Kinesis, Step Functions), event bus targets, the `sqs:sendMessage`, `sns:publish` and `sfn:startExecution` universal targets, context attributes, dead-letter queues, tags of groups; schedules fire on demand or every `-schedule-interval` | flexible time windows (fire at the scheduled time), retries, KMS keys, other universal targets (accepted, not run) |
 
 An operation that is not emulated answers with an error that names it. Some optional request
 settings are accepted and have no effect: server-side encryption, and a DynamoDB table class.
@@ -60,7 +61,7 @@ every `-ttl-interval` (`stratustest.WithTTLInterval`), or once on `POST /_stratu
 DynamoDB it ignores a TTL attribute that is not a number, and one more than five years in the past.
 S3 lifecycle expiry, Kinesis trimming and the 24-hour retention of DynamoDB stream records do nothing
 until a test asks for them through the Go API.
-EventBridge scheduled rules fire every `-schedule-interval` (`stratustest.WithScheduleInterval`)
+EventBridge scheduled rules and EventBridge Scheduler schedules fire every `-schedule-interval` (`stratustest.WithScheduleInterval`)
 once their time has come, or all at once on `POST /_stratus/fire-schedules`
 (`Server.FireSchedules`); without either, they never fire.
 
@@ -252,7 +253,7 @@ saves at once; `POST /_stratus/reset` empties every resource, and the next save 
 | `POST /_stratus/reset` | drop all state and create the manifest's resources again |
 | `POST /_stratus/expire-ttl` | delete the DynamoDB items past their TTL now; answers `{"deleted": n}` |
 | `POST /_stratus/save` | save the state to `-state-dir` now; does nothing without one |
-| `POST /_stratus/fire-schedules` | fire every enabled EventBridge scheduled rule now, or only `?rule=<name>`; answers `{"fired": n}` |
+| `POST /_stratus/fire-schedules` | fire every enabled EventBridge scheduled rule and EventBridge Scheduler schedule now, or only the rule `?rule=<name>`; answers `{"fired": n}` |
 | `GET /_localstack/health` | the same answer in LocalStack's shape, for existing health checks |
 | `GET /_stratus/ui` | the web panel, below |
 

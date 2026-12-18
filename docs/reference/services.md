@@ -540,3 +540,43 @@ emulator does not deliver to are accepted, stored and returned, and never invoke
   the other S3 event types are not sent.
 - Pattern limits (the number of fields and of combinations), quotas on buses, rules and requests,
   and `ConcurrentModificationException` are not emulated.
+
+## EventBridge Scheduler
+
+REST-JSON protocol, credential scope `scheduler`.
+
+`CreateSchedule` · `CreateScheduleGroup` · `DeleteSchedule` · `DeleteScheduleGroup` ·
+`GetSchedule` · `GetScheduleGroup` · `ListScheduleGroups` · `ListSchedules` ·
+`ListTagsForResource` · `TagResource` · `UntagResource` · `UpdateSchedule`
+
+**Covers:** the `default` schedule group, which always exists and cannot be deleted, and custom
+groups with tags; schedules with `at(...)`, `rate(...)` and the six-field `cron(...)` read in
+`ScheduleExpressionTimezone` (UTC by default), `StartDate`, `EndDate`, `ENABLED` or `DISABLED`,
+`ActionAfterCompletion` `NONE` or `DELETE`; listing by group, name prefix and state, in pages;
+targets invoked through EventBridge's target registry: SQS queues (FIFO with
+`SqsParameters.MessageGroupId`), SNS topics, Kinesis streams, Step Functions state machines, event
+buses (with `EventBridgeParameters`, as an event whose detail is the input) and the universal
+targets `arn:aws:scheduler:::aws-sdk:sqs:sendMessage`, `sns:publish` and `sfn:startExecution`;
+the context attributes `<aws.scheduler.schedule-arn>`, `<aws.scheduler.scheduled-time>`,
+`<aws.scheduler.execution-id>` and `<aws.scheduler.attempt-number>` in the input; a target's
+`DeadLetterConfig` queue, which gets the input with the `ERROR_CODE`, `ERROR_MESSAGE`,
+`TARGET_ARN`, `EXECUTION_ID` and `X-Amz-Scheduler-*` attributes when the invocation fails.
+
+**Not emulated:** any other operation answers `UnknownOperationException` naming it. Other
+universal targets, and ECS, SageMaker and other templated targets the emulator does not deliver
+to, are accepted, stored and returned, and never invoked.
+
+**Differences from EventBridge Scheduler:**
+
+- Schedules fire only when asked, like EventBridge scheduled rules: every `-schedule-interval` for
+  those whose time has come, or all at once on `POST /_stratus/fire-schedules`
+  (`stratustest.Server.FireSchedules`). Missed times are not caught up; an `at` schedule in the
+  past never fires by itself, and once fired it fires no more, also on demand.
+- `FlexibleTimeWindow` is checked and stored; the schedule fires at the scheduled time.
+  `RetryPolicy` and `KmsKeyArn` are stored, not applied: a failed invocation goes to the
+  dead-letter queue at once.
+- Deleting a group deletes its schedules at once, not in the background, and the group has no
+  `DELETING` state. Tags exist on groups only, as in EventBridge Scheduler.
+- `ClientToken` is accepted and not used for idempotency; a second `CreateSchedule` with the same
+  name is a `ConflictException`.
+- Quotas and `ServiceQuotaExceededException`, `ThrottlingException` are not emulated.
