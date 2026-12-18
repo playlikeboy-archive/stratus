@@ -33,6 +33,8 @@ type Service struct {
 
 	// topicNotifier publishes an event message to an SNS topic.
 	topicNotifier func(topicARN, messageBody string) error
+	// functionNotifier invokes a Lambda function with an event message.
+	functionNotifier func(functionARN, messageBody string) error
 }
 
 // BucketOptions configures a bucket created through the Go API.
@@ -54,6 +56,8 @@ type BucketOptions struct {
 	ownership  string
 	// TopicNotifications are the SNS topics told about object events.
 	TopicNotifications []TopicNotification
+	// FunctionNotifications are the Lambda functions told about object events.
+	FunctionNotifications []FunctionNotification
 }
 
 // LifecycleRule is one lifecycle rule. A rule applies to the keys under
@@ -135,7 +139,7 @@ func (s *Service) CreateBucket(name string, opts BucketOptions) error {
 	if err := validateBucketConfig(opts); err != nil {
 		return err
 	}
-	notifications, err := notificationsFromOptions(opts)
+	notifications, err := notificationsWithFunctions(opts)
 	if err != nil {
 		return err
 	}
