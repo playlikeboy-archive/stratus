@@ -25,6 +25,8 @@ iam:
   groups: [...]
   roles: [...]
   users: [...]
+sns:
+  topics: [...]
 ```
 
 Every section is optional. Resources may be listed in any order: a queue may name a dead-letter
@@ -37,7 +39,10 @@ The start fails, naming the key, when the manifest has:
 - a key stratus does not know (a typo is not ignored);
 - a resource without a `name`, or a name declared twice in a section;
 - a dead-letter queue or a notification queue that is not declared;
-- `contentBasedDeduplication` on a queue whose name does not end in `.fifo`;
+- a topic subscription, or a bucket notification to a topic, naming a queue or a topic that is not
+  declared;
+- a FIFO queue subscribed to a standard topic, or a bucket notification to a FIFO topic;
+- `contentBasedDeduplication` on a queue or a topic whose name does not end in `.fifo`;
 - a bucket notification to a FIFO queue (S3 delivers only to standard queues);
 - a lifecycle rule without `expirationDays`;
 - a negative shard count;
@@ -65,6 +70,8 @@ invalid state machine definition.
 | resource | `persistence` on a queue, stream, bucket, table, state machine, secret or parameter | that resource |
 
 IAM takes `iam.persistence`, and `persistence` on a policy, group, role or user.
+| service | `sqs.persistence`, `kinesis.persistence`, `s3.persistence`, `dynamodb.persistence`, `stepFunctions.persistence`, `sns.persistence` | every resource of the service, declared or created through the API |
+| resource | `persistence` on a queue, stream, bucket, table, state machine or topic (with its subscriptions) | that resource |
 
 Unset everywhere, everything is kept whenever `-state-dir` is given. Without `-state-dir` nothing
 is kept, whatever the manifest says. See [Keeping data across restarts](../guides/persistence.md).
@@ -112,7 +119,8 @@ The queue URL is `http://<host>:4566/<account>/<name>`, with account `0000000000
 | `versioning` | bool | `false` | versioning enabled |
 | `lifecycle[].prefix` | string | `""` (every key) | the keys a rule applies to |
 | `lifecycle[].expirationDays` | int | required | days after creation an object expires |
-| `notifications[].queue` | string | required | a standard queue of the manifest |
+| `notifications[].queue` | string | | a standard queue of the manifest |
+| `notifications[].topic` | string | | a standard topic of the manifest, instead of a queue |
 | `notifications[].events` | list | `[s3:ObjectCreated:*]` | S3 event types |
 | `notifications[].prefix`, `.suffix` | string | none | filter on the object key |
 | `cors[].allowedOrigins`, `.allowedMethods` | list | required | origins (one `*` wildcard each) and methods (`GET`, `PUT`, `POST`, `DELETE`, `HEAD`) a rule allows |
@@ -308,6 +316,34 @@ iam:
 
 Applied over a role, group or user kept from an earlier run, the manifest's inline policies are
 put and its managed policies attached; those added through the API stay.
+## `sns.topics[]`
+
+| `name` | string | required | the topic name; ending in `.fifo` makes a FIFO topic |
+| `displayName` | string | `""` | `DisplayName` |
+| `contentBasedDeduplication` | bool | `false` | FIFO topics only |
+| `subscriptions[].queue` | string | required | a queue of the manifest; a FIFO queue only on a FIFO topic |
+| `subscriptions[].rawMessageDelivery` | bool | `false` | deliver the message itself, with its attributes, instead of SNS's JSON envelope |
+| `subscriptions[].filterPolicy` | map | none | the filter policy, written in YAML |
+| `subscriptions[].filterPolicyScope` | `MessageAttributes` or `MessageBody` | `MessageAttributes` | what the filter policy applies to |
+| `persistence` | bool | the service's | see above; it covers the topic's subscriptions |
+
+sns:
+  topics:
+    - name: orders
+      subscriptions:
+        - {queue: billing, rawMessageDelivery: true, filterPolicy: {type: [order_placed]}}
+        - queue: audit
+          filterPolicyScope: MessageBody
+          filterPolicy:
+            order:
+              total: [{numeric: [">", 100]}]
+    - name: ledger.fifo
+      contentBasedDeduplication: true
+      subscriptions:
+        - {queue: ledger.fifo}
+
+The subscriptions are confirmed at once. A broken filter policy stops the start. The topic ARN is
+`arn:aws:sns:<region>:<account>:<name>`.
 
 ## Applied over saved data
 

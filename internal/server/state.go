@@ -40,6 +40,7 @@ func (s *Server) stateFiles() []stateFile {
 		{manifest.ServiceSecretsManager, "secretsmanager.json", s.targets.SecretsManager},
 		{manifest.ServiceSSM, "ssm.json", s.targets.SSM},
 		{manifest.ServiceIAM, "iam.json", s.targets.IAM},
+		{manifest.ServiceSNS, "sns.json", s.targets.SNS},
 		{manifest.ServiceStepFunctions, "stepfunctions.json", s.targets.SFN},
 	}
 }

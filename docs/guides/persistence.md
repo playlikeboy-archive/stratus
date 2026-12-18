@@ -33,6 +33,7 @@ That is all. Unless the manifest says otherwise, every resource now keeps its da
 | S3 | buckets, every object version, multipart uploads in progress; the bytes stay on disk |
 | DynamoDB | tables, items, the TTL attribute, tags, settings changed by `UpdateTable`, streams and their records |
 | Step Functions | state machines and executions; a running execution resumes where it was |
+| SNS | topics, their subscriptions (pending ones included), tags, FIFO deduplication and sequence numbers |
 
 stratus saves every `-state-interval` (10 s) and on exit. `docker stop` sends SIGTERM, so a
 clean stop loses nothing, and a crash loses at most the last interval. `POST /_stratus/save`
@@ -77,6 +78,7 @@ At start stratus brings the saved data back, then applies the manifest over it:
 | a table's TTL attribute | taken from the manifest |
 | a table's `stream` | taken from the manifest; the stream stays while its view type is unchanged, else it is disabled and a new one enabled |
 | a state machine's definition | a new version; running executions finish on the version they started with |
+| a topic's display name and deduplication, a subscription's raw delivery and filter policy | taken from the manifest |
 | a table's keys or indexes, a stream's shard count, a state machine's type | **the start stops** with an error naming the resource |
 
 The last row cannot be applied in place, just as in AWS. Delete that resource through the API or

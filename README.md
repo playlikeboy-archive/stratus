@@ -40,13 +40,14 @@ all other state in memory.
 |---|---|---|
 | **SQS** | standard and FIFO queues, delays, visibility timeouts, long polling, message attributes, dead-letter queues, message move tasks, batch operations, retention, tags, permissions (`AddPermission`, `RemovePermission`, stored not enforced); JSON and query protocols | — |
 | **Kinesis** | streams and shards, `PutRecord`/`PutRecords`, every shard iterator type with expiry (a checkpoint of an earlier stream of the name, deleted or from before a restart, is refused as `InvalidArgumentException`), `GetRecords` with `MillisBehindLatest`, retention, tags, server-side encryption settings | enhanced fan-out (`SubscribeToShard`), shard split and merge |
-| **S3** | objects, multipart uploads, versioning, range and conditional requests, all checksum algorithms, `aws-chunked` bodies, presigned URLs, lifecycle expiry, bucket and object tagging, event notifications to queues, CORS (enforced), `GetObjectAttributes`, object lock (retention and legal hold enforced on deleting a version), policies, ACLs, encryption, public access block, ownership controls, website, logging, replication and other bucket configuration (stored and returned, not enforced) | `SelectObjectContent`, website endpoint, actual replication |
+| **S3** | objects, multipart uploads, versioning, range and conditional requests, all checksum algorithms, `aws-chunked` bodies, presigned URLs, lifecycle expiry, bucket and object tagging, event notifications to queues and SNS topics, CORS (enforced), `GetObjectAttributes`, object lock (retention and legal hold enforced on deleting a version), policies, ACLs, encryption, public access block, ownership controls, website, logging, replication and other bucket configuration (stored and returned, not enforced) | `SelectObjectContent`, website endpoint, actual replication |
 | **DynamoDB** | tables, items, `Query`/`Scan`, the full expression language, local and global secondary indexes, batches, transactions, TTL, `UpdateTable` (indexes, billing, streams, deletion protection), tags, DynamoDB Streams with every view type | backups, global tables, Kinesis streaming destinations |
-| **Step Functions** | Amazon States Language with `Pass`, `Task`, `Wait`, `Choice`, `Succeed`, `Fail`, `Retry`/`Catch`, task tokens; the `sqs:sendMessage` integration | `Parallel`, `Map`, `.sync` integrations, JSONata, activities |
+| **Step Functions** | Amazon States Language with `Pass`, `Task`, `Wait`, `Choice`, `Succeed`, `Fail`, `Retry`/`Catch`, task tokens; the `sqs:sendMessage` and `sns:publish` integrations | `Parallel`, `Map`, `.sync` integrations, JSONata, activities |
 | **Secrets Manager** | secrets by name, ARN or partial ARN, versions with `AWSCURRENT`/`AWSPREVIOUS` staging labels and `ClientRequestToken` idempotency, string and binary values, scheduled deletion and restore, filtered and paged listing, batch reads, random passwords, tags, resource policies (stored, not enforced) | rotation (the configuration is stored, nothing rotates), replication, KMS encryption |
 | **SSM Parameter Store** | `String`, `StringList` and `SecureString` (kept as plain text) parameters, versions and labels, hierarchies with `GetParametersByPath`, `GetParameter` by name, `name:version`, `name:label` or ARN, history, filters and paging, tags, tiers and `AllowedPattern` | every other Systems Manager operation, policies other than stored text |
 | **STS** | `AssumeRole`, `AssumeRoleWithWebIdentity` (unsigned), `AssumeRoleWithSAML`, `GetSessionToken`, `GetFederationToken`, `GetAccessKeyInfo`; temporary credentials that `GetCallerIdentity` answers as the assumed role | policy enforcement: any role can be assumed; token and assertion signatures |
 | **IAM** | users, groups, roles, managed policies with versions, inline policies, attachments, access keys, instance profiles, permissions boundaries, tags, pagination, IAM's typed errors | policy enforcement (every request is allowed), login profiles, MFA, OIDC and SAML providers |
+| **SNS** | standard and FIFO topics, subscriptions of queues and HTTP(S) endpoints with confirmation, `Publish`/`PublishBatch`, the signed message envelope, raw delivery, filter policies on attributes and body, dead-letter queues, tags; S3 notifications to topics | email, SMS, mobile push, Firehose, delivery retries |
 
 An operation that is not emulated answers with an error that names it. Some optional request
 settings are accepted and have no effect: server-side encryption, and a DynamoDB table class.
@@ -172,6 +173,12 @@ stepFunctions:
       definitionFile: delayed-notification.asl.json   # relative to the manifest; or `definition:` inline
       substitutions:                                  # replaces ${QueueUrl} in the definition
         QueueUrl: http://localhost:4566/000000000000/orders
+
+sns:
+  topics:
+    - name: order-events           # a name ending in .fifo makes a FIFO topic
+      subscriptions:               # queues of the manifest, confirmed at once
+        - {queue: uploads, rawMessageDelivery: true, filterPolicy: {type: [order_placed]}}
 ```
 
 Resources may be listed in any order. An unknown key, a duplicate name, or a reference to a queue
@@ -197,6 +204,8 @@ then applies the manifest over it:
 - a setting that can change in place is taken from the manifest: queue attributes, dead-letter
   links, bucket versioning, lifecycle and notifications, a table's TTL attribute and stream, a state machine's
   definition;
+  links, bucket versioning, lifecycle and notifications, a table's TTL attribute, a state machine's
+  definition, a topic's settings and its subscriptions' attributes;
 - a change that cannot be made in place, such as a table's keys or indexes, a stream's shard count
   or a state machine's type, stops the start and says which resource to delete;
 - Kinesis sequence numbers go on where they stopped, so a consumer's checkpoint stays valid;
