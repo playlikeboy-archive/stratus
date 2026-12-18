@@ -32,6 +32,7 @@ type execution struct {
 	cause   string
 	history []event
 	at      position // the state a running execution is in
+	express bool     // a synchronous Express execution: never listed or kept
 }
 
 // position is the state an execution entered last, with its input and when.
@@ -39,6 +40,7 @@ type position struct {
 	state   string // empty before the first state
 	input   any
 	entered time.Time
+	vars    map[string]any // the workflow variables when the state was entered
 }
 
 // StartExecution starts an execution of the machine with the given ARN and
@@ -89,11 +91,8 @@ func (s *Service) StartExecution(machineARN, name, input string) (string, error)
 func newName() string { return awsapi.NewID() }
 
 func (s *Service) checkIntegrationsLocked(m *machine) error {
-	for _, name := range sortedKeys(m.def.states) {
-		st := m.def.states[name]
-		if _, ok := s.integrations[st.baseResource]; st.typ == "Task" && !ok {
-			return errInvalidDefinition("state \"" + name + "\": no integration is registered for the Task resource \"" + st.baseResource + "\"")
-		}
+	if err := m.def.checkIntegrations(s.hasIntegrationLocked); err != nil {
+		return errInvalidDefinition(err.Error())
 	}
 	return nil
 }
@@ -215,7 +214,7 @@ func (s *Service) listExecutions(machineARN, status string) ([]execView, error) 
 	}
 	var picked []*execution
 	for _, e := range s.executions {
-		if e.m.name == name && (status == "" || e.status == status) {
+		if e.m.name == name && !e.express && (status == "" || e.status == status) {
 			picked = append(picked, e)
 		}
 	}

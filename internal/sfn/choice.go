@@ -13,6 +13,12 @@ type rule struct {
 	not     *rule
 	cmp     *comparison
 	next    string
+
+	// A top-level rule may assign variables; in JSONata it is a Condition
+	// and may set the state's Output.
+	assign    *assigner
+	condition *jtemplate
+	output    *jtemplate
 }
 
 // comparison tests the value at variable. kind is String, Numeric, Boolean,
@@ -52,6 +58,14 @@ func parseRule(v any, top bool) (*rule, error) {
 		r.next = s
 	} else if top {
 		return nil, fmt.Errorf("a Choice rule needs a Next")
+	}
+	if top {
+		var err error
+		if r.assign, err = parseAssign(m, false); err != nil {
+			return nil, err
+		}
+	} else if _, has := m["Assign"]; has {
+		return nil, fmt.Errorf("Assign is allowed only on a top-level Choice rule")
 	}
 	for _, key := range []string{"And", "Or", "Not", "Variable"} {
 		if _, has := m[key]; has {
@@ -106,7 +120,7 @@ func parseComparison(m map[string]any) (*comparison, error) {
 	}
 	c := &comparison{variable: v}
 	for key, operand := range m {
-		if key == "Variable" || key == "Next" || key == "Comment" {
+		if key == "Variable" || key == "Next" || key == "Comment" || key == "Assign" {
 			continue
 		}
 		if c.kind != "" {

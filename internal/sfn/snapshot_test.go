@@ -92,3 +92,33 @@ func TestSFNRestoreRefusesAnotherFormat(t *testing.T) {
 		t.Fatal("Restore of format 99 succeeded")
 	}
 }
+
+func TestARestoredParallelRunsItsBranchesAgain(t *testing.T) {
+	f := newFixture(t)
+	def := `{"StartAt":"P","States":{"P":{"Type":"Parallel","Next":"Done","Branches":[
+	  {"StartAt":"A","States":{"A":{"Type":"Wait","Seconds":10,"End":true}}},
+	  {"StartAt":"B","States":{"B":{"Type":"Pass","Result":"b","End":true}}}]},
+	  "Done":{"Type":"Pass","End":true}}}`
+	arn := f.start(t, def, `{"n":1}`)
+	f.waitEvent(t, arn, "WaitStateEntered")
+	data, err := f.svc.Snapshot(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.svc.Reset()
+	next := New(awsapi.Identity{Account: awsapi.DefaultAccount, Region: awsapi.DefaultRegion}, f.clk)
+	t.Cleanup(next.Reset)
+	if err := next.Restore(data, nil); err != nil {
+		t.Fatalf("Restore: %v", err)
+	}
+	g := &fixture{svc: next, clk: f.clk, rec: f.rec}
+	eventually(t, "the branches to start again", func() bool { return countEvents(g.view(t, arn), "WaitStateEntered") == 2 })
+	g.advance(10 * time.Second)
+	v := g.waitStatus(t, arn, statusSucceeded)
+	if v.output != `[{"n":1},"b"]` {
+		t.Errorf("output = %s", v.output)
+	}
+	if n := countEvents(v, "ParallelStateEntered"); n != 1 {
+		t.Errorf("ParallelStateEntered %d times, want 1", n)
+	}
+}

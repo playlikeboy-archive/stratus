@@ -34,6 +34,9 @@ func optionalSecs(m map[string]any, key string) (*float64, error) {
 }
 
 func (s *state) parseWait(m map[string]any) error {
+	if s.jsonata {
+		return s.parseWaitJSONata(m)
+	}
 	var err error
 	given := 0
 	for _, k := range []string{"Seconds", "SecondsPath", "Timestamp", "TimestampPath"} {
@@ -73,8 +76,12 @@ func (s *state) parseChoice(m map[string]any) error {
 	if !ok || len(list) == 0 {
 		return fmt.Errorf("a Choice state needs a non-empty Choices array")
 	}
+	parse := func(item any) (*rule, error) { return parseRule(item, true) }
+	if s.jsonata {
+		parse = parseJSONataRule
+	}
 	for i, item := range list {
-		r, err := parseRule(item, true)
+		r, err := parse(item)
 		if err != nil {
 			return fmt.Errorf("Choices[%d]: %w", i, err)
 		}
@@ -91,6 +98,9 @@ func (s *state) parseChoice(m map[string]any) error {
 }
 
 func (s *state) parseFail(m map[string]any) error {
+	if s.jsonata {
+		return s.parseFailJSONata(m)
+	}
 	var err error
 	if s.errPath, err = optionalRef(m, "ErrorPath"); err != nil {
 		return err
@@ -128,20 +138,16 @@ func (s *state) parseTask(m map[string]any) error {
 	if s.baseResource, s.waitToken, err = splitResource(resource); err != nil {
 		return err
 	}
-	if v, has := m["Retry"]; has {
-		if s.retry, err = parseRetry(v); err != nil {
-			return err
-		}
-	}
-	if v, has := m["Catch"]; has {
-		if s.catch, err = parseCatch(v); err != nil {
-			return err
-		}
+	if s.waitToken && isActivityResource(s.baseResource) {
+		return fmt.Errorf("an activity cannot be called with the .waitForTaskToken pattern")
 	}
 	return s.parseTaskTimers(m)
 }
 
 func (s *state) parseTaskTimers(m map[string]any) error {
+	if s.jsonata {
+		return s.parseTaskTimersJSONata(m)
+	}
 	var err error
 	if s.timeout, err = optionalSecs(m, "TimeoutSeconds"); err != nil {
 		return err
@@ -158,8 +164,8 @@ func (s *state) parseTaskTimers(m map[string]any) error {
 	if (s.timeout != nil && s.timeoutPath != nil) || (s.heartbeat != nil && s.hbPath != nil) {
 		return fmt.Errorf("TimeoutSeconds and HeartbeatSeconds are mutually exclusive with their Path forms")
 	}
-	if (s.heartbeat != nil || s.hbPath != nil) && !s.waitToken {
-		return fmt.Errorf("HeartbeatSeconds is supported only with the .waitForTaskToken pattern")
+	if (s.heartbeat != nil || s.hbPath != nil) && !s.waitToken && !isActivityResource(s.baseResource) {
+		return fmt.Errorf("HeartbeatSeconds is supported only with the .waitForTaskToken pattern and activities")
 	}
 	return nil
 }

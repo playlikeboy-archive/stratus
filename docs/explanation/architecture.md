@@ -74,6 +74,8 @@ These AWS integrations are emulated inside the process:
   HTTP(S) endpoints. S3 event notifications reach topics too, and Step Functions `sns:publish`
   tasks publish to them. Other services can deliver a protocol of their own, such as `lambda`,
   through the SNS package's `RegisterProtocol`, and publish with its `Publish`.
+- **Step Functions `dynamodb:*` and `aws-sdk:<service>:<action>`** tasks call DynamoDB, SQS, S3,
+  Kinesis and Step Functions of the same emulator through their own request handlers.
 
 ## Deterministic time
 

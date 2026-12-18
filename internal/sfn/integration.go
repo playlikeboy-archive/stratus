@@ -43,6 +43,10 @@ func runtimeError(format string, args ...any) *IntegrationError {
 // whose service was reset; the stopper has already recorded the outcome.
 var errCancelled = errors.New("sfn: execution cancelled")
 
+// errHistoryFull ends an execution whose history reached its limit. No Catch
+// can handle it.
+var errHistoryFull = errors.New("sfn: the execution history is full")
+
 // errExecTimeout ends an execution that outlived the machine's TimeoutSeconds.
 var errExecTimeout = errors.New("sfn: execution timed out")
 
@@ -58,8 +62,31 @@ func (s *Service) RegisterIntegration(resource string, fn Integration) {
 func (s *Service) integration(resource string) (Integration, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	fn, ok := s.integrations[resource]
-	return fn, ok
+	return s.integrationLocked(resource)
+}
+
+func (s *Service) hasIntegration(resource string) bool {
+	_, ok := s.integration(resource)
+	return ok || s.isActivityARN(resource)
+}
+
+func (s *Service) hasIntegrationLocked(resource string) bool {
+	_, ok := s.integrationLocked(resource)
+	return ok || s.isActivityARN(resource)
+}
+
+// integrationLocked finds the integration of a Task resource: an exact
+// registration first, then the resolvers in the order they were registered.
+func (s *Service) integrationLocked(resource string) (Integration, bool) {
+	if fn, ok := s.integrations[resource]; ok {
+		return fn, true
+	}
+	for _, r := range s.resolvers {
+		if fn, ok := r.resolve(resource); ok {
+			return fn, true
+		}
+	}
+	return nil, false
 }
 
 // classify turns what an integration returned into the error a state sees.
@@ -75,14 +102,15 @@ func classify(err error) error {
 	}
 }
 
-// splitResource separates a Task's Resource from its integration pattern
-// suffix. ".sync" patterns need job polling, which stratus does not emulate.
+// splitResource separates a Task's Resource from its ".waitForTaskToken"
+// suffix. A ".sync" or ".sync:2" resource is an integration of its own,
+// registered with its suffix, which waits for the job it starts.
 func splitResource(resource string) (base string, waitToken bool, err error) {
-	switch {
-	case strings.HasSuffix(resource, ".waitForTaskToken"):
-		return strings.TrimSuffix(resource, ".waitForTaskToken"), true, nil
-	case strings.HasSuffix(resource, ".sync"), strings.HasSuffix(resource, ".sync:2"):
-		return "", false, fmt.Errorf("the .sync integration pattern of resource %q is not supported by stratus", resource)
+	if base, ok := strings.CutSuffix(resource, ".waitForTaskToken"); ok {
+		if base == "" {
+			return "", false, fmt.Errorf("the resource %q names no integration", resource)
+		}
+		return base, true, nil
 	}
 	return resource, false, nil
 }

@@ -127,7 +127,7 @@ func TestTemplateErrors(t *testing.T) {
 	for name, tmpl := range map[string]string{
 		"not a string":     `{"a.$":1}`,
 		"not a path":       `{"a.$":"nope"}`,
-		"unknown function": `{"a.$":"States.MathAdd(1,2)"}`,
+		"unknown function": `{"a.$":"States.MathSubtract(1,2)"}`,
 		"wildcard path":    `{"a.$":"$.x[*]"}`,
 		"arity":            `{"a.$":"States.UUID(1)"}`,
 		"unclosed":         `{"a.$":"States.Array(1"}`,
@@ -178,7 +178,7 @@ func TestPipeline(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			e := &execution{m: &machine{def: d, name: "m"}, name: "e"}
+			e := &thread{execution: &execution{m: &machine{def: d, name: "m"}, name: "e"}}
 			out, err := e.runPass(d.states["S"], mustJSON(t, tt.input), time.Unix(0, 0))
 			if err != nil {
 				t.Fatal(err)

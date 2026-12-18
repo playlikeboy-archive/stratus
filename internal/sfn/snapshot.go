@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"sort"
+	"strings"
 	"time"
 )
 
@@ -16,6 +17,16 @@ type snapshot struct {
 	Seq        int64               `json:"seq"`
 	Machines   []machineSnapshot   `json:"machines"`
 	Executions []executionSnapshot `json:"executions"`
+	Activities []activitySnapshot  `json:"activities,omitempty"`
+	// Tags are the tags of the machines and activities, by ARN.
+	Tags map[string]map[string]string `json:"tags,omitempty"`
+}
+
+// activitySnapshot is an activity. Its waiting tasks are not kept: the Task
+// state that scheduled one schedules it again when its execution resumes.
+type activitySnapshot struct {
+	Name    string    `json:"name"`
+	Created time.Time `json:"created"`
 }
 
 // machineSnapshot is one version of a state machine.
@@ -49,6 +60,8 @@ type executionSnapshot struct {
 	State      string    `json:"state,omitempty"`
 	StateInput string    `json:"stateInput,omitempty"`
 	Entered    time.Time `json:"entered"`
+	// Variables are the workflow variables when the state was entered.
+	Variables string `json:"variables,omitempty"`
 }
 
 type eventSnapshot struct {
@@ -82,7 +95,7 @@ func (s *Service) Snapshot(keep func(name string) bool) ([]byte, error) {
 	}
 	sort.Slice(snap.Machines, func(i, j int) bool { return snap.Machines[i].Name < snap.Machines[j].Name })
 	for _, e := range s.executions {
-		if !kept(e.m.name) {
+		if !kept(e.m.name) || e.express {
 			continue
 		}
 		es := executionSnapshot{
@@ -95,10 +108,27 @@ func (s *Service) Snapshot(keep func(name string) bool) ([]byte, error) {
 		}
 		if e.status == statusRunning && e.at.state != "" {
 			es.State, es.StateInput, es.Entered = e.at.state, encodeJSON(e.at.input), e.at.entered
+			if len(e.at.vars) > 0 {
+				es.Variables = encodeJSON(e.at.vars)
+			}
 		}
 		snap.Executions = append(snap.Executions, es)
 	}
 	sort.Slice(snap.Executions, func(i, j int) bool { return snap.Executions[i].Seq < snap.Executions[j].Seq })
+	for _, a := range s.activities {
+		if kept(a.name) {
+			snap.Activities = append(snap.Activities, activitySnapshot{Name: a.name, Created: a.created})
+		}
+	}
+	sort.Slice(snap.Activities, func(i, j int) bool { return snap.Activities[i].Name < snap.Activities[j].Name })
+	for arn, tags := range s.tags {
+		if kept(arn[strings.LastIndexByte(arn, ':')+1:]) {
+			if snap.Tags == nil {
+				snap.Tags = map[string]map[string]string{}
+			}
+			snap.Tags[arn] = tags
+		}
+	}
 	return json.Marshal(snap)
 }
 
@@ -108,6 +138,7 @@ type resumption struct {
 	state   string
 	input   any
 	entered time.Time
+	vars    map[string]any
 }
 
 // Restore replaces every machine and execution with those of a snapshot and
@@ -150,13 +181,29 @@ func (s *Service) Restore(data []byte, keep func(name string) bool) error {
 		}
 	}
 
+	activities := map[string]*activity{}
+	for _, as := range snap.Activities {
+		if kept(as.Name) {
+			activities[as.Name] = &activity{name: as.Name, arn: s.ActivityARN(as.Name), created: as.Created,
+				arrived: make(chan struct{})}
+		}
+	}
+	tags := map[string]map[string]string{}
+	for arn, t := range snap.Tags {
+		name := arn[strings.LastIndexByte(arn, ':')+1:]
+		if machines[name] != nil && arn == s.StateMachineARN(name) || activities[name] != nil && arn == s.ActivityARN(name) {
+			tags[arn] = t
+		}
+	}
+
 	s.mu.Lock()
 	done := s.cancelRunningLocked(func(*execution) bool { return true })
 	s.machines, s.executions, s.tasks, s.seq = machines, executions, map[string]*taskWait{}, snap.Seq
+	s.activities, s.tags = activities, tags
 	s.mu.Unlock()
 	waitAll(done)
 	for _, r := range resume {
-		go r.e.runFrom(r.state, r.input, r.entered)
+		go r.e.runFrom(r.state, r.input, r.entered, r.vars)
 	}
 	return nil
 }
@@ -207,6 +254,14 @@ func (s *Service) restoreExecution(es executionSnapshot, machines map[string]*ma
 	if err != nil {
 		return nil, nil, fmt.Errorf("reading the input of its state: %w", err)
 	}
-	e.at = position{state: es.State, input: stateInput, entered: es.Entered}
-	return e, &resumption{e: e, state: es.State, input: stateInput, entered: es.Entered}, nil
+	var vars map[string]any
+	if es.Variables != "" {
+		v, err := decodeJSON(es.Variables)
+		if err != nil {
+			return nil, nil, fmt.Errorf("reading its variables: %w", err)
+		}
+		vars, _ = v.(map[string]any)
+	}
+	e.at = position{state: es.State, input: stateInput, entered: es.Entered, vars: vars}
+	return e, &resumption{e: e, state: es.State, input: stateInput, entered: es.Entered, vars: vars}, nil
 }

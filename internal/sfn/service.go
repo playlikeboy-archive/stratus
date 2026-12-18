@@ -38,7 +38,10 @@ type Service struct {
 	executions   map[string]*execution
 	tasks        map[string]*taskWait
 	integrations map[string]Integration
-	seq          int64 // orders executions that start in the same millisecond
+	resolvers    []namedResolver
+	activities   map[string]*activity
+	tags         map[string]map[string]string // by resource ARN
+	seq          int64                        // orders executions that start in the same millisecond
 
 	wakeMu sync.Mutex
 	wakeCh chan struct{}
@@ -57,15 +60,19 @@ type machine struct {
 }
 
 func New(identity awsapi.Identity, c clock.Clock) *Service {
-	return &Service{
+	s := &Service{
 		identity:     identity,
 		clock:        c,
 		machines:     map[string]*machine{},
 		executions:   map[string]*execution{},
 		tasks:        map[string]*taskWait{},
 		integrations: map[string]Integration{},
+		activities:   map[string]*activity{},
+		tags:         map[string]map[string]string{},
 		wakeCh:       make(chan struct{}),
 	}
+	s.registerOwnIntegrations()
+	return s
 }
 
 func (s *Service) Name() string         { return "states" }
@@ -91,11 +98,16 @@ func (s *Service) wakeChan() <-chan struct{} {
 func (s *Service) Reset() {
 	s.mu.Lock()
 	done := s.cancelRunningLocked(func(*execution) bool { return true })
+	for _, a := range s.activities {
+		close(a.arrived) // a worker polling the activity sees it is gone
+	}
 	// The state is dropped before the wait: an execution started while the
 	// cancelled ones wind down must belong to the new state, not escape it.
 	s.machines = map[string]*machine{}
 	s.executions = map[string]*execution{}
 	s.tasks = map[string]*taskWait{}
+	s.activities = map[string]*activity{}
+	s.tags = map[string]map[string]string{}
 	s.mu.Unlock()
 	waitAll(done)
 }
@@ -127,10 +139,13 @@ type CreateOption func(*createConfig)
 type createConfig struct {
 	roleARN string
 	typ     string
+	tags    []tag
 }
 
 // WithRoleARN sets the role ARN reported by DescribeStateMachine.
 func WithRoleARN(arn string) CreateOption { return func(c *createConfig) { c.roleARN = arn } }
+
+func withTags(tags []tag) CreateOption { return func(c *createConfig) { c.tags = tags } }
 
 // WithType sets the machine type, "STANDARD" (the default) or "EXPRESS".
 // Both run the same way; stratus does not emulate Express limits.
@@ -160,6 +175,12 @@ func (s *Service) CreateStateMachine(name, definition string, opts ...CreateOpti
 	if cfg.typ != typeStandard && cfg.typ != typeExpress {
 		return errValidation("Value '" + cfg.typ + "' at 'type' failed to satisfy constraint: it must be STANDARD or EXPRESS")
 	}
+	if err := checkTags(cfg.tags); err != nil {
+		return err
+	}
+	if len(cfg.tags) > maxTags {
+		return errTooManyTags(s.StateMachineARN(name))
+	}
 	def, err := s.compile(definition)
 	if err != nil {
 		return err
@@ -177,18 +198,13 @@ func (s *Service) CreateStateMachine(name, definition string, opts ...CreateOpti
 		name: name, arn: s.StateMachineARN(name), definition: definition,
 		roleARN: cfg.roleARN, typ: cfg.typ, def: def, created: now, updated: now,
 	}
+	s.setTagsLocked(s.StateMachineARN(name), cfg.tags)
 	return nil
 }
 
 // compile validates a definition against the integrations registered now.
 func (s *Service) compile(definition string) (*Definition, error) {
-	s.mu.Lock()
-	known := make(map[string]bool, len(s.integrations))
-	for r := range s.integrations {
-		known[r] = true
-	}
-	s.mu.Unlock()
-	def, err := parseDefinition(definition, func(r string) bool { return known[r] })
+	def, err := parseDefinition(definition, s.hasIntegration)
 	if err != nil {
 		return nil, errInvalidDefinition(err.Error())
 	}
@@ -237,6 +253,7 @@ func (s *Service) deleteStateMachine(arn string) error {
 		return nil // deleting a missing machine succeeds, as in AWS
 	}
 	delete(s.machines, name)
+	delete(s.tags, arn)
 	done := s.cancelRunningLocked(func(e *execution) bool { return e.m.name == name })
 	s.mu.Unlock()
 	waitAll(done)

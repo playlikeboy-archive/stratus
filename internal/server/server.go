@@ -95,6 +95,7 @@ func New(cfg Config) (*Server, error) {
 	tokens := sts.New(cfg.Identity, cfg.Clock, identities)
 	topics := sns.New(cfg.Identity, cfg.Clock)
 	wireSNS(topics, queues, buckets, machines)
+	registerServiceIntegrations(machines, queues, streams, tables, buckets)
 	s := &Server{
 		identity: cfg.Identity,
 		manifest: cfg.Manifest,

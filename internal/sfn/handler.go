@@ -1,6 +1,7 @@
 package sfn
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -21,7 +22,7 @@ const (
 	maxRequestBytes = 2 << 20
 )
 
-type operation func(s *Service, body []byte) (any, error)
+type operation func(s *Service, ctx context.Context, body []byte) (any, error)
 
 var operations = map[string]operation{
 	"CreateStateMachine":   op((*Service).opCreateStateMachine),
@@ -37,11 +38,28 @@ var operations = map[string]operation{
 	"SendTaskSuccess":      op((*Service).opSendTaskSuccess),
 	"SendTaskFailure":      op((*Service).opSendTaskFailure),
 	"SendTaskHeartbeat":    op((*Service).opSendTaskHeartbeat),
+
+	"CreateActivity":                 op((*Service).opCreateActivity),
+	"DeleteActivity":                 op((*Service).opDeleteActivity),
+	"DescribeActivity":               op((*Service).opDescribeActivity),
+	"ListActivities":                 op((*Service).opListActivities),
+	"GetActivityTask":                opCtx((*Service).opGetActivityTask),
+	"TagResource":                    op((*Service).opTagResource),
+	"UntagResource":                  op((*Service).opUntagResource),
+	"ListTagsForResource":            op((*Service).opListTagsForResource),
+	"StartSyncExecution":             opCtx((*Service).opStartSyncExecution),
+	"ValidateStateMachineDefinition": op((*Service).opValidateDefinition),
 }
 
 // op adapts a typed operation: it decodes the request body into In.
 func op[In any](fn func(*Service, In) (any, error)) operation {
-	return func(s *Service, body []byte) (any, error) {
+	return opCtx(func(s *Service, _ context.Context, in In) (any, error) { return fn(s, in) })
+}
+
+// opCtx adapts a typed operation that needs the request's context, such as
+// one that waits.
+func opCtx[In any](fn func(*Service, context.Context, In) (any, error)) operation {
+	return func(s *Service, ctx context.Context, body []byte) (any, error) {
 		var in In
 		if len(body) > 0 {
 			if err := json.Unmarshal(body, &in); err != nil {
@@ -49,7 +67,7 @@ func op[In any](fn func(*Service, In) (any, error)) operation {
 					"The request body is not valid JSON for this operation: "+err.Error())
 			}
 		}
-		return fn(s, in)
+		return fn(s, ctx, in)
 	}
 }
 
@@ -82,7 +100,7 @@ func (s *Service) serve(w http.ResponseWriter, r *http.Request) (any, error) {
 	if err != nil {
 		return nil, errValidation("The request body could not be read or is too large.")
 	}
-	return handle(s, body)
+	return handle(s, r.Context(), body)
 }
 
 type empty struct{}
@@ -117,13 +135,14 @@ type createStateMachineInput struct {
 	Definition string
 	RoleArn    string //nolint:revive // the wire name
 	Type       string
+	Tags       []tag
 }
 
 func (s *Service) opCreateStateMachine(in createStateMachineInput) (any, error) {
 	if in.Name == "" || in.Definition == "" {
 		return nil, apiError("MissingRequiredParameter", "name and definition are required.")
 	}
-	opts := []CreateOption{WithRoleARN(in.RoleArn)}
+	opts := []CreateOption{WithRoleARN(in.RoleArn), withTags(in.Tags)}
 	if in.Type != "" {
 		opts = append(opts, WithType(in.Type))
 	}

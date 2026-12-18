@@ -18,7 +18,14 @@ type pathExpr struct{ r ref }
 
 func (x pathExpr) eval(e *env) (any, error) {
 	v, ok := x.r.eval(e)
-	if !ok {
+	switch {
+	case ok:
+	case x.r.varName != "":
+		if _, defined := e.vars[x.r.varName]; !defined {
+			return nil, runtimeError("the variable $%s is not defined", x.r.varName)
+		}
+		return nil, runtimeError("the JSONPath %s could not be found in the variable $%s", x.r.p.raw, x.r.varName)
+	default:
 		return nil, runtimeError("the JSONPath %s could not be found in the input", x.r.p.raw)
 	}
 	return v, nil
@@ -48,6 +55,20 @@ var intrinsics = map[string]struct {
 	"States.JsonToString": {1, 1, fnJSONToString},
 	"States.UUID":         {0, 0, func([]any) (any, error) { return awsapi.NewID(), nil }},
 	"States.Array":        {0, -1, func(a []any) (any, error) { return append([]any{}, a...), nil }},
+
+	"States.ArrayPartition": {2, 2, fnArrayPartition},
+	"States.ArrayContains":  {2, 2, fnArrayContains},
+	"States.ArrayRange":     {3, 3, fnArrayRange},
+	"States.ArrayGetItem":   {2, 2, fnArrayGetItem},
+	"States.ArrayLength":    {1, 1, fnArrayLength},
+	"States.ArrayUnique":    {1, 1, fnArrayUnique},
+	"States.Base64Encode":   {1, 1, fnBase64Encode},
+	"States.Base64Decode":   {1, 1, fnBase64Decode},
+	"States.Hash":           {2, 2, fnHash},
+	"States.JsonMerge":      {3, 3, fnJSONMerge},
+	"States.MathRandom":     {2, 3, fnMathRandom},
+	"States.MathAdd":        {2, 2, fnMathAdd},
+	"States.StringSplit":    {2, 2, fnStringSplit},
 }
 
 func intrinsicFailure(format string, args ...any) error {

@@ -10,7 +10,7 @@ import "time"
 // Time comes from the injected clock: block sleeps for the clock's distance
 // to the deadline in real time, then asks the clock again, and Service.Wake
 // cuts the sleep short so a test can move a fake clock.
-func (e *execution) block(deadline time.Time, ev <-chan struct{}) error {
+func (e *thread) block(deadline time.Time, ev <-chan struct{}) error {
 	for {
 		wake := e.s.wakeChan()
 		if e.ctx.Err() != nil {
@@ -56,7 +56,7 @@ func (e *execution) block(deadline time.Time, ev <-chan struct{}) error {
 }
 
 // sleepUntil blocks until the clock reaches until.
-func (e *execution) sleepUntil(until time.Time) error {
+func (e *thread) sleepUntil(until time.Time) error {
 	for e.s.clock.Now().Before(until) {
 		if err := e.block(until, nil); err != nil {
 			return err
