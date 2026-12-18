@@ -35,12 +35,36 @@ type record struct {
 
 // shard is an append-only log of the records whose hash key falls in its range.
 // It has no lock of its own: the owning stream's lock guards it.
+//
+// A split or a merge closes a shard: it keeps its records, takes no more, and
+// its children, which name it as parent, take its hash keys from then on.
 type shard struct {
 	id      string
 	start   *big.Int
 	end     *big.Int
 	records []record
+
+	parent         string // empty for a shard of the stream's creation
+	adjacentParent string // the other parent of a merged shard
+	startSeq       uint64 // the counter when the shard opened
+	created        time.Time
+
+	closed   bool
+	endSeq   uint64 // the counter when the shard closed; set once closed
+	closedAt time.Time
+	// expired is a closed shard past the retention period: it is gone from
+	// every listing and cannot be read.
+	expired bool
 }
+
+// index is the shard's position in its stream's shards.
+func (sh *shard) index() int {
+	i, _ := parseShardID(sh.id)
+	return i
+}
+
+// visible is whether the shard is listed and can be read.
+func (sh *shard) visible() bool { return !sh.expired }
 
 func shardID(index int) string { return fmt.Sprintf("shardId-%012d", index) }
 
@@ -54,19 +78,29 @@ func parseShardID(id string) (index int, ok bool) {
 	return n, err == nil && n >= 0
 }
 
-// newShards splits the hash space evenly into n shards.
-func newShards(n int) []*shard {
+// uniformStarts is where n even shards of the hash space start, followed by
+// the end of the space plus one.
+func uniformStarts(n int) []*big.Int {
 	space := new(big.Int).Add(maxHashKey, big.NewInt(1))
 	starts := make([]*big.Int, n+1)
 	for i := range starts {
 		starts[i] = new(big.Int).Div(new(big.Int).Mul(space, big.NewInt(int64(i))), big.NewInt(int64(n)))
 	}
+	return starts
+}
+
+// newShards splits the hash space evenly into n shards that open at counter
+// seq and time created.
+func newShards(n int, seq uint64, created time.Time) []*shard {
+	starts := uniformStarts(n)
 	shards := make([]*shard, n)
 	for i := range shards {
 		shards[i] = &shard{
-			id:    shardID(i),
-			start: starts[i],
-			end:   new(big.Int).Sub(starts[i+1], big.NewInt(1)),
+			id:       shardID(i),
+			start:    starts[i],
+			end:      new(big.Int).Sub(starts[i+1], big.NewInt(1)),
+			startSeq: seq,
+			created:  created,
 		}
 	}
 	return shards

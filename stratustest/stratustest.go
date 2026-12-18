@@ -93,6 +93,12 @@ func Start(tb testing.TB, opts ...Option) *Server {
 	// Registered first, so it runs after the HTTP server has stopped.
 	tb.Cleanup(func() { _ = inner.Close() })
 	ts := httptest.NewUnstartedServer(inner)
+	// HTTP/2 as the stratus binary serves it: negotiated over TLS, and with
+	// prior knowledge (h2c) over plain HTTP.
+	ts.EnableHTTP2 = true
+	ts.Config.Protocols = new(http.Protocols)
+	ts.Config.Protocols.SetHTTP1(true)
+	ts.Config.Protocols.SetUnencryptedHTTP2(true)
 	if o.tls {
 		ts.StartTLS()
 	} else {

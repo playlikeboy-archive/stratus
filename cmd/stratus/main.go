@@ -120,13 +120,18 @@ func run(args []string) error {
 func serve(ctx context.Context, handler http.Handler, listener, secure net.Listener, tlsConfig *tls.Config) error {
 	// No read or write timeout: a long-polling receive is a slow request by design.
 	plain := &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second}
+	// HTTP/2 without TLS (h2c, with prior knowledge) too: the AWS SDK for
+	// Java v2's async client, and so the KCL, speaks only HTTP/2 to Kinesis.
+	plain.Protocols = new(http.Protocols)
+	plain.Protocols.SetHTTP1(true)
+	plain.Protocols.SetUnencryptedHTTP2(true)
 	servers := []*http.Server{plain}
 	served := make(chan error, 2)
 	go func() { served <- plain.Serve(listener) }()
 	if secure != nil {
-		s := &http.Server{Handler: handler, ReadHeaderTimeout: 10 * time.Second, TLSConfig: tlsConfig}
+		s, l := newHTTPSServer(handler, secure, tlsConfig)
 		servers = append(servers, s)
-		go func() { served <- s.ServeTLS(secure, "", "") }()
+		go func() { served <- s.Serve(l) }()
 	}
 
 	select {

@@ -9,9 +9,10 @@ import (
 	"time"
 )
 
-// snapshotFormat is the version of what Snapshot writes. Restore reads only
-// this one: a state written by another version is refused, never half read.
-const snapshotFormat = 1
+// snapshotFormat is the version of what Snapshot writes. Restore reads it
+// and format 1, which had neither closed shards nor consumers; a state
+// written by any other version is refused, never half read.
+const snapshotFormat = 2
 
 type snapshot struct {
 	Format  int              `json:"format"`
@@ -28,9 +29,12 @@ type streamSnapshot struct {
 	Tags           map[string]string `json:"tags,omitempty"`
 	// FirstSeq and LastSeq keep the stream's sequence numbers going where they
 	// stopped, so a consumer's checkpoint stays valid across a restart.
-	FirstSeq uint64          `json:"firstSeq"`
-	LastSeq  uint64          `json:"lastSeq"`
-	Shards   []shardSnapshot `json:"shards"`
+	FirstSeq  uint64             `json:"firstSeq"`
+	LastSeq   uint64             `json:"lastSeq"`
+	Shards    []shardSnapshot    `json:"shards"`
+	Consumers []consumerSnapshot `json:"consumers,omitempty"`
+	Metrics   []string           `json:"metrics,omitempty"`
+	Policy    string             `json:"policy,omitempty"`
 }
 
 type shardSnapshot struct {
@@ -38,6 +42,23 @@ type shardSnapshot struct {
 	Start   string           `json:"start"` // decimal: a 128-bit hash key
 	End     string           `json:"end"`
 	Records []recordSnapshot `json:"records"`
+
+	Parent         string    `json:"parent,omitempty"`
+	AdjacentParent string    `json:"adjacentParent,omitempty"`
+	StartSeq       uint64    `json:"startSeq,omitempty"` // format 1: the stream's FirstSeq
+	Created        time.Time `json:"created,omitzero"`   // format 1: the stream's creation
+	Closed         bool      `json:"closed,omitempty"`
+	EndSeq         uint64    `json:"endSeq,omitempty"`
+	ClosedAt       time.Time `json:"closedAt,omitzero"`
+	Expired        bool      `json:"expired,omitempty"`
+}
+
+type consumerSnapshot struct {
+	Name    string            `json:"name"`
+	ARN     string            `json:"arn"`
+	Created time.Time         `json:"created"`
+	Tags    map[string]string `json:"tags,omitempty"`
+	Policy  string            `json:"policy,omitempty"`
 }
 
 type recordSnapshot struct {
@@ -75,10 +96,19 @@ func snapshotStream(st *stream) streamSnapshot {
 		Name: st.name, Created: st.created, Mode: st.mode, RetentionHours: st.retentionHours,
 		EncryptionType: st.encryptionType, KeyID: st.keyID,
 		Tags: maps.Clone(st.tags), FirstSeq: st.firstSeq, LastSeq: st.lastSeq,
+		Metrics: st.metricList(), Policy: st.policy,
+	}
+	for _, c := range st.consumers {
+		ss.Consumers = append(ss.Consumers, consumerSnapshot{
+			Name: c.name, ARN: c.arn, Created: c.created, Tags: maps.Clone(c.tags), Policy: c.policy,
+		})
 	}
 	for _, sh := range st.shards {
 		shs := shardSnapshot{ID: sh.id, Start: sh.start.String(), End: sh.end.String(),
-			Records: make([]recordSnapshot, len(sh.records))}
+			Records: make([]recordSnapshot, len(sh.records)),
+			Parent:  sh.parent, AdjacentParent: sh.adjacentParent, StartSeq: sh.startSeq, Created: sh.created,
+			Closed: sh.closed, EndSeq: sh.endSeq, ClosedAt: sh.closedAt, Expired: sh.expired,
+		}
 		for i, r := range sh.records {
 			shs.Records[i] = recordSnapshot{Seq: r.seq, Arrival: r.arrival, Data: r.data, PK: r.pk}
 		}
@@ -95,7 +125,7 @@ func (s *Service) Restore(data []byte, keep func(name string) bool) error {
 	if err := json.Unmarshal(data, &snap); err != nil {
 		return fmt.Errorf("reading the Kinesis state: %w", err)
 	}
-	if snap.Format != snapshotFormat {
+	if snap.Format != snapshotFormat && snap.Format != 1 {
 		return fmt.Errorf("the Kinesis state is in format %d; this stratus reads format %d", snap.Format, snapshotFormat)
 	}
 	s.mu.Lock()
@@ -112,9 +142,7 @@ func (s *Service) Restore(data []byte, keep func(name string) bool) error {
 		streams[ss.Name] = st
 	}
 	for _, st := range s.streams {
-		st.mu.Lock()
-		st.deleted = true
-		st.mu.Unlock()
+		st.markDeleted()
 	}
 	s.streams = streams
 	return nil
@@ -128,18 +156,39 @@ func (s *Service) restoreStream(ss streamSnapshot) (*stream, error) {
 		created: ss.Created, mode: ss.Mode, retentionHours: ss.RetentionHours,
 		encryptionType: ss.EncryptionType, keyID: ss.KeyID,
 		tags: maps.Clone(ss.Tags), firstSeq: ss.FirstSeq, lastSeq: ss.LastSeq,
+		metrics: ss.Metrics, policy: ss.Policy, changed: make(chan struct{}),
 	}
-	for _, shs := range ss.Shards {
+	for _, cs := range ss.Consumers {
+		st.consumers = append(st.consumers, &consumer{
+			name: cs.Name, arn: cs.ARN, created: cs.Created, tags: maps.Clone(cs.Tags), policy: cs.Policy,
+			subs: map[string]*subscription{},
+		})
+	}
+	for i, shs := range ss.Shards {
 		start, okStart := new(big.Int).SetString(shs.Start, 10)
 		end, okEnd := new(big.Int).SetString(shs.End, 10)
 		if !okStart || !okEnd {
 			return nil, fmt.Errorf("shard %s has a malformed hash key range", shs.ID)
 		}
-		sh := &shard{id: shs.ID, start: start, end: end, records: make([]record, len(shs.Records))}
+		if idx, ok := parseShardID(shs.ID); !ok || idx != i {
+			return nil, fmt.Errorf("shard %s is out of place: shard %d expected", shs.ID, i)
+		}
+		sh := &shard{
+			id: shs.ID, start: start, end: end, records: make([]record, len(shs.Records)),
+			parent: shs.Parent, adjacentParent: shs.AdjacentParent, startSeq: shs.StartSeq, created: shs.Created,
+			closed: shs.Closed, endSeq: shs.EndSeq, closedAt: shs.ClosedAt, expired: shs.Expired,
+		}
+		if sh.startSeq == 0 {
+			sh.startSeq = ss.FirstSeq
+		}
+		if sh.created.IsZero() {
+			sh.created = ss.Created
+		}
 		for i, r := range shs.Records {
 			sh.records[i] = record{seq: r.Seq, arrival: r.Arrival, data: r.Data, pk: r.PK}
 		}
 		st.shards = append(st.shards, sh)
 	}
+	st.reindex()
 	return st, nil
 }

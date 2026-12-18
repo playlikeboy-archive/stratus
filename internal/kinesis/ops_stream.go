@@ -54,6 +54,13 @@ func (s *Service) deleteStreamOp(in deleteStreamInput) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	st.mu.RLock()
+	consumers := len(st.consumers)
+	st.mu.RUnlock()
+	if consumers > 0 && !in.EnforceConsumerDeletion {
+		return nil, errInUse("Stream " + st.name + " under account " + s.identity.Account +
+			" has registered consumers. Deregister them, or set EnforceConsumerDeletion to delete them with the stream.")
+	}
 	return empty{}, s.DeleteStream(st.name)
 }
 
@@ -80,7 +87,7 @@ func (s *Service) describeStream(in describeStreamInput) (any, error) {
 	if st.deleted {
 		return nil, s.gone(st)
 	}
-	page, more, err := pageShards(st, in.ExclusiveStartShardId, limit)
+	page, more, err := pageShards(st, in.ExclusiveStartShardId, limit, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -93,7 +100,7 @@ func (s *Service) describeStream(in describeStreamInput) (any, error) {
 		"HasMoreShards":           more,
 		"RetentionPeriodHours":    st.retentionHours,
 		"StreamCreationTimestamp": epoch(st.created),
-		"EnhancedMonitoring":      []monitoring{{ShardLevelMetrics: []string{}}},
+		"EnhancedMonitoring":      []monitoring{{ShardLevelMetrics: st.metricList()}},
 	}
 	applyEncryptionFields(description, st)
 	return map[string]any{"StreamDescription": description}, nil
@@ -116,9 +123,9 @@ func (s *Service) describeStreamSummary(in streamRef) (any, error) {
 		"StreamModeDetails":       modeDetails{StreamMode: st.mode},
 		"RetentionPeriodHours":    st.retentionHours,
 		"StreamCreationTimestamp": epoch(st.created),
-		"EnhancedMonitoring":      []monitoring{{ShardLevelMetrics: []string{}}},
-		"OpenShardCount":          len(st.shards),
-		"ConsumerCount":           0,
+		"EnhancedMonitoring":      []monitoring{{ShardLevelMetrics: st.metricList()}},
+		"OpenShardCount":          st.openCount(),
+		"ConsumerCount":           len(st.consumers),
 	}
 	applyEncryptionFields(summary, st)
 	return map[string]any{"StreamDescriptionSummary": summary}, nil

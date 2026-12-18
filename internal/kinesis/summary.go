@@ -9,7 +9,7 @@ import (
 // StreamSummary is what an overview of the emulator shows of a stream.
 type StreamSummary struct {
 	Name           string
-	Shards         int
+	Shards         int // open shards
 	Records        int // records still held, across all shards
 	RetentionHours int
 }
@@ -21,7 +21,7 @@ func (s *Service) Streams() []StreamSummary {
 	out := make([]StreamSummary, 0, len(s.streams))
 	for _, st := range s.streams {
 		st.mu.RLock()
-		sum := StreamSummary{Name: st.name, Shards: len(st.shards), RetentionHours: st.retentionHours}
+		sum := StreamSummary{Name: st.name, Shards: st.openCount(), RetentionHours: st.retentionHours}
 		for _, sh := range st.shards {
 			sum.Records += len(sh.records)
 		}
@@ -43,14 +43,22 @@ type StreamInfo struct {
 	Shards         []ShardInfo
 }
 
-// ShardInfo is one shard: its hash key range and the records it holds.
+// ShardInfo is one shard: its hash key range, the records it holds and its
+// lineage.
 type ShardInfo struct {
 	ID                             string
 	StartingHashKey, EndingHashKey string
 	Records                        int
+	// ParentShardID and AdjacentParentShardID name the shards this one was
+	// split or merged from; empty for a shard of the stream's creation.
+	ParentShardID, AdjacentParentShardID string
+	// Closed is set once a split or merge closed the shard: it takes no more
+	// records, and its children take its hash keys.
+	Closed bool
 }
 
-// Stream describes one stream.
+// Stream describes one stream. Its shards are every listed one, open or
+// closed, oldest first.
 func (s *Service) Stream(name string) (StreamInfo, error) {
 	s.mu.RLock()
 	st, ok := s.streams[name]
@@ -69,9 +77,10 @@ func (s *Service) Stream(name string) (StreamInfo, error) {
 		KeyID:          st.keyID,
 	}
 	for _, sh := range st.shards {
-		info.Shards = append(info.Shards, ShardInfo{
-			ID: sh.id, StartingHashKey: sh.start.String(), EndingHashKey: sh.end.String(), Records: len(sh.records),
-		})
+		if !sh.visible() {
+			continue
+		}
+		info.Shards = append(info.Shards, shardInfo(sh))
 	}
 	return info, nil
 }
@@ -116,4 +125,11 @@ func (s *Service) RecentRecords(name string, limit int) ([]RecordView, error) {
 		out = out[:limit]
 	}
 	return out, nil
+}
+
+func shardInfo(sh *shard) ShardInfo {
+	return ShardInfo{
+		ID: sh.id, StartingHashKey: sh.start.String(), EndingHashKey: sh.end.String(), Records: len(sh.records),
+		ParentShardID: sh.parent, AdjacentParentShardID: sh.adjacentParent, Closed: sh.closed,
+	}
 }
