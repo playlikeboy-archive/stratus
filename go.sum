@@ -38,6 +38,8 @@ github.com/aws/aws-sdk-go-v2/service/kinesis v1.60.0 h1:csg2vgd8kJyLC50fcvV3/CA8
 github.com/aws/aws-sdk-go-v2/service/kinesis v1.60.0/go.mod h1:4Mlz5K2pQEJ+9JGhEkFEe7XeOlhp6Zcx6IrBr0um/8E=
 github.com/aws/aws-sdk-go-v2/service/s3 v1.119.0 h1:o3qPU0MI3/JaytTmZfQlsWwNpywIOrsOea81QEydfRk=
 github.com/aws/aws-sdk-go-v2/service/s3 v1.119.0/go.mod h1:lHs8VyM62EivAPFD6GATgrfFGwx/NkNmn2ZTSdS4rrs=
+github.com/aws/aws-sdk-go-v2/service/scheduler v1.29.2 h1:gzZjcaCGzIHnusQVKCxRtKPNb65DwCUAjIwb24+Xcao=
+github.com/aws/aws-sdk-go-v2/service/scheduler v1.29.2/go.mod h1:L2qLxzFTZoSMVG8W0A0mkHaq0o0F8bKGiGrVSkR/XaM=
 github.com/aws/aws-sdk-go-v2/service/secretsmanager v1.53.2 h1:b9yy427O1t0Ah2UVLET7ZkOtkeurZueLyfyFhDSRs6g=
 github.com/aws/aws-sdk-go-v2/service/secretsmanager v1.53.2/go.mod h1:Jnpza2GjHMwaKvT3oeMZSIBaLTCdmcaecuZP6qNivQo=
 github.com/aws/aws-sdk-go-v2/service/sfn v1.55.0 h1:1YPlOKiQlzRdOa05IoOOCDp1tqf+/J47xknZ5o0s+Eg=

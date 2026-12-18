@@ -12,6 +12,7 @@ const (
 	ServiceIAM            = "iam"
 	ServiceSNS            = "sns"
 	ServiceEventBridge    = "eventBridge"
+	ServiceScheduler      = "scheduler"
 )
 
 // Persistence says which resources keep their data across a restart.

@@ -128,7 +128,7 @@ func WithScheduleInterval(d time.Duration) Option {
 	return func(_ testing.TB, o *options) { o.scheduleInterval = d }
 }
 
-// FireSchedules fires every enabled EventBridge scheduled rule now, whether
-// its time has come or not, and returns how many fired. Their targets have
-// the event when it returns.
+// FireSchedules fires every enabled EventBridge scheduled rule and
+// EventBridge Scheduler schedule now, whether its time has come or not, and
+// returns how many fired. Their targets have the event when it returns.
 func (s *Server) FireSchedules() int { return s.inner.FireSchedules() }

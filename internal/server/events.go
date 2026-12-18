@@ -190,13 +190,17 @@ func (s *Server) runSchedulesEvery(interval time.Duration) {
 			return
 		case <-ticker.C:
 			s.targets.EventBridge.RunDueSchedules()
+			s.schedules.RunDueSchedules()
 		}
 	}
 }
 
-// FireSchedules fires every enabled EventBridge scheduled rule now, whether
-// its time has come or not, and returns how many fired.
-func (s *Server) FireSchedules() int { return s.targets.EventBridge.FireSchedules() }
+// FireSchedules fires every enabled EventBridge scheduled rule and
+// EventBridge Scheduler schedule now, whether its time has come or not (an
+// at() schedule that fired already excepted), and returns how many fired.
+func (s *Server) FireSchedules() int {
+	return s.targets.EventBridge.FireSchedules() + s.schedules.FireSchedules()
+}
 
 // handleFireSchedules fires every enabled scheduled rule, or only the one
 // named by ?rule=.

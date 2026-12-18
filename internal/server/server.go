@@ -20,6 +20,7 @@ import (
 	"github.com/stratus-emulator/stratus/internal/kinesis"
 	"github.com/stratus-emulator/stratus/internal/manifest"
 	"github.com/stratus-emulator/stratus/internal/s3"
+	"github.com/stratus-emulator/stratus/internal/scheduler"
 	"github.com/stratus-emulator/stratus/internal/secretsmanager"
 	"github.com/stratus-emulator/stratus/internal/sfn"
 	"github.com/stratus-emulator/stratus/internal/sns"
@@ -72,6 +73,8 @@ type Server struct {
 
 	closeOnce sync.Once
 	closed    chan struct{} // closed by Close; stops the background TTL expiry
+
+	schedules *scheduler.Service
 }
 
 func New(cfg Config) (*Server, error) {
@@ -122,6 +125,7 @@ func New(cfg Config) (*Server, error) {
 	s.control.Handle(sns.ControlPath, topics.ControlHandler())
 	s.gateway.Add(bus)
 	s.targets.EventBridge = bus
+	s.addScheduler(bus, cfg.Clock)
 	s.control.HandleFunc("POST /_stratus/fire-schedules", s.handleFireSchedules)
 	s.control.HandleFunc("GET /_stratus/ready", s.handleReady)
 	s.control.HandleFunc("POST /_stratus/reset", s.handleReset)
