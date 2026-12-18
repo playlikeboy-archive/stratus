@@ -112,6 +112,7 @@ func (s *Service) newExecutionLocked(m *machine, arn, name, rawInput string, inp
 	e.addLocked("ExecutionStarted", "executionStartedEventDetails",
 		map[string]any{"input": rawInput, "inputDetails": map[string]any{"truncated": false}, "roleArn": m.roleARN})
 	s.executions[arn] = e
+	e.observeLocked()
 	return e
 }
 
@@ -135,6 +136,7 @@ func (e *execution) closeLocked(status, output, errName, cause string) {
 			tk.timedOut = true
 		}
 	}
+	e.observeLocked()
 }
 
 // finish records the outcome from the execution's own goroutine, unless a

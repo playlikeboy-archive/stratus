@@ -33,6 +33,8 @@ type Service struct {
 
 	// topicNotifier publishes an event message to an SNS topic.
 	topicNotifier func(topicARN, messageBody string) error
+	// eventBridgeNotifier puts an event on the default EventBridge bus.
+	eventBridgeNotifier func(detailType, bucketARN, detail string) error
 }
 
 // BucketOptions configures a bucket created through the Go API.
@@ -54,6 +56,9 @@ type BucketOptions struct {
 	ownership  string
 	// TopicNotifications are the SNS topics told about object events.
 	TopicNotifications []TopicNotification
+	// EventBridge sends the bucket's object events to the default
+	// EventBridge bus, as an EventBridgeConfiguration does.
+	EventBridge bool
 }
 
 // LifecycleRule is one lifecycle rule. A rule applies to the keys under

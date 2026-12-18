@@ -14,12 +14,14 @@ github.com/aws/aws-sdk-go-v2/internal/configsources v1.5.19 h1:0h578JRG5NDQyPnrj
 github.com/aws/aws-sdk-go-v2/internal/configsources v1.5.19/go.mod h1:XINjT1iAu96/uiMtXIYo3RnkySkKcRXx5TVAozZLstc=
 github.com/aws/aws-sdk-go-v2/internal/endpoints/v2 v2.8.19 h1:FUzXHjsc4tzvrPRCoYFqTnZXR2eYw+LCRU5V9SjWGls=
 github.com/aws/aws-sdk-go-v2/internal/endpoints/v2 v2.8.19/go.mod h1:S94UR9WHx1p0gigea7Xh02I/0VLnCSNOnMqSJXtCOtM=
-github.com/aws/aws-sdk-go-v2/internal/v4a v1.5.17 h1:inXfHgQeGiUnH15jXcMB5LSHM3FZpIfcm6LiUMYdjQk=
-github.com/aws/aws-sdk-go-v2/internal/v4a v1.5.17/go.mod h1:JzZN0aie11KugBovlwgPnYGwifevSUdHy8gsCWgoEmU=
+github.com/aws/aws-sdk-go-v2/internal/v4a v1.5.19 h1:zcdMrup6257dWZ7NJJ3/a6e0M1uB4nAO/5dxLE18/zY=
+github.com/aws/aws-sdk-go-v2/internal/v4a v1.5.19/go.mod h1:K6c7OLSfgNbxGUsFdBXNFuzpWHiFeLSfJXLcxkDxXlA=
 github.com/aws/aws-sdk-go-v2/service/dynamodb v1.76.0 h1:xZZKX8zkdOhvUTJbJZygO+/HVIX8Wi2SwVvehTASPZo=
 github.com/aws/aws-sdk-go-v2/service/dynamodb v1.76.0/go.mod h1:4OrI1gWXkKW43iRHCK/iXIu4IppN9NqfWI4mCvUKGN8=
 github.com/aws/aws-sdk-go-v2/service/dynamodbstreams v1.50.0 h1:XyodtHFz236zaxBjreaox/mejAi2dKz6Np8Ek8NiLzg=
 github.com/aws/aws-sdk-go-v2/service/dynamodbstreams v1.50.0/go.mod h1:WXDkmrgi44S9EsgvIQYlJ9uXsKRPG/OKNCWbf2HInes=
+github.com/aws/aws-sdk-go-v2/service/eventbridge v1.57.2 h1:CUH5o3mWe8ckjvIy8a1EsP0K2dkJoy7sj6oc408Pszs=
+github.com/aws/aws-sdk-go-v2/service/eventbridge v1.57.2/go.mod h1:FdtHUuClRBHSQRL9qV5eEzzCbIk3tBkkfpOZD4xPaBU=
 github.com/aws/aws-sdk-go-v2/service/iam v1.72.2 h1:wVMQm5Rt5HfF+8ljbQOCKvB82bQYNPpL0He4vvMdtIw=
 github.com/aws/aws-sdk-go-v2/service/iam v1.72.2/go.mod h1:pkLrY55/JfLVI4Mc3TYtebi/STHA/SO3ceUgt/szzX4=
 github.com/aws/aws-sdk-go-v2/service/internal/accept-encoding v1.13.29 h1:1FLpyiKvWlXXHT7nf0nTIClHeoomoeo0QZU+9fUL6Fw=

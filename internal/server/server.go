@@ -14,6 +14,7 @@ import (
 	"github.com/stratus-emulator/stratus/internal/awsapi"
 	"github.com/stratus-emulator/stratus/internal/clock"
 	"github.com/stratus-emulator/stratus/internal/dynamodb"
+	"github.com/stratus-emulator/stratus/internal/events"
 	"github.com/stratus-emulator/stratus/internal/gateway"
 	"github.com/stratus-emulator/stratus/internal/iam"
 	"github.com/stratus-emulator/stratus/internal/kinesis"
@@ -46,6 +47,11 @@ type Config struct {
 	// StateInterval is how often the state is saved, besides on Close.
 	// Zero: DefaultStateInterval.
 	StateInterval time.Duration
+	// ScheduleInterval is how often the EventBridge scheduled rules whose
+	// time has come are fired in the background. Zero: never by themselves,
+	// only through FireSchedules or POST /_stratus/fire-schedules, so tests
+	// stay deterministic.
+	ScheduleInterval time.Duration
 }
 
 // Server is one emulator. It is ready as soon as New returns: the manifest's
@@ -95,6 +101,8 @@ func New(cfg Config) (*Server, error) {
 	tokens := sts.New(cfg.Identity, cfg.Clock, identities)
 	topics := sns.New(cfg.Identity, cfg.Clock)
 	wireSNS(topics, queues, buckets, machines)
+	bus := events.New(cfg.Identity, cfg.Clock)
+	wireEvents(bus, queues, topics, streams, machines, buckets)
 	s := &Server{
 		identity: cfg.Identity,
 		manifest: cfg.Manifest,
@@ -112,6 +120,9 @@ func New(cfg Config) (*Server, error) {
 	s.gateway.Add(identities, tokens)
 	s.targets.SNS = topics
 	s.control.Handle(sns.ControlPath, topics.ControlHandler())
+	s.gateway.Add(bus)
+	s.targets.EventBridge = bus
+	s.control.HandleFunc("POST /_stratus/fire-schedules", s.handleFireSchedules)
 	s.control.HandleFunc("GET /_stratus/ready", s.handleReady)
 	s.control.HandleFunc("POST /_stratus/reset", s.handleReset)
 	s.control.HandleFunc("POST /_stratus/save", s.handleSave)
@@ -132,6 +143,9 @@ func New(cfg Config) (*Server, error) {
 	}
 	if cfg.TTLInterval > 0 {
 		go s.expireTTLEvery(cfg.TTLInterval)
+	}
+	if cfg.ScheduleInterval > 0 {
+		go s.runSchedulesEvery(cfg.ScheduleInterval)
 	}
 	if s.stateDir != "" {
 		if err := s.Save(); err != nil {

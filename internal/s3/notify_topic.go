@@ -28,6 +28,7 @@ func (s *Service) SetTopicNotifier(fn func(topicARN, messageBody string) error) 
 // into the wire form.
 func notificationsFromOptions(opts BucketOptions) (notificationConfiguration, error) {
 	cfg, err := notificationsFromQueues(opts.Notifications)
+	cfg.EventBridge = eventBridgeConfig(opts)
 	if err != nil || len(opts.TopicNotifications) == 0 {
 		return cfg, err
 	}

@@ -41,6 +41,7 @@ func (s *Server) stateFiles() []stateFile {
 		{manifest.ServiceSSM, "ssm.json", s.targets.SSM},
 		{manifest.ServiceIAM, "iam.json", s.targets.IAM},
 		{manifest.ServiceSNS, "sns.json", s.targets.SNS},
+		{manifest.ServiceEventBridge, "events.json", s.targets.EventBridge},
 		{manifest.ServiceStepFunctions, "stepfunctions.json", s.targets.SFN},
 	}
 }
