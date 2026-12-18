@@ -55,6 +55,16 @@
   </div>{{end}}
 </div>{{else}}<div class="none">No buckets.</div>{{end}}
 </section>
+<section class="service" data-service="lambda">
+<h2>Functions <small>Lambda · {{len .Functions}}</small></h2>
+{{if .Functions}}<div class="grid">{{range .Functions}}
+  <div class="card{{if .Failing}} red{{else if .Mappings}} green{{end}}">
+    <a class="name card-link" href="/_stratus/ui/lambda/{{pathEscape .Name}}" title="{{.Name}}">{{.Name}}</a>
+    <div class="big">{{.Mappings}}<small>event sources</small></div>
+    <div class="stats">{{if .Failing}}<span class="red"><b>{{.Failing}}</b> failing</span>{{end}}<span>{{if eq .Mode "endpoint"}}Endpoint{{else if eq .Mode "native"}}Native{{else}}Not runnable{{end}}</span>{{if .Runtime}}<span>{{.Runtime}}</span>{{end}}<span><b>{{seconds .Timeout}}</b> timeout</span></div>
+  </div>{{end}}
+</div>{{else}}<div class="none">No functions.</div>{{end}}
+</section>
 <section class="service" data-service="states">
 <h2>State machines <small>Step Functions · {{len .Machines}}</small></h2>
 {{if .Machines}}<div class="grid">{{range .Machines}}

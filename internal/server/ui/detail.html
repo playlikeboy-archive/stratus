@@ -81,6 +81,7 @@ function editing() {
   <details class="dropdown panel"><summary>Definition</summary><pre>{{(decode .Definition).Text}}</pre></details>
 {{end}}{{end}}
 {{if eq .Kind "topic"}}{{template "info-topic" .}}{{end}}
+{{if eq .Kind "function"}}{{template "info-function" .}}{{end}}
 {{if eq .Kind "object"}}{{with .Object}}
   <dl><div><dt>Key</dt><dd><code>{{.View.Key}}</code></dd></div><div><dt>Size</dt><dd>{{bytes .View.Size}}</dd></div>
   <div><dt>Last modified</dt><dd>{{time .View.LastModified}}</dd></div>
@@ -106,6 +107,7 @@ function editing() {
 {{if eq .Kind "machine"}}{{template "field" (field "status" "Status" | choose statusFilter | val .F.Status)}}
   {{template "field" (field "q" "Execution name contains" | val .F.Q)}}{{end}}
 {{if eq .Kind "topic"}}{{template "filters-topic" .}}{{end}}
+{{if eq .Kind "function"}}{{template "filters-function" .}}{{end}}
 {{end}}
 
 {{/* ---------- operations: each form posts with the filters and refreshes #detail ---------- */}}
@@ -169,6 +171,7 @@ function editing() {
   <div class="op"><h3>Executions</h3><p>An execution cannot be changed; a running one can be stopped from its row.</p></div>
 {{end}}
 {{if eq .Kind "topic"}}{{template "ops-topic" .}}{{end}}
+{{if eq .Kind "function"}}{{template "ops-function" .}}{{end}}
 {{end}}
 
 {{define "delete-resource"}}<form class="op" hx-post="{{.Self}}/delete-resource" hx-target="#detail" hx-swap="afterbegin"
@@ -255,6 +258,7 @@ function editing() {
   </div>{{else}}<div class="none">{{if or .F.Q .F.Status}}No execution matches.{{else}}No executions yet.{{end}}</div>{{end}}
 </div>{{end}}
 {{if eq .Kind "topic"}}{{template "body-topic" .}}{{end}}
+{{if eq .Kind "function"}}{{template "body-function" .}}{{end}}
 {{end}}
 {{end}}
 

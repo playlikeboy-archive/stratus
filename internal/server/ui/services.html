@@ -56,3 +56,69 @@
     <td class="row-actions"><form hx-post="{{$.Self}}/unsubscribe" hx-target="#detail" hx-swap="innerHTML" hx-include="#filters" hx-confirm="Unsubscribe {{.Endpoint}}?"><input type="hidden" name="subscription" value="{{.ARN}}"><button class="small danger">Unsubscribe</button></form></td>
   </tr>{{end}}
 </table></div>{{else}}<div class="none">{{if $.F.Q}}No subscription matches.{{else}}No subscriptions.{{end}}</div>{{end}}{{end}}{{end}}
+
+{{/* ---------- Lambda function ---------- */}}
+{{define "run-mode"}}{{if eq .Mode "endpoint"}}Endpoint <code>{{.Endpoint}}</code>{{else if eq .Mode "native"}}Native: its <code>bootstrap</code> runs in stratus{{else}}Stored only: stratus has no runtime for it{{end}}{{end}}
+
+{{define "info-function"}}{{with .Function}}{{with .Config}}
+  <dl><div><dt>How it runs</dt><dd>{{template "run-mode" $.Function}}</dd></div>
+  <div><dt>Runtime</dt><dd>{{if .Runtime}}{{.Runtime}}{{else}}None (container image){{end}}</dd></div>
+  {{if .Handler}}<div><dt>Handler</dt><dd><code>{{.Handler}}</code></dd></div>{{end}}
+  <div><dt>Timeout</dt><dd>{{seconds .Timeout}}</dd></div><div><dt>Memory</dt><dd>{{.MemorySize}} MB</dd></div>
+  <div><dt>Package</dt><dd>{{.PackageType}}{{if .CodeSize}} · {{bytes .CodeSize}}{{end}}</dd></div>
+  {{if .Description}}<div><dt>Description</dt><dd>{{.Description}}</dd></div>{{end}}
+  <div><dt>Role</dt><dd>{{.Role}}</dd></div><div><dt>Last modified</dt><dd>{{.LastModified}}</dd></div>
+  <div><dt>ARN</dt><dd>{{.FunctionArn}}</dd></div>
+  <div><dt>Tags</dt><dd>{{template "tags" $.Function.Tags}}</dd></div></dl>{{end}}
+  <div class="scroll"><table><tr><th>Environment variable</th><th>Value</th></tr>
+  {{with .Config.Environment}}{{range $k, $v := .Variables}}<tr><td class="key">{{$k}}</td><td class="key">{{$v}}</td></tr>{{else}}<tr><td colspan="2">None</td></tr>{{end}}{{else}}<tr><td colspan="2">None</td></tr>{{end}}</table></div>
+{{end}}{{end}}
+
+{{define "filters-function"}}{{template "field" (field "status" "Mapping state" | choose mappingStates | val .F.Status)}}
+  {{template "field" (field "q" "Event source contains" "placeholder=orders" | val .F.Q)}}{{end}}
+
+{{define "ops-function"}}{{with .Function}}
+  <form class="op wide" hx-post="{{$.Self}}/invoke" hx-target="#invoke-result" hx-swap="innerHTML">
+    <h3>Invoke</h3>
+    <div class="row">{{template "field" (field "qualifier" "Version or alias" | choose (opt "" .Qualifier))}}</div>
+    {{template "field" (field "payload" "Event (JSON)" "rows=4" `placeholder={"name": "stratus"}`)}}
+    <button>Invoke</button>
+    <div id="invoke-result" aria-live="polite"></div></form>
+  <form class="op" hx-post="{{$.Self}}/publish" hx-target="#detail" hx-swap="innerHTML" hx-include="#filters">
+    <h3>Publish a version</h3><p>Freezes the code and settings of $LATEST as a new numbered version.</p>
+    {{template "field" (field "description" "Description" "placeholder=Optional")}}
+    <button>Publish</button></form>
+  <form class="op" hx-post="{{$.Self}}/alias" hx-target="#detail" hx-swap="innerHTML" hx-include="#filters">
+    <h3>Create or move an alias</h3>
+    <div class="row">{{template "field" (field "alias" "Alias" "required" "placeholder=live")}}
+    {{template "field" (field "version" "Points at" | choose (opt "" .Qualifier))}}</div>
+    <button>Save the alias</button></form>
+{{end}}{{end}}
+
+{{define "body-function"}}{{with .Function}}<h3 class="sub">Event source mappings</h3>{{if .Mappings}}<div class="scroll"><table>
+  <tr><th>Event source</th><th>State</th><th class="n">Batch size</th><th>Last result</th><th></th></tr>
+  {{range .Mappings}}<tr>
+    <td class="key">{{if .SourceLink}}<a href="{{.SourceLink}}">{{.Source}}</a>{{else}}{{.EventSourceArn}}{{end}}</td>
+    <td><b class="{{if eq .State "Enabled"}}green-text{{else}}amber-text{{end}}">{{.State}}</b></td>
+    <td class="n">{{.BatchSize}}</td>
+    <td class="wrap{{if .Failed}} red-text{{end}}">{{if .LastProcessingResult}}{{.LastProcessingResult}}{{else}}Not reported for queues{{end}}</td>
+    <td class="row-actions">
+      <form hx-post="{{$.Self}}/mapping-state" hx-target="#detail" hx-swap="innerHTML" hx-include="#filters"><input type="hidden" name="uuid" value="{{.UUID}}"><input type="hidden" name="enabled" value="{{if eq .State "Enabled"}}false{{else}}true{{end}}"><button class="small">{{if eq .State "Enabled"}}Disable{{else}}Enable{{end}}</button></form>
+      <form hx-post="{{$.Self}}/mapping-delete" hx-target="#detail" hx-swap="innerHTML" hx-include="#filters" hx-confirm="Delete the mapping from {{.Source}}?"><input type="hidden" name="uuid" value="{{.UUID}}"><button class="small danger">Delete</button></form></td>
+  </tr>{{end}}
+</table></div>{{else}}<div class="none">{{if or $.F.Q $.F.Status}}No event source mapping matches.{{else}}No event source mappings: the function runs only when it is invoked.{{end}}</div>{{end}}
+<div class="tables">
+  <div class="scroll"><table><tr><th>Version</th><th>Description</th><th>Last modified</th></tr>
+  <tr><td class="key">$LATEST</td><td>The code and settings as they are now</td><td>{{.Config.LastModified}}</td></tr>
+  {{range .Versions}}<tr><td class="key">{{.Version}}</td><td>{{.Description}}</td><td>{{.LastModified}}</td></tr>{{end}}</table></div>
+  <div class="scroll"><table><tr><th>Alias</th><th>Points at</th><th>Description</th></tr>
+  {{range .Aliases}}<tr><td class="key">{{.Name}}</td><td class="key">{{.FunctionVersion}}</td><td>{{.Description}}</td></tr>{{else}}<tr><td colspan="3">No aliases</td></tr>{{end}}</table></div>
+</div>{{end}}{{end}}
+
+{{define "invoke-result"}}<div class="result">
+  {{if .Error}}<div class="notice error">Failed: {{.Error}}</div>{{else}}
+  <div class="meta"><b class="{{if .FunctionError}}red-text{{else}}green-text{{end}}">{{if .FunctionError}}Function error ({{.FunctionError}}){{else}}Succeeded{{end}}</b>
+    <span>Version <b>{{.Version}}</b></span><span>Took <b>{{.Took}}</b></span></div>
+  <small>Returned</small><pre>{{jsonText .Payload}}</pre>
+  {{if .Log}}<small>Log tail</small><pre>{{.Log}}</pre>{{end}}{{end}}
+</div>{{end}}

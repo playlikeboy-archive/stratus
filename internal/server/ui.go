@@ -58,6 +58,10 @@ var uiTemplates = template.Must(template.New("").Funcs(template.FuncMap{
 	"labelled":      withEmpty,
 	"jsonText":      jsonText,
 	"filterScopes":  func() []choice { return filterScopes },
+	"mappingStates": func() []choice {
+		return withEmpty("Any state", []choice{{"Enabled", "Enabled"}, {"Disabled", "Disabled"}})
+	},
+	"seconds": func(n int) string { return humanDuration(time.Duration(n) * time.Second) },
 }).ParseFS(uiFiles, "ui/fields.html", "ui/page.html", "ui/resources.html", "ui/detail.html", "ui/services.html"))
 
 func (s *Server) registerUI() {
@@ -74,6 +78,7 @@ func (s *Server) registerUI() {
 	s.control.HandleFunc("GET /_stratus/ui/create-form", s.handleUICreateForm)
 	s.registerUIDetails()
 	s.registerUISNS()
+	s.registerUILambda()
 	s.control.HandleFunc("POST /_stratus/ui/reset", s.uiAction(func(*http.Request) (string, error) {
 		if err := s.Reset(); err != nil {
 			return "", err
@@ -153,7 +158,7 @@ func (s *Server) handleUICreateForm(w http.ResponseWriter, r *http.Request) {
 // resourceTypes are the kinds of resource the create panel makes.
 var resourceTypes = []choice{
 	{"", "Choose a type"}, {"queue", "SQS queue"}, {"stream", "Kinesis stream"}, {"bucket", "S3 bucket"},
-	{"table", "DynamoDB table"}, {"machine", "Step Functions state machine"}, {"topic", "SNS topic"},
+	{"table", "DynamoDB table"}, {"machine", "Step Functions state machine"}, {"topic", "SNS topic"}, {"function", "Lambda function"},
 }
 
 // filterScopes are what an SNS filter policy can read.
@@ -164,23 +169,24 @@ var filterScopes = []choice{{"MessageAttributes", "The message attributes"}, {"M
 var uiServices = []choice{
 	{"sqs", "SQS"}, {"sns", "SNS"},
 	{"kinesis", "Kinesis"}, {"dynamodb", "DynamoDB"}, {"s3", "S3"},
-	{"states", "Step Functions"},
+	{"lambda", "Lambda"}, {"states", "Step Functions"},
 }
 
 // overview is everything the UI shows.
 type overview struct {
-	Kind     string // the kind chosen in the create panel
-	Notice   string
-	Region   string
-	Account  string
-	Services []string
-	At       string
-	Queues   []queueSummary
-	Streams  []kinesis.StreamSummary
-	Buckets  []s3.BucketSummary
-	Tables   []dynamodb.TableSummary
-	Machines []sfn.MachineSummary
-	Topics   []topicSummary
+	Kind      string // the kind chosen in the create panel
+	Notice    string
+	Region    string
+	Account   string
+	Services  []string
+	At        string
+	Queues    []queueSummary
+	Streams   []kinesis.StreamSummary
+	Buckets   []s3.BucketSummary
+	Tables    []dynamodb.TableSummary
+	Machines  []sfn.MachineSummary
+	Topics    []topicSummary
+	Functions []functionSummary
 }
 
 type queueSummary struct {
@@ -192,17 +198,18 @@ type queueSummary struct {
 func (s *Server) overview(notice string) overview {
 	t := s.targets
 	return overview{
-		Notice:   notice,
-		Region:   s.identity.Region,
-		Account:  s.identity.Account,
-		Services: s.gateway.Services(),
-		At:       time.Now().Format("15:04:05"),
-		Queues:   s.queueSummaries(),
-		Streams:  t.Kinesis.Streams(),
-		Buckets:  t.S3.Buckets(),
-		Tables:   t.DynamoDB.Tables(),
-		Machines: t.SFN.StateMachines(),
-		Topics:   s.topicSummaries(),
+		Notice:    notice,
+		Region:    s.identity.Region,
+		Account:   s.identity.Account,
+		Services:  s.gateway.Services(),
+		At:        time.Now().Format("15:04:05"),
+		Queues:    s.queueSummaries(),
+		Streams:   t.Kinesis.Streams(),
+		Buckets:   t.S3.Buckets(),
+		Tables:    t.DynamoDB.Tables(),
+		Machines:  t.SFN.StateMachines(),
+		Topics:    s.topicSummaries(),
+		Functions: s.functionSummaries(),
 	}
 }
 

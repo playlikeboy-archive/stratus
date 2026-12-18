@@ -92,7 +92,9 @@ func newServicesServer(t *testing.T) (*Server, string) {
 			_ = json.NewEncoder(w).Encode(map[string]string{"errorType": "Boom", "errorMessage": "asked to fail"})
 			return
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"greeting": "hello " + toString(event["name"])})
+		enc := json.NewEncoder(w)
+		enc.SetEscapeHTML(false) // a hostile name comes back as it is
+		_ = enc.Encode(map[string]any{"greeting": "hello " + toString(event["name"])})
 	}))
 	t.Cleanup(fn.Close)
 	m, err := manifest.Parse([]byte(strings.ReplaceAll(servicesManifest, "{{endpoint}}", fn.URL)))
@@ -257,16 +259,98 @@ func TestUIServiceChangesNeedHTMX(t *testing.T) {
 var servicePosts = []string{
 	"/_stratus/ui/create/topic", "/_stratus/ui/sns/orders/publish", "/_stratus/ui/sns/orders/subscribe",
 	"/_stratus/ui/sns/orders/unsubscribe", "/_stratus/ui/sns/orders/delete-resource",
+	"/_stratus/ui/create/function", "/_stratus/ui/lambda/greeter/invoke", "/_stratus/ui/lambda/greeter/publish",
+	"/_stratus/ui/lambda/greeter/alias", "/_stratus/ui/lambda/greeter/mapping-state", "/_stratus/ui/lambda/greeter/mapping-delete",
+	"/_stratus/ui/lambda/greeter/delete-resource",
 }
 
 // Names and values a user chose are shown as text, never as markup.
 func TestUIServicesEscapeHostileContent(t *testing.T) {
-	srv, base := newServicesServer(t)
+	_, base := newServicesServer(t)
 	hostile := `<img src=x onerror=alert(1)>`
 	op(t, base, "/_stratus/ui/sns/orders/subscribe", map[string][]string{"protocol": {"http"}, "endpoint": {"http://x/" + hostile}})
 	_, page := get(t, base+"/_stratus/ui/sns/orders")
 	if strings.Contains(page, hostile) || !strings.Contains(page, "&lt;img src=x onerror=alert(1)&gt;") {
 		t.Errorf("the topic page does not escape an endpoint")
 	}
-	_ = srv
+	_, body := uiPost(t, base+"/_stratus/ui/lambda/greeter/invoke", map[string][]string{"payload": {`{"name": "` + hostile + `"}`}}, true)
+	if strings.Contains(body, hostile) || !strings.Contains(body, "&lt;img") {
+		t.Errorf("the invocation result does not escape the payload: %.300s", body)
+	}
+	op(t, base, "/_stratus/ui/create/function", map[string][]string{"name": {"x"}, "endpoint": {"http://e/" + hostile}})
+	if _, page := get(t, base+"/_stratus/ui/lambda/x"); strings.Contains(page, hostile) {
+		t.Errorf("the function page does not escape its endpoint")
+	}
+}
+
+func TestUIFunctionPageAndOperations(t *testing.T) {
+	srv, base := newServicesServer(t)
+	_, page := get(t, base+"/_stratus/ui/lambda/greeter")
+	mustContain(t, "the function page", page, "Endpoint <code>http://127.0.0.1:", "GREETING", "hello", "5 seconds",
+		`<a href="/_stratus/ui/sqs/audit">queue audit</a>`, "Enabled", "$LATEST", "Invoke", "Publish a version")
+
+	// An invocation answers with the payload, and a function error with its document.
+	code, body := uiPost(t, base+"/_stratus/ui/lambda/greeter/invoke", map[string][]string{"payload": {`{"name": "panel"}`}}, true)
+	if code != http.StatusOK || !strings.Contains(body, "Succeeded") || !strings.Contains(body, "hello panel") || !strings.Contains(body, "REPORT RequestId") {
+		t.Fatalf("invoke = %d: %.400s", code, body)
+	}
+	_, body = uiPost(t, base+"/_stratus/ui/lambda/greeter/invoke", map[string][]string{"payload": {`{"fail": true}`}}, true)
+	if !strings.Contains(body, "Function error (Unhandled)") || !strings.Contains(body, "asked to fail") {
+		t.Errorf("a failing invocation: %.400s", body)
+	}
+	_, body = uiPost(t, base+"/_stratus/ui/lambda/greeter/invoke", map[string][]string{"payload": {"not json"}}, true)
+	if !strings.Contains(body, "Failed:") {
+		t.Errorf("a payload that is not JSON should fail: %.300s", body)
+	}
+
+	// Versions and aliases, and an invocation through the alias.
+	if body := op(t, base, "/_stratus/ui/lambda/greeter/publish", map[string][]string{"description": {"first"}}); !strings.Contains(body, "Published version 1.") {
+		t.Fatalf("publish: %.300s", body)
+	}
+	if body := op(t, base, "/_stratus/ui/lambda/greeter/alias", map[string][]string{"alias": {"live"}, "version": {"1"}}); !strings.Contains(body, "Alias live now points at version 1.") || !strings.Contains(body, "live") {
+		t.Fatalf("alias: %.300s", body)
+	}
+	if _, body := uiPost(t, base+"/_stratus/ui/lambda/greeter/invoke", map[string][]string{"qualifier": {"live"}}, true); !strings.Contains(body, "Version <b>1</b>") {
+		t.Errorf("an invocation through the alias did not run version 1: %.300s", body)
+	}
+
+	// The event source mapping: disable, enable, delete.
+	maps, _ := srv.mappings("greeter")
+	if len(maps) != 1 {
+		t.Fatalf("greeter has %d mappings", len(maps))
+	}
+	uuid := maps[0].UUID
+	if body := op(t, base, "/_stratus/ui/lambda/greeter/mapping-state", map[string][]string{"uuid": {uuid}, "enabled": {"false"}}); !strings.Contains(body, "Disabled the event source mapping.") || !strings.Contains(body, "Disabled</b>") {
+		t.Fatalf("disable: %.300s", body)
+	}
+	if _, page := get(t, base+"/_stratus/ui/lambda/greeter?status=Enabled"); !strings.Contains(page, "No event source mapping matches.") {
+		t.Errorf("a disabled mapping shows under Enabled")
+	}
+	op(t, base, "/_stratus/ui/lambda/greeter/mapping-state", map[string][]string{"uuid": {uuid}, "enabled": {"true"}})
+	if body := op(t, base, "/_stratus/ui/lambda/greeter/mapping-delete", map[string][]string{"uuid": {"not-this-functions"}}); !strings.Contains(body, "Failed: that event source mapping is not one of this function&#39;s") {
+		t.Errorf("deleting a mapping of no function should fail: %.200s", body)
+	}
+	if body := op(t, base, "/_stratus/ui/lambda/greeter/mapping-delete", map[string][]string{"uuid": {uuid}}); !strings.Contains(body, "Deleted the event source mapping.") || !strings.Contains(body, "No event source mappings") {
+		t.Fatalf("delete mapping: %.300s", body)
+	}
+}
+
+func TestUICreatesAndDeletesFunctions(t *testing.T) {
+	_, base := newServicesServer(t)
+	body := op(t, base, "/_stratus/ui/create/function", map[string][]string{"name": {"echo"}, "endpoint": {"http://127.0.0.1:9"}, "timeout": {"7"}, "environment": {"A=1\nB=two"}})
+	if !strings.Contains(body, "Created function echo.") || !strings.Contains(body, `href="/_stratus/ui/lambda/echo"`) {
+		t.Fatalf("create: %.300s", body)
+	}
+	_, page := get(t, base+"/_stratus/ui/lambda/echo")
+	mustContain(t, "the new function's page", page, "http://127.0.0.1:9", "7 seconds", "two")
+	if body := op(t, base, "/_stratus/ui/create/function", map[string][]string{"name": {"noendpoint"}}); !strings.Contains(body, "Failed: give the function&#39;s endpoint") {
+		t.Errorf("a function without an endpoint should fail: %.200s", body)
+	}
+	code, redirect, _ := uiPostHeaders(t, base+"/_stratus/ui/lambda/echo/delete-resource", nil, "HX-Redirect")
+	if code != http.StatusOK || redirect != "/_stratus/ui" {
+		t.Fatalf("delete = %d, %q", code, redirect)
+	}
+	if code, _ := get(t, base+"/_stratus/ui/lambda/echo"); code != http.StatusNotFound {
+		t.Errorf("the deleted function's page = %d", code)
+	}
 }

@@ -75,4 +75,10 @@
   {{template "field" (field "display" "Display name" "placeholder=Optional")}}
   {{template "field" (field "dedup" "Content-based deduplication (FIFO topics)" "type=checkbox")}}
   <button>Create topic</button></form>{{end}}
+{{if eq .Kind "function"}}<form class="op" hx-post="/_stratus/ui/create/function" hx-target="#resources" hx-swap="innerHTML">
+  {{template "field" (field "name" "Name" "required" "placeholder=greeter")}}
+  {{template "field" (field "endpoint" "Endpoint" "required" "placeholder=http://host.docker.internal:9000" "hint=An HTTP server speaking the Runtime Interface Emulator protocol, such as an AWS base image on port 8080. A native function is declared in the manifest with its zip.")}}
+  {{template "field" (field "timeout" "Timeout in seconds" "inputmode=numeric" "placeholder=3")}}
+  {{template "field" (field "environment" "Environment" "rows=3" "placeholder=GREETING=hello" "hint=One NAME=value per line.")}}
+  <button>Create function</button></form>{{end}}
 {{end}}

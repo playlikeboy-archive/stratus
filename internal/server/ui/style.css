@@ -216,7 +216,19 @@ main[data-hidden~="ssm"] .service[data-service="ssm"],
 main[data-hidden~="iam"] .service[data-service="iam"] { display: none; }
 td.doc { white-space: normal; min-width: 220px; max-width: 460px; }
 td.doc pre { max-height: 180px; }
-td .small, td small { font-size: 11px; color: var(--muted); }
+td div.small, td small { font-size: 11px; color: var(--muted); }
 table.top td { vertical-align: top; }
 td.row-actions { text-align: right; }
 td.row-actions form { display: inline-block; margin-left: 6px; }
+.ops-grid .wide { grid-column: 1 / -1; }
+.result { display: grid; gap: 6px; }
+.result:empty { display: none; }
+.result .meta { display: flex; flex-wrap: wrap; gap: 4px 14px; color: var(--muted); font-size: 12px; }
+.result .meta b { color: var(--text); }
+.result .meta b.green-text { color: var(--green); }
+.result .meta b.red-text { color: var(--red); }
+.result small { color: var(--muted); }
+.tables { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 10px; align-items: start; }
+td.wrap { white-space: normal; overflow-wrap: anywhere; }
+h3.sub { font-size: 13px; margin: 14px 0 6px; color: var(--muted); font-weight: 600; }
+#detail > .tables, #detail > .scroll + .tables, .tables + .tables { margin-top: 10px; }

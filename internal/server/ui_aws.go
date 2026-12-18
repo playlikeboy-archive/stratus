@@ -94,17 +94,9 @@ func (s *Server) callQuery(host, service, action string, params url.Values) ([]b
 	return rec.body.Bytes(), err
 }
 
-// callREST makes a call of a REST-JSON service (Lambda, Scheduler): in, when
-// not nil, is sent as the JSON body; the answer is returned whole.
-func (s *Server) callREST(service, method, target string, in any, header http.Header) (*recorder, error) {
-	var body []byte
-	if in != nil {
-		b, err := json.Marshal(in)
-		if err != nil {
-			return nil, err
-		}
-		body = b
-	}
+// callRESTRaw makes a call of a REST-JSON service (Lambda, Scheduler) with
+// a body as it is, and returns the answer whole.
+func (s *Server) callRESTRaw(service, method, target string, body []byte, header http.Header) (*recorder, error) {
 	req, err := http.NewRequest(method, target, bytes.NewReader(body))
 	if err != nil {
 		return nil, err
@@ -120,7 +112,15 @@ func (s *Server) callREST(service, method, target string, in any, header http.He
 
 // callRESTOut makes a REST-JSON call and decodes its answer into out.
 func (s *Server) callRESTOut(service, method, target string, in, out any) error {
-	rec, err := s.callREST(service, method, target, in, nil)
+	var body []byte
+	if in != nil {
+		b, err := json.Marshal(in)
+		if err != nil {
+			return err
+		}
+		body = b
+	}
+	rec, err := s.callRESTRaw(service, method, target, body, nil)
 	if err != nil || out == nil {
 		return err
 	}
