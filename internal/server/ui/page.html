@@ -81,4 +81,15 @@
   {{template "field" (field "timeout" "Timeout in seconds" "inputmode=numeric" "placeholder=3")}}
   {{template "field" (field "environment" "Environment" "rows=3" "placeholder=GREETING=hello" "hint=One NAME=value per line.")}}
   <button>Create function</button></form>{{end}}
+{{if eq .Kind "bus"}}<form class="op" hx-post="/_stratus/ui/create/bus" hx-target="#resources" hx-swap="innerHTML">
+  {{template "field" (field "name" "Name" "required" "placeholder=orders")}}
+  {{template "field" (field "description" "Description" "placeholder=Optional")}}
+  <button>Create bus</button></form>{{end}}
+{{if eq .Kind "schedule"}}<form class="op" hx-post="/_stratus/ui/create/schedule" hx-target="#resources" hx-swap="innerHTML">
+  {{template "field" (field "group" "Schedule group" | choose (opt "" .GroupNames))}}
+  {{template "schedule-fields" .CreateTargets}}
+  <button>Create schedule</button></form>{{end}}
+{{if eq .Kind "schedule-group"}}<form class="op" hx-post="/_stratus/ui/create/schedule-group" hx-target="#resources" hx-swap="innerHTML">
+  {{template "field" (field "name" "Name" "required" "placeholder=reminders")}}
+  <button>Create schedule group</button></form>{{end}}
 {{end}}

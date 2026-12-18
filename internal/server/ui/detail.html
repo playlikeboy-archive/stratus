@@ -82,6 +82,8 @@ function editing() {
 {{end}}{{end}}
 {{if eq .Kind "topic"}}{{template "info-topic" .}}{{end}}
 {{if eq .Kind "function"}}{{template "info-function" .}}{{end}}
+{{if eq .Kind "group"}}{{template "info-group" .}}{{end}}
+{{if eq .Kind "bus"}}{{template "info-bus" .}}{{end}}
 {{if eq .Kind "object"}}{{with .Object}}
   <dl><div><dt>Key</dt><dd><code>{{.View.Key}}</code></dd></div><div><dt>Size</dt><dd>{{bytes .View.Size}}</dd></div>
   <div><dt>Last modified</dt><dd>{{time .View.LastModified}}</dd></div>
@@ -108,10 +110,12 @@ function editing() {
   {{template "field" (field "q" "Execution name contains" | val .F.Q)}}{{end}}
 {{if eq .Kind "topic"}}{{template "filters-topic" .}}{{end}}
 {{if eq .Kind "function"}}{{template "filters-function" .}}{{end}}
+{{if eq .Kind "group"}}{{template "filters-group" .}}{{end}}
+{{if eq .Kind "bus"}}{{template "filters-bus" .}}{{end}}
 {{end}}
 
 {{/* ---------- operations: each form posts with the filters and refreshes #detail ---------- */}}
-{{define "operations"}}{{template "ops" .}}{{template "delete-resource" .}}{{end}}
+{{define "operations"}}{{template "ops" .}}{{if .Deletable}}{{template "delete-resource" .}}{{end}}{{end}}
 {{define "ops"}}
 {{if eq .Kind "queue"}}
   <form class="op" hx-post="{{.Self}}/send" hx-target="#detail" hx-swap="innerHTML" hx-include="#filters">
@@ -172,6 +176,8 @@ function editing() {
 {{end}}
 {{if eq .Kind "topic"}}{{template "ops-topic" .}}{{end}}
 {{if eq .Kind "function"}}{{template "ops-function" .}}{{end}}
+{{if eq .Kind "group"}}{{template "ops-group" .}}{{end}}
+{{if eq .Kind "bus"}}{{template "ops-bus" .}}{{end}}
 {{end}}
 
 {{define "delete-resource"}}<form class="op" hx-post="{{.Self}}/delete-resource" hx-target="#detail" hx-swap="afterbegin"
@@ -259,6 +265,8 @@ function editing() {
 </div>{{end}}
 {{if eq .Kind "topic"}}{{template "body-topic" .}}{{end}}
 {{if eq .Kind "function"}}{{template "body-function" .}}{{end}}
+{{if eq .Kind "group"}}{{template "body-group" .}}{{end}}
+{{if eq .Kind "bus"}}{{template "body-bus" .}}{{end}}
 {{end}}
 {{end}}
 

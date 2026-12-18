@@ -23,6 +23,26 @@
   </div>{{end}}
 </div>{{else}}<div class="none">No topics.</div>{{end}}
 </section>
+<section class="service" data-service="events">
+<h2>Event buses <small>EventBridge · {{len .Buses}}</small></h2>
+<div class="grid">{{range .Buses}}
+  <div class="card{{if .Targets}} green{{end}}">
+    <a class="name card-link" href="/_stratus/ui/events/{{pathEscape .Name}}" title="{{.Name}}">{{.Name}}</a>
+    <div class="big">{{.Rules}}<small>rules</small></div>
+    <div class="stats"><span><b>{{.Targets}}</b> targets</span>{{if .Scheduled}}<span><b>{{.Scheduled}}</b> scheduled</span>{{end}}<span class="{{if .Disabled}}amber{{end}}"><b>{{.Disabled}}</b> disabled</span></div>
+  </div>{{end}}
+</div>
+</section>
+<section class="service" data-service="scheduler">
+<h2>Schedule groups <small>Scheduler · {{len .Groups}}</small></h2>
+<div class="grid">{{range .Groups}}
+  <div class="card{{if .Enabled}} green{{end}}">
+    <a class="name card-link" href="/_stratus/ui/scheduler/{{pathEscape .Name}}" title="{{.Name}}">{{.Name}}</a>
+    <div class="big">{{.Schedules}}<small>schedules</small></div>
+    <div class="stats"><span><b>{{.Enabled}}</b> enabled</span><span class="{{if .Paused}}amber{{end}}"><b>{{.Paused}}</b> disabled</span></div>
+  </div>{{end}}
+</div>
+</section>
 <section class="service" data-service="kinesis">
 <h2>Streams <small>Kinesis · {{len .Streams}}</small></h2>
 {{if .Streams}}<div class="grid">{{range .Streams}}

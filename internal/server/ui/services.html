@@ -122,3 +122,116 @@
   <small>Returned</small><pre>{{jsonText .Payload}}</pre>
   {{if .Log}}<small>Log tail</small><pre>{{.Log}}</pre>{{end}}{{end}}
 </div>{{end}}
+
+{{/* ---------- EventBridge bus ---------- */}}
+{{define "info-bus"}}{{with .Bus}}
+  <dl><div><dt>ARN</dt><dd>{{.Info.Arn}}</dd></div>
+  <div><dt>Description</dt><dd>{{if .Info.Description}}{{.Info.Description}}{{else}}None{{end}}</dd></div>
+  {{if not .Info.Created.IsZero}}<div><dt>Created</dt><dd>{{time .Info.Created}}</dd></div>{{end}}
+  <div><dt>Tags</dt><dd>{{template "tags" .Tags}}</dd></div></dl>
+  {{if .Info.Policy}}<details class="dropdown panel"><summary>Resource policy</summary><pre>{{jsonText .Info.Policy}}</pre></details>{{end}}
+{{end}}{{end}}
+
+{{define "filters-bus"}}{{template "field" (field "status" "State" | choose ruleStates | val .F.Status)}}
+  {{template "field" (field "q" "Rule name contains" | val .F.Q)}}{{end}}
+
+{{define "ops-bus"}}{{with .Bus}}
+  <form class="op wide" hx-post="{{$.Self}}/put-event" hx-target="#event-result" hx-swap="innerHTML">
+    <h3>Put an event</h3>
+    <div class="row">{{template "field" (field "source" "Source" "required" "placeholder=shop")}}
+    {{template "field" (field "detail_type" "Detail type" "required" "placeholder=OrderPlaced")}}</div>
+    {{template "field" (field "detail" "Detail (JSON object)" "rows=3" `placeholder={"orderId": "o-1"}`)}}
+    <button>Put the event</button>
+    <div id="event-result" aria-live="polite"></div></form>
+  <form class="op" hx-post="{{$.Self}}/put-rule" hx-target="#detail" hx-swap="innerHTML" hx-include="#filters">
+    <h3>Create or change a rule</h3>
+    {{template "field" (field "rule" "Name" "required" "placeholder=order-placed" "hint=A rule of that name is changed.")}}
+    {{template "field" (field "pattern" "Event pattern" "rows=3" `placeholder={"source": ["shop"]}`)}}
+    {{template "field" (field "schedule" "Or a schedule" "placeholder=rate(5 minutes)" "hint=rate(...) or cron(...); on the default bus only.")}}
+    {{template "field" (field "description" "Description" "placeholder=Optional")}}
+    {{template "field" (field "state" "State" | choose (slice ruleStates 1))}}
+    <button>Save the rule</button></form>
+{{end}}{{end}}
+
+{{define "target-input"}}{{if .InputTransformer}}Transformed: <code>{{.InputTransformer.InputTemplate}}</code>{{else if .InputPath}}Path <code>{{.InputPath}}</code>{{else if .Input}}Constant <code>{{.Input}}</code>{{else}}The whole event{{end}}{{end}}
+
+{{define "body-bus"}}{{with .Bus}}<div class="list">{{range .Rules}}
+  <div class="entry">
+    <div class="meta"><b class="{{if .Enabled}}green-text{{else}}amber-text{{end}}">{{if .Enabled}}Enabled{{else}}Disabled{{end}}</b>
+      <span class="name">{{.Name}}</span>
+      {{if .ScheduleExpression}}<span>Schedule <b>{{.ScheduleExpression}}</b></span>{{end}}
+      {{if not .NextFire.IsZero}}<span>Next <b>{{time .NextFire}}</b></span>{{end}}
+      {{if .Description}}<span>{{.Description}}</span>{{end}}
+      <span class="buttons">
+      {{if and .ScheduleExpression .Enabled $.Bus.Default}}<form hx-post="{{$.Self}}/fire" hx-target="#detail" hx-swap="innerHTML" hx-include="#filters"><input type="hidden" name="rule" value="{{.Name}}"><button class="small">Fire now</button></form>{{end}}
+      <form hx-post="{{$.Self}}/rule-state" hx-target="#detail" hx-swap="innerHTML" hx-include="#filters"><input type="hidden" name="rule" value="{{.Name}}"><input type="hidden" name="enabled" value="{{if .Enabled}}false{{else}}true{{end}}"><button class="small">{{if .Enabled}}Disable{{else}}Enable{{end}}</button></form>
+      <form hx-post="{{$.Self}}/delete-rule" hx-target="#detail" hx-swap="innerHTML" hx-include="#filters" hx-confirm="Delete rule {{.Name}} and its targets?"><input type="hidden" name="rule" value="{{.Name}}"><button class="small danger">Delete</button></form></span></div>
+    <div class="rule-body">{{if .EventPattern}}<pre>{{jsonText .EventPattern}}</pre>{{end}}
+    {{if .Targets}}<div class="scroll"><table class="top"><tr><th>Target</th><th>Id</th><th>Input</th><th></th></tr>
+    {{range .Targets}}<tr><td class="key">{{if .Link}}<a href="{{.Link}}">{{.Name}}</a>{{else}}{{.Arn}}{{end}}</td><td class="key">{{.ID}}</td>
+      <td class="wrap">{{template "target-input" .Target}}{{with .SqsParameters}}{{if .MessageGroupID}} · group <code>{{.MessageGroupID}}</code>{{end}}{{end}}{{with .DeadLetterConfig}}{{if .Arn}}<div class="small">DLQ {{arnName .Arn}}</div>{{end}}{{end}}</td>
+      <td class="row-actions"><form hx-post="{{$.Self}}/remove-target" hx-target="#detail" hx-swap="innerHTML" hx-include="#filters" hx-confirm="Remove target {{.ID}}?"><input type="hidden" name="rule" value="{{$.Name}}"><input type="hidden" name="id" value="{{.ID}}"><button class="small danger">Remove</button></form></td></tr>{{end}}
+    </table></div>{{else}}<div class="meta">No targets: matching events go nowhere.</div>{{end}}</div>
+    <details class="dropdown inline"><summary>Add a target</summary>
+      <form hx-post="{{$.Self}}/add-target" hx-target="#detail" hx-swap="innerHTML" hx-include="#filters">
+        <input type="hidden" name="rule" value="{{.Name}}">
+        {{template "field" (field "target" "Deliver to" | choose (labelled "Choose a resource" $.Bus.Targets))}}
+        <div class="row">{{template "field" (field "id" "Id" "placeholder=The resource's name")}}
+        {{template "field" (field "input_path" "Input path" "placeholder=$.detail" "hint=Empty: the whole event.")}}
+        {{template "field" (field "group" "Message group" "hint=For a FIFO queue.")}}</div>
+        <button>Add the target</button></form></details>
+  </div>{{else}}<div class="none">{{if or $.F.Q $.F.Status}}No rule matches.{{else}}No rules: events put on this bus go nowhere.{{end}}</div>{{end}}
+</div>{{end}}{{end}}
+
+{{define "event-result"}}<div class="result">
+  {{if .Error}}<div class="notice error">Failed: {{.Error}}</div>{{else}}
+  <div class="meta"><b class="green-text">Put event {{.EventID}}</b><span><b>{{len .Matched}}</b> of the bus's rules matched</span></div>
+  {{range .Matched}}<div class="match"><b>{{.Name}}</b>{{if not .Enabled}} <span class="badge">disabled: not delivered</span>{{end}} →
+    {{range $i, $t := .Targets}}{{if $i}}, {{end}}{{if $t.Link}}<a href="{{$t.Link}}">{{$t.Name}}</a>{{else}}<code>{{$t.Arn}}</code>{{end}}{{else}}no targets{{end}}</div>
+  {{else}}<p class="hint">No rule of this bus matched the event.</p>{{end}}
+  {{if .Unmatched}}<small>Did not match: {{range $i, $n := .Unmatched}}{{if $i}}, {{end}}{{$n}}{{end}}</small>{{end}}
+  <small>The event the patterns were tested against</small><pre>{{jsonText .Event}}</pre>{{end}}
+</div>{{end}}
+
+{{/* ---------- Scheduler schedule group ---------- */}}
+{{define "info-group"}}{{with .Group}}
+  <dl><div><dt>ARN</dt><dd>{{.Info.Arn}}</dd></div>
+  <div><dt>Created</dt><dd>{{time .Info.Created}}</dd></div><div><dt>Modified</dt><dd>{{time .Info.Modified}}</dd></div>
+  <div><dt>Tags</dt><dd>{{template "tags" .Tags}}</dd></div></dl>
+{{end}}{{end}}
+
+{{define "filters-group"}}{{template "field" (field "status" "State" | choose ruleStates | val .F.Status)}}
+  {{template "field" (field "q" "Schedule name contains" | val .F.Q)}}{{end}}
+
+{{define "schedule-fields"}}
+  {{template "field" (field "schedule" "Name" "required" "placeholder=send-reminder")}}
+  <div class="row">{{template "field" (field "expression" "Expression" "required" "placeholder=rate(1 hour)" "hint=at(2026-12-24T18:00:00), rate(...) or cron(...).")}}
+  {{template "field" (field "timezone" "Time zone" "placeholder=UTC")}}</div>
+  {{template "field" (field "target" "Target" | choose (labelled "Choose a queue, topic, state machine or function" .))}}
+  {{template "field" (field "input" "Input" "rows=3" `placeholder={"reminder": "standup"}` "hint=The message, the published text, the execution input or the event.")}}
+  {{template "field" (field "group_id" "Message group" "hint=For a FIFO queue.")}}
+  {{template "field" (field "disabled" "Create it disabled" "type=checkbox")}}
+  {{template "field" (field "delete_after" "Delete it after its last run" "type=checkbox")}}
+{{end}}
+
+{{define "ops-group"}}{{with .Group}}
+  <form class="op" hx-post="{{$.Self}}/create-schedule" hx-target="#detail" hx-swap="innerHTML" hx-include="#filters">
+    <h3>Create a schedule</h3>
+    {{template "schedule-fields" .Targets}}
+    <button>Create the schedule</button></form>
+{{end}}{{end}}
+
+{{define "body-group"}}{{with .Group}}{{if .Schedules}}<div class="scroll"><table class="top">
+  <tr><th>Schedule</th><th>State</th><th>Expression</th><th>Next run</th><th>Target</th><th>Input</th><th></th></tr>
+  {{range .Schedules}}<tr>
+    <td class="key">{{.Name}}{{if .Spec.Description}}<div class="small">{{.Spec.Description}}</div>{{end}}</td>
+    <td><b class="{{if eq .Spec.State "DISABLED"}}amber-text{{else}}green-text{{end}}">{{enum .Spec.State}}</b></td>
+    <td class="key">{{.Spec.ScheduleExpression}}{{if .Spec.ScheduleExpressionTimezone}}<div class="small">{{.Spec.ScheduleExpressionTimezone}}</div>{{end}}</td>
+    <td>{{if .NextFire.IsZero}}—{{else}}{{time .NextFire}}{{end}}{{if eq .Spec.ActionAfterCompletion "DELETE"}}<div class="small">deleted after its last run</div>{{end}}</td>
+    <td class="key">{{if .TargetLink}}<a href="{{.TargetLink}}">{{.TargetName}}</a>{{else}}{{.Spec.Target.Arn}}{{end}}</td>
+    <td class="doc">{{if .Spec.Target.Input}}<pre>{{jsonText .Spec.Target.Input}}</pre>{{else}}None{{end}}</td>
+    <td class="row-actions">
+      <form hx-post="{{$.Self}}/schedule-state" hx-target="#detail" hx-swap="innerHTML" hx-include="#filters"><input type="hidden" name="schedule" value="{{.Name}}"><input type="hidden" name="enabled" value="{{if eq .Spec.State "DISABLED"}}true{{else}}false{{end}}"><button class="small">{{if eq .Spec.State "DISABLED"}}Enable{{else}}Disable{{end}}</button></form>
+      <form hx-post="{{$.Self}}/delete-schedule" hx-target="#detail" hx-swap="innerHTML" hx-include="#filters" hx-confirm="Delete schedule {{.Name}}?"><input type="hidden" name="schedule" value="{{.Name}}"><button class="small danger">Delete</button></form></td>
+  </tr>{{end}}
+</table></div>{{else}}<div class="none">{{if or $.F.Q $.F.Status}}No schedule matches.{{else}}No schedules in this group.{{end}}</div>{{end}}{{end}}{{end}}

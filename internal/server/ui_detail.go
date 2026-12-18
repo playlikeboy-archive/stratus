@@ -45,6 +45,8 @@ type detailPage struct {
 	Machine  *sfn.MachineInfo
 	Topic    *topicInfo
 	Function *functionInfo
+	Bus      *busInfo
+	Group    *groupInfo
 	Shards   []string // a stream's shard ids, for the shard filter
 	Indexes  []string // a table's index names, for the index filter
 	Messages []sqs.PeekedMessage
@@ -57,6 +59,12 @@ type detailPage struct {
 	// A table's key in DynamoDB JSON with empty values, to start the put and
 	// delete forms from.
 	ItemTemplate, KeyTemplate string
+}
+
+// Deletable tells whether the page offers to delete its resource: the
+// default bus and schedule group cannot be deleted.
+func (p *detailPage) Deletable() bool {
+	return !(p.Bus != nil && p.Bus.Default) && !(p.Group != nil && p.Group.Default)
 }
 
 // filters are a detail page's search fields, read from the query of a look

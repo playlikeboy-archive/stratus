@@ -61,6 +61,9 @@ var uiTemplates = template.Must(template.New("").Funcs(template.FuncMap{
 	"mappingStates": func() []choice {
 		return withEmpty("Any state", []choice{{"Enabled", "Enabled"}, {"Disabled", "Disabled"}})
 	},
+	"ruleStates": func() []choice {
+		return withEmpty("Any state", []choice{{"ENABLED", "Enabled"}, {"DISABLED", "Disabled"}})
+	},
 	"seconds": func(n int) string { return humanDuration(time.Duration(n) * time.Second) },
 }).ParseFS(uiFiles, "ui/fields.html", "ui/page.html", "ui/resources.html", "ui/detail.html", "ui/services.html"))
 
@@ -79,6 +82,7 @@ func (s *Server) registerUI() {
 	s.registerUIDetails()
 	s.registerUISNS()
 	s.registerUILambda()
+	s.registerUIEvents()
 	s.control.HandleFunc("POST /_stratus/ui/reset", s.uiAction(func(*http.Request) (string, error) {
 		if err := s.Reset(); err != nil {
 			return "", err
@@ -151,6 +155,9 @@ func (s *Server) renderResources(w http.ResponseWriter, notice string) {
 func (s *Server) handleUICreateForm(w http.ResponseWriter, r *http.Request) {
 	o := s.overview("")
 	o.Kind = r.URL.Query().Get("type")
+	if o.Kind == "schedule" {
+		o.GroupNames, o.CreateTargets = s.groupNames(), s.targetChoices(true)
+	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	_ = uiTemplates.ExecuteTemplate(w, "create-form", o)
 }
@@ -159,6 +166,7 @@ func (s *Server) handleUICreateForm(w http.ResponseWriter, r *http.Request) {
 var resourceTypes = []choice{
 	{"", "Choose a type"}, {"queue", "SQS queue"}, {"stream", "Kinesis stream"}, {"bucket", "S3 bucket"},
 	{"table", "DynamoDB table"}, {"machine", "Step Functions state machine"}, {"topic", "SNS topic"}, {"function", "Lambda function"},
+	{"bus", "EventBridge event bus"}, {"schedule", "EventBridge Scheduler schedule"}, {"schedule-group", "EventBridge Scheduler schedule group"},
 }
 
 // filterScopes are what an SNS filter policy can read.
@@ -167,7 +175,7 @@ var filterScopes = []choice{{"MessageAttributes", "The message attributes"}, {"M
 // uiServices are the services of the overview, in the order it shows them,
 // with the names its filter buttons show.
 var uiServices = []choice{
-	{"sqs", "SQS"}, {"sns", "SNS"},
+	{"sqs", "SQS"}, {"sns", "SNS"}, {"events", "EventBridge"}, {"scheduler", "Scheduler"},
 	{"kinesis", "Kinesis"}, {"dynamodb", "DynamoDB"}, {"s3", "S3"},
 	{"lambda", "Lambda"}, {"states", "Step Functions"},
 }
@@ -187,6 +195,11 @@ type overview struct {
 	Machines  []sfn.MachineSummary
 	Topics    []topicSummary
 	Functions []functionSummary
+	Buses     []busSummary
+	Groups    []groupSummary
+	// For the create form of a schedule only: its groups and targets.
+	GroupNames    []string
+	CreateTargets []choice
 }
 
 type queueSummary struct {
@@ -210,6 +223,8 @@ func (s *Server) overview(notice string) overview {
 		Machines:  t.SFN.StateMachines(),
 		Topics:    s.topicSummaries(),
 		Functions: s.functionSummaries(),
+		Buses:     s.busSummaries(),
+		Groups:    s.groupSummaries(),
 	}
 }
 

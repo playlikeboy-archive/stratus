@@ -262,6 +262,12 @@ var servicePosts = []string{
 	"/_stratus/ui/create/function", "/_stratus/ui/lambda/greeter/invoke", "/_stratus/ui/lambda/greeter/publish",
 	"/_stratus/ui/lambda/greeter/alias", "/_stratus/ui/lambda/greeter/mapping-state", "/_stratus/ui/lambda/greeter/mapping-delete",
 	"/_stratus/ui/lambda/greeter/delete-resource",
+	"/_stratus/ui/create/bus", "/_stratus/ui/events/shop/put-event", "/_stratus/ui/events/shop/put-rule",
+	"/_stratus/ui/events/shop/rule-state", "/_stratus/ui/events/shop/delete-rule", "/_stratus/ui/events/shop/add-target",
+	"/_stratus/ui/events/shop/remove-target", "/_stratus/ui/events/default/fire", "/_stratus/ui/events/shop/delete-resource",
+	"/_stratus/ui/create/schedule", "/_stratus/ui/create/schedule-group", "/_stratus/ui/scheduler/default/create-schedule",
+	"/_stratus/ui/scheduler/default/schedule-state", "/_stratus/ui/scheduler/default/delete-schedule",
+	"/_stratus/ui/scheduler/default/delete-resource",
 }
 
 // Names and values a user chose are shown as text, never as markup.
@@ -352,5 +358,139 @@ func TestUICreatesAndDeletesFunctions(t *testing.T) {
 	}
 	if code, _ := get(t, base+"/_stratus/ui/lambda/echo"); code != http.StatusNotFound {
 		t.Errorf("the deleted function's page = %d", code)
+	}
+}
+
+func TestUIBusPageAndOperations(t *testing.T) {
+	srv, base := newServicesServer(t)
+	_, page := get(t, base+"/_stratus/ui/events/shop")
+	mustContain(t, "the bus page", page, "order-placed", "&#34;OrderPlaced&#34;", `<a href="/_stratus/ui/sqs/audit">queue audit</a>`,
+		"Put an event", "Delete shop")
+
+	// A test event reaches the queue, and the panel names the rule that matched.
+	code, body := uiPost(t, base+"/_stratus/ui/events/shop/put-event", map[string][]string{
+		"source": {"shop"}, "detail_type": {"OrderPlaced"}, "detail": {`{"orderId": "o-1"}`}}, true)
+	if code != http.StatusOK || !strings.Contains(body, "<b>1</b> of the bus's rules matched") || !strings.Contains(body, "<b>order-placed</b>") {
+		t.Fatalf("put event = %d: %.500s", code, body)
+	}
+	if _, n, _ := srv.targets.SQS.Peek("audit", "o-1", 10); n != 1 {
+		t.Errorf("the event did not reach audit")
+	}
+	_, body = uiPost(t, base+"/_stratus/ui/events/shop/put-event", map[string][]string{"source": {"other"}, "detail_type": {"X"}}, true)
+	if !strings.Contains(body, "No rule of this bus matched the event.") || !strings.Contains(body, "Did not match: order-placed") {
+		t.Errorf("an event no rule matches: %.400s", body)
+	}
+	_, body = uiPost(t, base+"/_stratus/ui/events/shop/put-event", map[string][]string{"source": {"shop"}, "detail_type": {"X"}, "detail": {"[1]"}}, true)
+	if !strings.Contains(body, "Failed:") {
+		t.Errorf("a detail that is not an object should fail: %.300s", body)
+	}
+
+	// A new rule with a pattern, a target added and removed, disabled, deleted.
+	body = op(t, base, "/_stratus/ui/events/shop/put-rule", map[string][]string{"rule": {"refunds"}, "pattern": {`{"source": ["refunds"]}`}, "state": {"ENABLED"}})
+	if !strings.Contains(body, "Saved rule refunds.") || !strings.Contains(body, "No targets: matching events go nowhere.") {
+		t.Fatalf("put rule: %.300s", body)
+	}
+	body = op(t, base, "/_stratus/ui/events/shop/add-target", map[string][]string{"rule": {"refunds"}, "target": {srv.identity.ARN("sqs", "billing")}, "input_path": {"$.detail"}})
+	if !strings.Contains(body, "Added target billing to refunds.") || !strings.Contains(body, "Path <code>$.detail</code>") {
+		t.Fatalf("add target: %.300s", body)
+	}
+	if body := op(t, base, "/_stratus/ui/events/shop/add-target", map[string][]string{"rule": {"refunds"}, "target": {srv.identity.ARN("sqs", "ledger.fifo")}}); !strings.Contains(body, "Failed:") {
+		t.Errorf("a FIFO queue target without a group should fail: %.300s", body)
+	}
+	if body := op(t, base, "/_stratus/ui/events/shop/rule-state", map[string][]string{"rule": {"refunds"}, "enabled": {"false"}}); !strings.Contains(body, "Disabled rule refunds.") {
+		t.Fatalf("disable: %.300s", body)
+	}
+	if _, page := get(t, base+"/_stratus/ui/events/shop?status=DISABLED"); !strings.Contains(page, "refunds") || strings.Contains(page, ">order-placed<") {
+		t.Errorf("the state filter does not show only the disabled rule")
+	}
+	if body := op(t, base, "/_stratus/ui/events/shop/remove-target", map[string][]string{"rule": {"refunds"}, "id": {"billing"}}); !strings.Contains(body, "Removed target billing from refunds.") {
+		t.Fatalf("remove target: %.300s", body)
+	}
+	// A rule with targets is deleted with them.
+	if body := op(t, base, "/_stratus/ui/events/shop/delete-rule", map[string][]string{"rule": {"order-placed"}}); !strings.Contains(body, "Deleted rule order-placed.") {
+		t.Fatalf("delete rule: %.300s", body)
+	}
+	if body := op(t, base, "/_stratus/ui/events/shop/put-rule", map[string][]string{"rule": {"tick"}, "schedule": {"rate(1 minute)"}}); !strings.Contains(body, "Failed:") {
+		t.Errorf("a schedule on a custom bus should fail: %.300s", body)
+	}
+}
+
+func TestUIFiresAScheduledRule(t *testing.T) {
+	srv, base := newServicesServer(t)
+	_, page := get(t, base+"/_stratus/ui/events/default")
+	mustContain(t, "the default bus page", page, "nightly", "rate(1 day)", "Fire now")
+	if strings.Contains(page, "Delete default") {
+		t.Errorf("the default bus offers to be deleted")
+	}
+	if body := op(t, base, "/_stratus/ui/events/default/fire", map[string][]string{"rule": {"nightly"}}); !strings.Contains(body, "Fired nightly now") {
+		t.Fatalf("fire: %.300s", body)
+	}
+	if _, n, _ := srv.targets.SQS.Peek("billing", "Scheduled Event", 10); n != 1 {
+		t.Errorf("the fired rule's event did not reach billing")
+	}
+	if body := op(t, base, "/_stratus/ui/events/shop/fire", map[string][]string{"rule": {"order-placed"}}); !strings.Contains(body, "Failed: only an enabled scheduled rule") {
+		t.Errorf("firing a pattern rule should fail: %.300s", body)
+	}
+}
+
+func TestUICreatesAndDeletesBuses(t *testing.T) {
+	_, base := newServicesServer(t)
+	if body := op(t, base, "/_stratus/ui/create/bus", map[string][]string{"name": {"payments"}, "description": {"Money"}}); !strings.Contains(body, "Created bus payments.") || !strings.Contains(body, `href="/_stratus/ui/events/payments"`) {
+		t.Fatalf("create: %.300s", body)
+	}
+	if body := op(t, base, "/_stratus/ui/create/bus", map[string][]string{"name": {"payments"}}); !strings.Contains(body, "Failed:") {
+		t.Errorf("creating a bus twice should fail: %.200s", body)
+	}
+	code, redirect, _ := uiPostHeaders(t, base+"/_stratus/ui/events/payments/delete-resource", nil, "HX-Redirect")
+	if code != http.StatusOK || redirect != "/_stratus/ui" {
+		t.Fatalf("delete = %d, %q", code, redirect)
+	}
+	if _, _, body := uiPostHeaders(t, base+"/_stratus/ui/events/default/delete-resource", nil, "HX-Redirect"); !strings.Contains(body, "Failed:") {
+		t.Errorf("deleting the default bus should fail: %.200s", body)
+	}
+}
+
+func TestUISchedules(t *testing.T) {
+	srv, base := newServicesServer(t)
+	body := op(t, base, "/_stratus/ui/create/schedule-group", map[string][]string{"name": {"reminders"}})
+	if !strings.Contains(body, "Created schedule group reminders.") || !strings.Contains(body, `href="/_stratus/ui/scheduler/reminders"`) {
+		t.Fatalf("create group: %.300s", body)
+	}
+	body = op(t, base, "/_stratus/ui/create/schedule", map[string][]string{"group": {"reminders"}, "schedule": {"standup"},
+		"expression": {"rate(1 hour)"}, "target": {srv.identity.ARN("sqs", "billing")}, "input": {`{"say": "hi"}`}})
+	if !strings.Contains(body, "Created schedule standup in reminders.") {
+		t.Fatalf("create schedule: %.300s", body)
+	}
+	_, page := get(t, base+"/_stratus/ui/scheduler/reminders")
+	mustContain(t, "the group page", page, "standup", "rate(1 hour)", `<a href="/_stratus/ui/sqs/billing">queue billing</a>`, "&#34;say&#34;: &#34;hi&#34;", "Delete reminders")
+	body = op(t, base, "/_stratus/ui/scheduler/reminders/create-schedule", map[string][]string{"schedule": {"kick"},
+		"expression": {"rate(5 minutes)"}, "target": {srv.targets.SFN.StateMachineARN("missing")}, "disabled": {"on"}})
+	if !strings.Contains(body, "Created schedule kick in reminders.") || !strings.Contains(body, "Disabled</b>") {
+		t.Fatalf("create from the page: %.300s", body)
+	}
+	if body := op(t, base, "/_stratus/ui/scheduler/reminders/create-schedule", map[string][]string{"schedule": {"bad"}, "expression": {"every day"}, "target": {srv.identity.ARN("sqs", "billing")}}); !strings.Contains(body, "Failed:") {
+		t.Errorf("a broken expression should fail: %.300s", body)
+	}
+	if body := op(t, base, "/_stratus/ui/scheduler/reminders/schedule-state", map[string][]string{"schedule": {"kick"}, "enabled": {"true"}}); !strings.Contains(body, "Enabled schedule kick.") {
+		t.Fatalf("enable: %.300s", body)
+	}
+	if info, _ := srv.schedules.GetSchedule("kick", "reminders"); info.Spec.State != "ENABLED" {
+		t.Errorf("kick is %s", info.Spec.State)
+	}
+	if _, page := get(t, base+"/_stratus/ui/scheduler/reminders?q=stand"); !strings.Contains(page, "1 schedule") {
+		t.Errorf("the name search does not find only standup")
+	}
+	if body := op(t, base, "/_stratus/ui/scheduler/reminders/delete-schedule", map[string][]string{"schedule": {"kick"}}); !strings.Contains(body, "Deleted schedule kick.") {
+		t.Fatalf("delete schedule: %.300s", body)
+	}
+	if _, page := get(t, base+"/_stratus/ui/scheduler/default"); strings.Contains(page, "Delete default") {
+		t.Errorf("the default group offers to be deleted")
+	}
+	code, redirect, _ := uiPostHeaders(t, base+"/_stratus/ui/scheduler/reminders/delete-resource", nil, "HX-Redirect")
+	if code != http.StatusOK || redirect != "/_stratus/ui" {
+		t.Fatalf("delete group = %d, %q", code, redirect)
+	}
+	if code, _ := get(t, base+"/_stratus/ui/scheduler/reminders"); code != http.StatusNotFound {
+		t.Errorf("the deleted group's page = %d", code)
 	}
 }

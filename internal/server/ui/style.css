@@ -232,3 +232,10 @@ td.row-actions form { display: inline-block; margin-left: 6px; }
 td.wrap { white-space: normal; overflow-wrap: anywhere; }
 h3.sub { font-size: 13px; margin: 14px 0 6px; color: var(--muted); font-weight: 600; }
 #detail > .tables, #detail > .scroll + .tables, .tables + .tables { margin-top: 10px; }
+.entry .meta .buttons { margin-left: auto; display: flex; gap: 6px; }
+.entry .meta .buttons form { margin-left: 0; }
+.result .match { font-size: 13px; }
+.rule-body { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 8px; align-items: start; }
+.entry .meta b.green-text { color: var(--green); }
+.entry .meta b.amber-text { color: var(--amber); }
+.entry .meta b.red-text { color: var(--red); }
