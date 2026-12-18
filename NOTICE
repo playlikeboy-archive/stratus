@@ -4,3 +4,8 @@ Copyright 2026 The stratus authors
 This product is licensed under the Apache License, Version 2.0 (see LICENSE).
 It includes htmx 2.0.4 (https://htmx.org) under the Zero-Clause BSD license,
 in internal/server/ui/htmx-2.0.4.min.js.
+
+The binary also includes these Go modules, each under the MIT license:
+gnata (https://github.com/recolabs/gnata), which evaluates JSONata in Step
+Functions, and gjson, match and pretty (https://github.com/tidwall), which
+gnata uses.
