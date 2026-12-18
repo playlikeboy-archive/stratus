@@ -19,6 +19,7 @@ import (
 
 	"github.com/stratus-emulator/stratus/internal/awsapi"
 	"github.com/stratus-emulator/stratus/internal/dynamodb"
+	"github.com/stratus-emulator/stratus/internal/events"
 	"github.com/stratus-emulator/stratus/internal/iam"
 	"github.com/stratus-emulator/stratus/internal/kinesis"
 	"github.com/stratus-emulator/stratus/internal/s3"
@@ -42,6 +43,7 @@ type Targets struct {
 	SSM            *ssm.Service
 	IAM            *iam.Service
 	SNS            *sns.Service
+	EventBridge    *events.Service
 }
 
 // Manifest is the resources to create; the zero value creates nothing.
@@ -64,6 +66,8 @@ type Manifest struct {
 	StepFunctions StepFunctions `yaml:"stepFunctions"`
 	// IAM is applied first: the other resources may name its roles.
 	IAM IAM `yaml:"iam"`
+	// EventBridge is applied after the resources its targets name.
+	EventBridge EventBridge `yaml:"eventBridge"`
 }
 
 type S3 struct {
@@ -87,6 +91,9 @@ type Bucket struct {
 	// names a JSON file relative to the manifest instead. Stored, not enforced.
 	Policy     BucketPolicy `yaml:"policy"`
 	PolicyFile string       `yaml:"policyFile"`
+	// EventBridge sends the bucket's object events to the default
+	// EventBridge bus.
+	EventBridge bool `yaml:"eventBridge"`
 }
 
 // BucketExpiration expires the objects under Prefix after ExpirationDays.
@@ -320,6 +327,9 @@ func (m Manifest) validate() error {
 	if err := m.IAM.validate(); err != nil {
 		return err
 	}
+	if err := m.EventBridge.validate(m); err != nil {
+		return err
+	}
 	return nil
 }
 
@@ -376,6 +386,11 @@ func (m Manifest) Apply(t Targets) error {
 				return conflict("state machine", sm.Name, err)
 			}
 			return fmt.Errorf("state machine %q: %w", sm.Name, err)
+		}
+	}
+	if t.EventBridge != nil {
+		if err := m.EventBridge.apply(t.Identity, t.EventBridge); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -454,6 +469,7 @@ func (q Queue) attributes() map[string]string {
 
 func (b Bucket) options(identity awsapi.Identity) s3.BucketOptions {
 	opts := s3.BucketOptions{Versioning: b.Versioning, CORS: b.corsRules(), Policy: string(b.Policy)}
+	opts.EventBridge = b.EventBridge
 	for _, rule := range b.Lifecycle {
 		opts.Lifecycle = append(opts.Lifecycle, s3.LifecycleRule{Prefix: rule.Prefix, ExpirationDays: rule.ExpirationDays})
 	}

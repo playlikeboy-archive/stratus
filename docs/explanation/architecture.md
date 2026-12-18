@@ -76,6 +76,12 @@ These AWS integrations are emulated inside the process:
   through the SNS package's `RegisterProtocol`, and publish with its `Publish`.
 - **Step Functions `dynamodb:*` and `aws-sdk:<service>:<action>`** tasks call DynamoDB, SQS, S3,
   Kinesis and Step Functions of the same emulator through their own request handlers.
+- **EventBridge rules** deliver matching events to queues, topics, streams, state machines and
+  other buses of the same emulator, through a registry keyed by the service of the target's ARN:
+  another service adds a target type, such as `lambda`, with the events package's
+  `RegisterTarget`, and puts events with its `PutEvents`. S3 buckets with an
+  `EventBridgeConfiguration` and Step Functions execution status changes put their events on the
+  default bus, and Step Functions `events:putEvents` tasks put events on any bus.
 
 ## Deterministic time
 
@@ -84,6 +90,7 @@ Nothing time-driven happens on its own unless asked for, so a test sees exactly 
 | Behaviour | When it happens |
 |---|---|
 | DynamoDB TTL | every `-ttl-interval`, or on `POST /_stratus/expire-ttl` |
+| EventBridge scheduled rules and Scheduler schedules | every `-schedule-interval` once due, or all at once on `POST /_stratus/fire-schedules` |
 | S3 lifecycle expiry, Kinesis retention trimming, DynamoDB stream retention | when a test asks through the Go API |
 | SQS retention | when the queue is next used, as in SQS |
 | Visibility timeouts, delays, `Wait` states, iterator expiry | at the moment they are due |

@@ -27,6 +27,8 @@ iam:
   users: [...]
 sns:
   topics: [...]
+eventBridge:
+  buses: [...]
 ```
 
 Every section is optional. Resources may be listed in any order: a queue may name a dead-letter
@@ -45,6 +47,10 @@ The start fails, naming the key, when the manifest has:
 - `contentBasedDeduplication` on a queue or a topic whose name does not end in `.fifo`;
 - a bucket notification to a FIFO queue (S3 delivers only to standard queues);
 - a lifecycle rule without `expirationDays`;
+- an EventBridge rule with an invalid event pattern or schedule, with neither, or with a schedule
+  on a bus other than `default`; a target naming a queue, topic, state machine, stream, bus or
+  dead-letter queue that is not declared, naming more than one, or a FIFO queue without
+  `messageGroupId`;
 - a negative shard count;
 - a table without `partitionKey`, or with a `stream` that is not a view type;
 - a state machine with both, or neither, of `definition` and `definitionFile`;
@@ -70,6 +76,9 @@ invalid state machine definition.
 | resource | `persistence` on a queue, stream, bucket, table, state machine, secret or parameter | that resource |
 
 IAM takes `iam.persistence`, and `persistence` on a policy, group, role or user.
+EventBridge takes `eventBridge.persistence`, and `persistence` on a bus, which covers its rules
+and their targets. EventBridge Scheduler has no manifest keys: its groups and schedules follow the
+root `persistence`.
 | service | `sqs.persistence`, `kinesis.persistence`, `s3.persistence`, `dynamodb.persistence`, `stepFunctions.persistence`, `sns.persistence` | every resource of the service, declared or created through the API |
 | resource | `persistence` on a queue, stream, bucket, table, state machine or topic (with its subscriptions) | that resource |
 
@@ -128,6 +137,7 @@ The queue URL is `http://<host>:4566/<account>/<name>`, with account `0000000000
 | `cors[].maxAgeSeconds`, `.id` | int, string | none | how long a browser may cache a preflight; the rule's id |
 | `policy` | JSON string or mapping | none | the bucket policy, stored and returned, not enforced |
 | `policyFile` | path | none | the policy in a JSON file, relative to the manifest; not with `policy` |
+| `eventBridge` | bool | `false` | send the bucket's object events to the default EventBridge bus, as an `EventBridgeConfiguration` does |
 | `persistence` | bool | the service's | see above |
 
 CORS rules are enforced (see [S3](services.md#cors)). `cors` and `policy` are set on every start,
@@ -344,6 +354,71 @@ sns:
 
 The subscriptions are confirmed at once. A broken filter policy stops the start. The topic ARN is
 `arn:aws:sns:<region>:<account>:<name>`.
+
+## `eventBridge.buses[]`
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `name` | string | required | the bus name; `default` always exists and may be listed to add rules to it |
+| `description` | string | `""` | the bus's description |
+| `rules[].name` | string | required | the rule name |
+| `rules[].eventPattern` | mapping or JSON string | | the event pattern, written in YAML or as JSON text |
+| `rules[].schedule` | string | | `rate(...)` or `cron(...)`; on the `default` bus only |
+| `rules[].state` | `ENABLED` or `DISABLED` | `ENABLED` | the rule's state |
+| `rules[].description` | string | `""` | the rule's description |
+| `rules[].targets[]` | target | none | at most five, as in EventBridge |
+| `persistence` | bool | the service's | see above; it covers the bus's rules and their targets |
+
+A rule needs an `eventPattern`, a `schedule`, or both. A target names exactly one of:
+
+| Key | Target |
+|---|---|
+| `queue` | a queue of the manifest |
+| `topic` | a topic of the manifest |
+| `stateMachine` | a state machine of the manifest, started with the event as its input |
+| `stream` | a Kinesis stream of the manifest |
+| `bus` | a bus of the manifest, or `default` |
+| `arn` | any ARN, such as a Lambda function or a CloudWatch Logs log group; needs an `id` |
+
+and may have:
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `id` | string | the name of the queue, topic, state machine, stream or bus | the target's `Id` |
+| `input` | mapping or JSON string | none | a constant input, instead of the event |
+| `inputPath` | string | none | a JSON path, such as `$.detail`, that selects the input |
+| `inputTransformer.inputPathsMap`, `.inputTemplate` | map, string | none | an input transformer |
+| `messageGroupId` | string | none | the message group of a FIFO queue target; required for one |
+| `partitionKeyPath` | string | the event's id | the JSON path of a stream target's partition key |
+| `deadLetterQueue` | string | none | a queue of the manifest that gets the events this target could not take |
+
+```yaml
+eventBridge:
+  buses:
+    - name: orders
+      rules:
+        - name: order-placed
+          eventPattern: {source: [orders], detail-type: [OrderPlaced]}
+          targets:
+            - {queue: billing, deadLetterQueue: billing-dlq}
+            - {topic: notifications, inputPath: $.detail}
+            - {stateMachine: fulfil}
+            - {stream: events, partitionKeyPath: $.detail.id}
+            - id: summary
+              queue: audit
+              inputTransformer:
+                inputPathsMap: {id: $.detail.id}
+                inputTemplate: '{"order": <id>}'
+    - name: default
+      rules:
+        - name: nightly
+          schedule: cron(0 2 * * ? *)
+          targets: [{queue: jobs}]
+```
+
+The buses and rules are created after every other resource. Over a bus kept from an earlier run,
+the manifest's rules take its pattern, schedule, state and description, and its targets are put
+by id; rules and targets added through the API stay.
 
 ## Applied over saved data
 

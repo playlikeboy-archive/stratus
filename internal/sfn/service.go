@@ -47,6 +47,8 @@ type Service struct {
 
 	wakeMu sync.Mutex
 	wakeCh chan struct{}
+
+	observer statusObserver
 }
 
 // machine is one state machine version. It is never modified: an update
@@ -119,6 +121,7 @@ func (s *Service) Reset() {
 	s.lineages = map[string]*lineage{}
 	s.mu.Unlock()
 	waitAll(done)
+	s.observer.discard()
 }
 
 // cancelRunningLocked aborts the running executions that match and returns

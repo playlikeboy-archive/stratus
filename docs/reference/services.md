@@ -627,3 +627,116 @@ provides it.
   restore the subscription.
 - Filter policies are checked for their syntax and for the limit of 150 combinations; the limits on
   the number of keys and of policies per account are not applied.
+
+## EventBridge
+
+JSON protocol (`AWSEvents.`), credential scope `events`.
+
+`CreateEventBus` · `DeleteEventBus` · `DeleteRule` · `DescribeEventBus` · `DescribeRule` ·
+`DisableRule` · `EnableRule` · `ListEventBuses` · `ListRuleNamesByTarget` · `ListRules` ·
+`ListTagsForResource` · `ListTargetsByRule` · `PutEvents` · `PutPermission` · `PutRule` ·
+`PutTargets` · `RemovePermission` · `RemoveTargets` · `TagResource` · `TestEventPattern` ·
+`UntagResource` · `UpdateEventBus`
+
+**Covers:** the `default` bus, which always exists, and custom buses, by name or ARN; bus policies
+built by `PutPermission` or given whole (stored and returned, not enforced); rules with an event
+pattern, a schedule or both, `ENABLED` or `DISABLED`; event patterns with exact values (strings,
+numbers, `true`, `false`, `null`, `""`), `prefix` and `suffix` (also with `equals-ignore-case`),
+`anything-but` (values, a list, `prefix`, `suffix`, `equals-ignore-case`, `wildcard`), `numeric`,
+`exists`, `equals-ignore-case`, `wildcard`, `cidr` and `$or`, on nested fields and arrays, an
+invalid one refused with `InvalidEventPatternException`; `PutEvents` with the event envelope
+EventBridge delivers (`version`, `id`, `detail-type`, `source`, `account`, `time`, `region`,
+`resources`, `detail`, in that order), per-entry errors (`FailedEntryCount`, `ErrorCode`,
+`ErrorMessage`) and the 10-entry and 256 KiB limits; targets of SQS queues (FIFO with
+`SqsParameters.MessageGroupId`), SNS topics, Kinesis streams (`KinesisParameters.PartitionKeyPath`),
+Step Functions state machines (an execution with the event as its input) and other buses of the
+emulator; `Input`, `InputPath` and `InputTransformer` with EventBridge's quoting rules and the
+reserved variables `<aws.events.rule-arn>`, `<aws.events.rule-name>`,
+`<aws.events.event.ingestion-time>`, `<aws.events.event>` and `<aws.events.event.json>`; a target's
+`DeadLetterConfig` queue, which gets the event with the `RULE_ARN`, `TARGET_ARN`, `ERROR_CODE` and
+`ERROR_MESSAGE` attributes when the delivery fails; scheduled rules with `rate(...)` and the
+six-field `cron(...)` (`*`, `?`, `,`, `-`, `/`, `L`, `W`, `#`, month and day names; UTC);
+`TestEventPattern`; tags of buses and rules.
+
+Other services put their events on the default bus: S3, for a bucket whose notification
+configuration has an `EventBridgeConfiguration` (`Object Created` and `Object Deleted`, source
+`aws.s3`), and Step Functions, for every status change of an execution of a standard state machine
+(`Step Functions Execution Status Change`, source `aws.states`). Step Functions has the
+`arn:aws:states:::events:putEvents` integration; an entry that fails fails the task with
+`EventBridge.FailedEntry`.
+
+**Not emulated** (each answers `UnsupportedOperation` naming it): archives and replays, API
+destinations and connections, global endpoints (`PutEvents` with `EndpointId`), partner event
+sources and partner buses, the schema registry and EventBridge Pipes. CloudWatch Logs, Lambda
+(until a Lambda service registers its target type), ECS, Batch and every other target the
+emulator does not deliver to are accepted, stored and returned, and never invoked.
+
+**Differences from EventBridge:**
+
+- Delivery to the emulator's own targets happens before `PutEvents` returns, one target after
+  another, so a test can receive at once. A Step Functions target starts its execution then; the
+  execution runs in the background.
+- A failed delivery is not retried: `RetryPolicy` is stored and returned, not applied. The event
+  goes to the target's dead-letter queue at once, if it has one, with `RETRY_ATTEMPTS` `0`.
+- Scheduled rules fire only when asked: every `-schedule-interval` for those whose time has come,
+  or all at once on `POST /_stratus/fire-schedules` (`stratustest.Server.FireSchedules`). A
+  `rate` rule first fires one period after it was created or enabled; missed times are not caught
+  up, only the latest fires. The event's `time` is the scheduled time.
+- An event that a rule sends to another bus keeps its `id` and `time`, and never comes back to a
+  bus it went through, so buses that target each other do not pass it round for ever. `Input`,
+  `InputPath` and `InputTransformer` are not applied to a bus target.
+- `DeleteRule` refuses a rule that still has targets, as EventBridge does, also with `Force`;
+  managed rules do not exist. Deleting a bus deletes its rules; deleting a bus or a rule that does
+  not exist succeeds.
+- `PutEvents` refuses a source starting with `aws.` (`NotAuthorizedForSourceException`), as
+  EventBridge does; the emulator's own services put their events through the Go API. An unknown
+  bus fails its entry with `ResourceNotFoundException`.
+- A FIFO queue target gets the event's `id` as the deduplication id. An SNS FIFO topic target is
+  not supported: its delivery fails. An `InputPath` that selects nothing fails the delivery.
+- An input transformer's path that selects nothing gives `null` outside quotes and an empty string
+  inside them; placeholders that are neither in `InputPathsMap` nor reserved stay as written.
+- In S3's events the key is not URL-encoded, the `reason` of a delete is `DeleteObject` (also for
+  `DeleteObjects`) and lifecycle expiry sends no event; `Object Restore`, `Object Tags Added` and
+  the other S3 event types are not sent.
+- Pattern limits (the number of fields and of combinations), quotas on buses, rules and requests,
+  and `ConcurrentModificationException` are not emulated.
+
+## EventBridge Scheduler
+
+REST-JSON protocol, credential scope `scheduler`.
+
+`CreateSchedule` · `CreateScheduleGroup` · `DeleteSchedule` · `DeleteScheduleGroup` ·
+`GetSchedule` · `GetScheduleGroup` · `ListScheduleGroups` · `ListSchedules` ·
+`ListTagsForResource` · `TagResource` · `UntagResource` · `UpdateSchedule`
+
+**Covers:** the `default` schedule group, which always exists and cannot be deleted, and custom
+groups with tags; schedules with `at(...)`, `rate(...)` and the six-field `cron(...)` read in
+`ScheduleExpressionTimezone` (UTC by default), `StartDate`, `EndDate`, `ENABLED` or `DISABLED`,
+`ActionAfterCompletion` `NONE` or `DELETE`; listing by group, name prefix and state, in pages;
+targets invoked through EventBridge's target registry: SQS queues (FIFO with
+`SqsParameters.MessageGroupId`), SNS topics, Kinesis streams, Step Functions state machines, event
+buses (with `EventBridgeParameters`, as an event whose detail is the input) and the universal
+targets `arn:aws:scheduler:::aws-sdk:sqs:sendMessage`, `sns:publish` and `sfn:startExecution`;
+the context attributes `<aws.scheduler.schedule-arn>`, `<aws.scheduler.scheduled-time>`,
+`<aws.scheduler.execution-id>` and `<aws.scheduler.attempt-number>` in the input; a target's
+`DeadLetterConfig` queue, which gets the input with the `ERROR_CODE`, `ERROR_MESSAGE`,
+`TARGET_ARN`, `EXECUTION_ID` and `X-Amz-Scheduler-*` attributes when the invocation fails.
+
+**Not emulated:** any other operation answers `UnknownOperationException` naming it. Other
+universal targets, and ECS, SageMaker and other templated targets the emulator does not deliver
+to, are accepted, stored and returned, and never invoked.
+
+**Differences from EventBridge Scheduler:**
+
+- Schedules fire only when asked, like EventBridge scheduled rules: every `-schedule-interval` for
+  those whose time has come, or all at once on `POST /_stratus/fire-schedules`
+  (`stratustest.Server.FireSchedules`). Missed times are not caught up; an `at` schedule in the
+  past never fires by itself, and once fired it fires no more, also on demand.
+- `FlexibleTimeWindow` is checked and stored; the schedule fires at the scheduled time.
+  `RetryPolicy` and `KmsKeyArn` are stored, not applied: a failed invocation goes to the
+  dead-letter queue at once.
+- Deleting a group deletes its schedules at once, not in the background, and the group has no
+  `DELETING` state. Tags exist on groups only, as in EventBridge Scheduler.
+- `ClientToken` is accepted and not used for idempotency; a second `CreateSchedule` with the same
+  name is a `ConflictException`.
+- Quotas and `ServiceQuotaExceededException`, `ThrottlingException` are not emulated.
