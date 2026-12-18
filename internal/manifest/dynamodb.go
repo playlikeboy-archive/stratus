@@ -22,6 +22,9 @@ type Table struct {
 	TTLAttribute  string  `yaml:"ttlAttribute"`
 	LocalIndexes  []Index `yaml:"localIndexes"`
 	GlobalIndexes []Index `yaml:"globalIndexes"`
+	// Stream enables the table's stream with this view type: KEYS_ONLY,
+	// NEW_IMAGE, OLD_IMAGE or NEW_AND_OLD_IMAGES. Empty: no stream.
+	Stream string `yaml:"stream"`
 	// Persistence keeps the data of this table across a restart of an emulator
 	// given -state-dir; unset, it follows the service's.
 	Persistence *bool `yaml:"persistence"`
@@ -54,6 +57,9 @@ func (d DynamoDB) validate() error {
 			return fmt.Errorf("dynamodb.tables: %q is declared twice", t.Name)
 		case t.PartitionKey.Name == "":
 			return fmt.Errorf("dynamodb.tables: %q needs a partitionKey", t.Name)
+		case !validStreamViewType(t.Stream):
+			return fmt.Errorf("dynamodb.tables: %q: stream %q is not one of KEYS_ONLY, NEW_IMAGE, OLD_IMAGE "+
+				"and NEW_AND_OLD_IMAGES", t.Name, t.Stream)
 		}
 		tables[t.Name] = true
 	}
@@ -79,6 +85,7 @@ func (t Table) spec() dynamodb.TableSpec {
 		SortKey:      optionalKey(t.SortKey),
 		TTLAttribute: t.TTLAttribute,
 	}
+	spec.StreamViewType = t.Stream
 	for _, index := range t.LocalIndexes {
 		spec.LocalIndexes = append(spec.LocalIndexes, index.spec())
 	}
@@ -117,4 +124,12 @@ func optionalKey(k *Key) *dynamodb.KeyAttribute {
 	}
 	attribute := k.attribute()
 	return &attribute
+}
+
+func validStreamViewType(v string) bool {
+	switch v {
+	case "", dynamodb.StreamKeysOnly, dynamodb.StreamNewImage, dynamodb.StreamOldImage, dynamodb.StreamNewAndOldImages:
+		return true
+	}
+	return false
 }

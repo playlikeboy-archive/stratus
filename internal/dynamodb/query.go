@@ -14,24 +14,34 @@ type queryInput struct {
 }
 
 func (s *Service) queryOp(in queryInput) (any, error) {
-	if err := in.check(); err != nil {
+	if err := checkMixed(in.used(paramAttributesToGet, paramKeyConditions, paramQueryFilter,
+		paramConditionalOperator),
+		expressionParam{"KeyConditionExpression", in.KeyConditionExpression != ""},
+		expressionParam{"FilterExpression", in.FilterExpression != ""},
+		expressionParam{"ProjectionExpression", in.ProjectionExpression != ""}); err != nil {
 		return nil, err
 	}
-	if in.KeyConditionExpression == "" {
+	if in.KeyConditionExpression == "" && in.KeyConditions == nil {
 		return nil, errValidation("Either the KeyConditions or KeyConditionExpression parameter must be " +
 			"specified in the request.")
 	}
-	ctx, err := in.context(true)
+	ctx, err := in.context(in.KeyConditionExpression != "" || in.FilterExpression != "" ||
+		in.ProjectionExpression != "")
 	if err != nil {
 		return nil, err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	r, err := s.prepare(in.readOptions, ctx)
+	r, err := s.prepare(in.readOptions, ctx, paramQueryFilter)
 	if err != nil {
 		return nil, err
 	}
-	kc, err := expr.ParseKeyCondition(in.KeyConditionExpression, ctx, r.ix.pk, r.ix.sk)
+	var kc expr.KeyCondition
+	if in.KeyConditionExpression != "" {
+		kc, err = expr.ParseKeyCondition(in.KeyConditionExpression, ctx, r.ix.pk, r.ix.sk)
+	} else if err = checkQueryFilterKeys(in.QueryFilter, r.ix); err == nil {
+		kc, err = in.keyCondition(r.ix.pk, r.ix.sk)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -97,7 +107,9 @@ type scanInput struct {
 }
 
 func (s *Service) scanOp(in scanInput) (any, error) {
-	if err := in.check(); err != nil {
+	if err := checkMixed(in.used(paramAttributesToGet, paramScanFilter, paramConditionalOperator),
+		expressionParam{"FilterExpression", in.FilterExpression != ""},
+		expressionParam{"ProjectionExpression", in.ProjectionExpression != ""}); err != nil {
 		return nil, err
 	}
 	if err := in.checkSegments(); err != nil {
@@ -109,7 +121,7 @@ func (s *Service) scanOp(in scanInput) (any, error) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	r, err := s.prepare(in.readOptions, ctx)
+	r, err := s.prepare(in.readOptions, ctx, paramScanFilter)
 	if err != nil {
 		return nil, err
 	}

@@ -24,6 +24,8 @@ type catcher struct {
 	errors     []string
 	next       string
 	resultPath resultPath
+	output     *jtemplate // JSONata: the state's output, by default the error output
+	assign     *assigner
 }
 
 // errorMatches tells whether an ErrorEquals list covers the error called
@@ -166,7 +168,7 @@ func parseRetrier(item any, what string) (*retrier, error) {
 	return r, nil
 }
 
-func parseCatch(v any) ([]*catcher, error) {
+func parseCatch(v any, jsonata bool) ([]*catcher, error) {
 	list, ok := v.([]any)
 	if !ok {
 		return nil, fmt.Errorf("Catch must be an array")
@@ -178,7 +180,11 @@ func parseCatch(v any) ([]*catcher, error) {
 		if !isObj {
 			return nil, fmt.Errorf("%s must be an object", what)
 		}
-		if err := onlyFields(m, what, "ErrorEquals", "Next", "ResultPath", "Comment"); err != nil {
+		allowed := []string{"ErrorEquals", "Next", "ResultPath", "Comment", "Assign"}
+		if jsonata {
+			allowed = []string{"ErrorEquals", "Next", "Output", "Comment", "Assign"}
+		}
+		if err := onlyFields(m, what, allowed...); err != nil {
 			return nil, err
 		}
 		names, err := parseErrorEquals(m, what)
@@ -191,6 +197,14 @@ func parseCatch(v any) ([]*catcher, error) {
 		}
 		c := &catcher{errors: names, next: next}
 		if c.resultPath, err = parseResultPath(m); err != nil {
+			return nil, fmt.Errorf("%s: %w", what, err)
+		}
+		if o, has := m["Output"]; has {
+			if c.output, err = compileJSONata(o); err != nil {
+				return nil, fmt.Errorf("%s: Output: %w", what, err)
+			}
+		}
+		if c.assign, err = parseAssign(m, jsonata); err != nil {
 			return nil, fmt.Errorf("%s: %w", what, err)
 		}
 		if slices.Contains(names, errAll) && i != len(list)-1 {

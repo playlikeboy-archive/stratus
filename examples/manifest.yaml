@@ -50,3 +50,31 @@ stepFunctions:
       definitionFile: delayed-notification.asl.json
       substitutions:
         QueueUrl: http://localhost:4566/000000000000/notifications
+
+secretsManager:
+  secrets:
+    - name: db/password
+      value: hunter2
+
+ssm:
+  parameters:
+    - name: /app/feature-flag
+      value: "on"
+    - name: /app/hosts
+      value: a.example.com,b.example.com
+      type: StringList
+
+eventBridge:
+  buses:
+    - name: shop
+      rules:
+        - name: order-placed
+          eventPattern: {source: [shop], detail-type: [OrderPlaced]}
+          targets:
+            - {queue: orders, inputPath: $.detail}
+            - {stream: events, partitionKeyPath: $.detail.orderId}
+    - name: default
+      rules:
+        - name: nightly
+          schedule: cron(0 2 * * ? *)
+          targets: [{stateMachine: delayed-notification}]

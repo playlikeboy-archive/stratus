@@ -1,0 +1,391 @@
+{{/* The detail pages of the services added after the first five: each kind
+     has its settings (info-), search fields (filters-), operations (ops-)
+     and polled data (body-); detail.html calls them by kind. */}}
+
+{{define "tags"}}{{range $k, $v := .}}<div><code>{{$k}}</code> = <code>{{$v}}</code></div>{{else}}None{{end}}{{end}}
+
+{{/* ---------- SNS topic ---------- */}}
+{{define "info-topic"}}{{with .Topic}}
+  <dl>{{range .Attributes}}<div><dt>{{.Name}}</dt><dd>{{.Value}}</dd></div>{{end}}
+  <div><dt>Tags</dt><dd>{{template "tags" .Tags}}</dd></div></dl>
+  <details class="dropdown panel"><summary>Access policy</summary><pre>{{jsonText .Policy}}</pre></details>
+{{end}}{{end}}
+
+{{define "filters-topic"}}{{template "field" (field "q" "Protocol or endpoint contains" "placeholder=sqs" | val .F.Q)}}{{end}}
+
+{{define "filter-policy"}}
+  {{template "field" (field "filter" "Filter policy" "rows=3" `placeholder={"type": ["order_placed"]}` "hint=Optional. Only matching messages are delivered.")}}
+  {{template "field" (field "scope" "The filter policy reads" | choose filterScopes)}}
+{{end}}
+
+{{define "ops-topic"}}{{with .Topic}}
+  <form class="op" hx-post="{{$.Self}}/publish" hx-target="#detail" hx-swap="innerHTML" hx-include="#filters">
+    <h3>Publish a message</h3>
+    {{template "field" (field "subject" "Subject" "placeholder=Optional")}}
+    {{template "field" (field "message" "Message" "rows=4" "required" `placeholder={"order_id": 42}`)}}
+    {{template "field" (field "attributes" "Message attributes" "rows=2" "placeholder=type=order_placed" "hint=One name=value per line, sent as String attributes.")}}
+    {{if .FIFO}}<div class="row">{{template "field" (field "group" "Message group" "required")}}{{template "field" (field "dedup" "Deduplication id" "hint=Not needed with content-based deduplication")}}</div>{{end}}
+    <button>Publish</button></form>
+  <form class="op" hx-post="{{$.Self}}/subscribe" hx-target="#detail" hx-swap="innerHTML" hx-include="#filters">
+    <h3>Subscribe a queue</h3><input type="hidden" name="protocol" value="sqs">
+    {{if .Queues}}{{template "field" (field "queue" "Queue" | choose (opt "" .Queues))}}
+    {{template "field" (field "raw" "Raw message delivery: the message itself, not SNS's JSON envelope" "type=checkbox")}}
+    {{template "filter-policy" .}}
+    <button>Subscribe</button>{{else}}<p>There is no {{if .FIFO}}FIFO {{end}}queue to subscribe.</p>{{end}}</form>
+  {{if not .FIFO}}<form class="op" hx-post="{{$.Self}}/subscribe" hx-target="#detail" hx-swap="innerHTML" hx-include="#filters">
+    <h3>Subscribe an HTTP(S) endpoint</h3><input type="hidden" name="protocol" value="http">
+    {{template "field" (field "endpoint" "URL" "required" "placeholder=http://host.docker.internal:8080/sns" "hint=It is sent a confirmation request and stays pending until it visits the SubscribeURL.")}}
+    {{template "field" (field "raw" "Raw message delivery" "type=checkbox")}}
+    {{template "filter-policy" .}}
+    <button>Subscribe</button></form>
+  <form class="op" hx-post="{{$.Self}}/subscribe" hx-target="#detail" hx-swap="innerHTML" hx-include="#filters">
+    <h3>Subscribe a Lambda function</h3><input type="hidden" name="protocol" value="lambda">
+    {{if .Functions}}{{template "field" (field "function" "Function" | choose (opt "" .Functions))}}
+    {{template "filter-policy" .}}
+    <button>Subscribe</button>{{else}}<p>There is no Lambda function to subscribe.</p>{{end}}</form>{{end}}
+{{end}}{{end}}
+
+{{define "body-topic"}}{{with .Topic}}{{if .Subscribers}}<div class="scroll"><table class="top">
+  <tr><th>Protocol</th><th>Endpoint</th><th>Status</th><th>Delivery</th><th>Filter policy</th><th></th></tr>
+  {{range .Subscribers}}<tr>
+    <td>{{.Protocol}}</td>
+    <td class="key">{{if .Link}}<a href="{{.Link}}">{{.LinkName}}</a>{{else}}{{.Endpoint}}{{end}}</td>
+    <td>{{if .Pending}}<b class="amber-text">Pending confirmation</b>{{else}}<span class="green-text">Confirmed</span>{{end}}</td>
+    <td>{{if .Raw}}Raw message{{else}}SNS envelope{{end}}{{if .DeadLetter}}<div class="small">DLQ <a href="/_stratus/ui/sqs/{{pathEscape .DeadLetter}}">{{.DeadLetter}}</a></div>{{end}}</td>
+    <td class="doc">{{if .FilterPolicy}}<pre>{{jsonText .FilterPolicy}}</pre><small>on the {{if eq .FilterScope "MessageBody"}}message body{{else}}message attributes{{end}}</small>{{else}}None{{end}}</td>
+    <td class="row-actions"><form hx-post="{{$.Self}}/unsubscribe" hx-target="#detail" hx-swap="innerHTML" hx-include="#filters" hx-confirm="Unsubscribe {{.Endpoint}}?"><input type="hidden" name="subscription" value="{{.ARN}}"><button class="small danger">Unsubscribe</button></form></td>
+  </tr>{{end}}
+</table></div>{{else}}<div class="none">{{if $.F.Q}}No subscription matches.{{else}}No subscriptions.{{end}}</div>{{end}}{{end}}{{end}}
+
+{{/* ---------- Lambda function ---------- */}}
+{{define "run-mode"}}{{if eq .Mode "endpoint"}}Endpoint <code>{{.Endpoint}}</code>{{else if eq .Mode "native"}}Native: its <code>bootstrap</code> runs in stratus{{else}}Stored only: stratus has no runtime for it{{end}}{{end}}
+
+{{define "info-function"}}{{with .Function}}{{with .Config}}
+  <dl><div><dt>How it runs</dt><dd>{{template "run-mode" $.Function}}</dd></div>
+  <div><dt>Runtime</dt><dd>{{if .Runtime}}{{.Runtime}}{{else}}None (container image){{end}}</dd></div>
+  {{if .Handler}}<div><dt>Handler</dt><dd><code>{{.Handler}}</code></dd></div>{{end}}
+  <div><dt>Timeout</dt><dd>{{seconds .Timeout}}</dd></div><div><dt>Memory</dt><dd>{{.MemorySize}} MB</dd></div>
+  <div><dt>Package</dt><dd>{{.PackageType}}{{if .CodeSize}} · {{bytes .CodeSize}}{{end}}</dd></div>
+  {{if .Description}}<div><dt>Description</dt><dd>{{.Description}}</dd></div>{{end}}
+  <div><dt>Role</dt><dd>{{.Role}}</dd></div><div><dt>Last modified</dt><dd>{{.LastModified}}</dd></div>
+  <div><dt>ARN</dt><dd>{{.FunctionArn}}</dd></div>
+  <div><dt>Tags</dt><dd>{{template "tags" $.Function.Tags}}</dd></div></dl>{{end}}
+  <div class="scroll"><table><tr><th>Environment variable</th><th>Value</th></tr>
+  {{with .Config.Environment}}{{range $k, $v := .Variables}}<tr><td class="key">{{$k}}</td><td class="key">{{$v}}</td></tr>{{else}}<tr><td colspan="2">None</td></tr>{{end}}{{else}}<tr><td colspan="2">None</td></tr>{{end}}</table></div>
+{{end}}{{end}}
+
+{{define "filters-function"}}{{template "field" (field "status" "Mapping state" | choose mappingStates | val .F.Status)}}
+  {{template "field" (field "q" "Event source contains" "placeholder=orders" | val .F.Q)}}{{end}}
+
+{{define "ops-function"}}{{with .Function}}
+  <form class="op wide" hx-post="{{$.Self}}/invoke" hx-target="#invoke-result" hx-swap="innerHTML">
+    <h3>Invoke</h3>
+    <div class="row">{{template "field" (field "qualifier" "Version or alias" | choose (opt "" .Qualifier))}}</div>
+    {{template "field" (field "payload" "Event (JSON)" "rows=4" `placeholder={"name": "stratus"}`)}}
+    <button>Invoke</button>
+    <div id="invoke-result" aria-live="polite"></div></form>
+  <form class="op" hx-post="{{$.Self}}/publish" hx-target="#detail" hx-swap="innerHTML" hx-include="#filters">
+    <h3>Publish a version</h3><p>Freezes the code and settings of $LATEST as a new numbered version.</p>
+    {{template "field" (field "description" "Description" "placeholder=Optional")}}
+    <button>Publish</button></form>
+  <form class="op" hx-post="{{$.Self}}/alias" hx-target="#detail" hx-swap="innerHTML" hx-include="#filters">
+    <h3>Create or move an alias</h3>
+    <div class="row">{{template "field" (field "alias" "Alias" "required" "placeholder=live")}}
+    {{template "field" (field "version" "Points at" | choose (opt "" .Qualifier))}}</div>
+    <button>Save the alias</button></form>
+{{end}}{{end}}
+
+{{define "body-function"}}{{with .Function}}<h3 class="sub">Event source mappings</h3>{{if .Mappings}}<div class="scroll"><table>
+  <tr><th>Event source</th><th>State</th><th class="n">Batch size</th><th>Last result</th><th></th></tr>
+  {{range .Mappings}}<tr>
+    <td class="key">{{if .SourceLink}}<a href="{{.SourceLink}}">{{.Source}}</a>{{else}}{{.EventSourceArn}}{{end}}</td>
+    <td><b class="{{if eq .State "Enabled"}}green-text{{else}}amber-text{{end}}">{{.State}}</b></td>
+    <td class="n">{{.BatchSize}}</td>
+    <td class="wrap{{if .Failed}} red-text{{end}}">{{if .LastProcessingResult}}{{.LastProcessingResult}}{{else}}Not reported for queues{{end}}</td>
+    <td class="row-actions">
+      <form hx-post="{{$.Self}}/mapping-state" hx-target="#detail" hx-swap="innerHTML" hx-include="#filters"><input type="hidden" name="uuid" value="{{.UUID}}"><input type="hidden" name="enabled" value="{{if eq .State "Enabled"}}false{{else}}true{{end}}"><button class="small">{{if eq .State "Enabled"}}Disable{{else}}Enable{{end}}</button></form>
+      <form hx-post="{{$.Self}}/mapping-delete" hx-target="#detail" hx-swap="innerHTML" hx-include="#filters" hx-confirm="Delete the mapping from {{.Source}}?"><input type="hidden" name="uuid" value="{{.UUID}}"><button class="small danger">Delete</button></form></td>
+  </tr>{{end}}
+</table></div>{{else}}<div class="none">{{if or $.F.Q $.F.Status}}No event source mapping matches.{{else}}No event source mappings: the function runs only when it is invoked.{{end}}</div>{{end}}
+<div class="tables">
+  <div class="scroll"><table><tr><th>Version</th><th>Description</th><th>Last modified</th></tr>
+  <tr><td class="key">$LATEST</td><td>The code and settings as they are now</td><td>{{.Config.LastModified}}</td></tr>
+  {{range .Versions}}<tr><td class="key">{{.Version}}</td><td>{{.Description}}</td><td>{{.LastModified}}</td></tr>{{end}}</table></div>
+  <div class="scroll"><table><tr><th>Alias</th><th>Points at</th><th>Description</th></tr>
+  {{range .Aliases}}<tr><td class="key">{{.Name}}</td><td class="key">{{.FunctionVersion}}</td><td>{{.Description}}</td></tr>{{else}}<tr><td colspan="3">No aliases</td></tr>{{end}}</table></div>
+</div>{{end}}{{end}}
+
+{{define "invoke-result"}}<div class="result">
+  {{if .Error}}<div class="notice error">Failed: {{.Error}}</div>{{else}}
+  <div class="meta"><b class="{{if .FunctionError}}red-text{{else}}green-text{{end}}">{{if .FunctionError}}Function error ({{.FunctionError}}){{else}}Succeeded{{end}}</b>
+    <span>Version <b>{{.Version}}</b></span><span>Took <b>{{.Took}}</b></span></div>
+  <small>Returned</small><pre>{{jsonText .Payload}}</pre>
+  {{if .Log}}<small>Log tail</small><pre>{{.Log}}</pre>{{end}}{{end}}
+</div>{{end}}
+
+{{/* ---------- EventBridge bus ---------- */}}
+{{define "info-bus"}}{{with .Bus}}
+  <dl><div><dt>ARN</dt><dd>{{.Info.Arn}}</dd></div>
+  <div><dt>Description</dt><dd>{{if .Info.Description}}{{.Info.Description}}{{else}}None{{end}}</dd></div>
+  {{if not .Info.Created.IsZero}}<div><dt>Created</dt><dd>{{time .Info.Created}}</dd></div>{{end}}
+  <div><dt>Tags</dt><dd>{{template "tags" .Tags}}</dd></div></dl>
+  {{if .Info.Policy}}<details class="dropdown panel"><summary>Resource policy</summary><pre>{{jsonText .Info.Policy}}</pre></details>{{end}}
+{{end}}{{end}}
+
+{{define "filters-bus"}}{{template "field" (field "status" "State" | choose ruleStates | val .F.Status)}}
+  {{template "field" (field "q" "Rule name contains" | val .F.Q)}}{{end}}
+
+{{define "ops-bus"}}{{with .Bus}}
+  <form class="op wide" hx-post="{{$.Self}}/put-event" hx-target="#event-result" hx-swap="innerHTML">
+    <h3>Put an event</h3>
+    <div class="row">{{template "field" (field "source" "Source" "required" "placeholder=shop")}}
+    {{template "field" (field "detail_type" "Detail type" "required" "placeholder=OrderPlaced")}}</div>
+    {{template "field" (field "detail" "Detail (JSON object)" "rows=3" `placeholder={"orderId": "o-1"}`)}}
+    <button>Put the event</button>
+    <div id="event-result" aria-live="polite"></div></form>
+  <form class="op" hx-post="{{$.Self}}/put-rule" hx-target="#detail" hx-swap="innerHTML" hx-include="#filters">
+    <h3>Create or change a rule</h3>
+    {{template "field" (field "rule" "Name" "required" "placeholder=order-placed" "hint=A rule of that name is changed.")}}
+    {{template "field" (field "pattern" "Event pattern" "rows=3" `placeholder={"source": ["shop"]}`)}}
+    {{template "field" (field "schedule" "Or a schedule" "placeholder=rate(5 minutes)" "hint=rate(...) or cron(...); on the default bus only.")}}
+    {{template "field" (field "description" "Description" "placeholder=Optional")}}
+    {{template "field" (field "state" "State" | choose (slice ruleStates 1))}}
+    <button>Save the rule</button></form>
+{{end}}{{end}}
+
+{{define "target-input"}}{{if .InputTransformer}}Transformed: <code>{{.InputTransformer.InputTemplate}}</code>{{else if .InputPath}}Path <code>{{.InputPath}}</code>{{else if .Input}}Constant <code>{{.Input}}</code>{{else}}The whole event{{end}}{{end}}
+
+{{define "body-bus"}}{{with .Bus}}<div class="list">{{range .Rules}}
+  <div class="entry">
+    <div class="meta"><b class="{{if .Enabled}}green-text{{else}}amber-text{{end}}">{{if .Enabled}}Enabled{{else}}Disabled{{end}}</b>
+      <span class="name">{{.Name}}</span>
+      {{if .ScheduleExpression}}<span>Schedule <b>{{.ScheduleExpression}}</b></span>{{end}}
+      {{if not .NextFire.IsZero}}<span>Next <b>{{time .NextFire}}</b></span>{{end}}
+      {{if .Description}}<span>{{.Description}}</span>{{end}}
+      <span class="buttons">
+      {{if and .ScheduleExpression .Enabled $.Bus.Default}}<form hx-post="{{$.Self}}/fire" hx-target="#detail" hx-swap="innerHTML" hx-include="#filters"><input type="hidden" name="rule" value="{{.Name}}"><button class="small">Fire now</button></form>{{end}}
+      <form hx-post="{{$.Self}}/rule-state" hx-target="#detail" hx-swap="innerHTML" hx-include="#filters"><input type="hidden" name="rule" value="{{.Name}}"><input type="hidden" name="enabled" value="{{if .Enabled}}false{{else}}true{{end}}"><button class="small">{{if .Enabled}}Disable{{else}}Enable{{end}}</button></form>
+      <form hx-post="{{$.Self}}/delete-rule" hx-target="#detail" hx-swap="innerHTML" hx-include="#filters" hx-confirm="Delete rule {{.Name}} and its targets?"><input type="hidden" name="rule" value="{{.Name}}"><button class="small danger">Delete</button></form></span></div>
+    <div class="rule-body">{{if .EventPattern}}<pre>{{jsonText .EventPattern}}</pre>{{end}}
+    {{if .Targets}}<div class="scroll"><table class="top"><tr><th>Target</th><th>Id</th><th>Input</th><th></th></tr>
+    {{range .Targets}}<tr><td class="key">{{if .Link}}<a href="{{.Link}}">{{.Name}}</a>{{else}}{{.Arn}}{{end}}</td><td class="key">{{.ID}}</td>
+      <td class="wrap">{{template "target-input" .Target}}{{with .SqsParameters}}{{if .MessageGroupID}} · group <code>{{.MessageGroupID}}</code>{{end}}{{end}}{{with .DeadLetterConfig}}{{if .Arn}}<div class="small">DLQ {{arnName .Arn}}</div>{{end}}{{end}}</td>
+      <td class="row-actions"><form hx-post="{{$.Self}}/remove-target" hx-target="#detail" hx-swap="innerHTML" hx-include="#filters" hx-confirm="Remove target {{.ID}}?"><input type="hidden" name="rule" value="{{$.Name}}"><input type="hidden" name="id" value="{{.ID}}"><button class="small danger">Remove</button></form></td></tr>{{end}}
+    </table></div>{{else}}<div class="meta">No targets: matching events go nowhere.</div>{{end}}</div>
+    <details class="dropdown inline"><summary>Add a target</summary>
+      <form hx-post="{{$.Self}}/add-target" hx-target="#detail" hx-swap="innerHTML" hx-include="#filters">
+        <input type="hidden" name="rule" value="{{.Name}}">
+        {{template "field" (field "target" "Deliver to" | choose (labelled "Choose a resource" $.Bus.Targets))}}
+        <div class="row">{{template "field" (field "id" "Id" "placeholder=The resource's name")}}
+        {{template "field" (field "input_path" "Input path" "placeholder=$.detail" "hint=Empty: the whole event.")}}
+        {{template "field" (field "group" "Message group" "hint=For a FIFO queue.")}}</div>
+        <button>Add the target</button></form></details>
+  </div>{{else}}<div class="none">{{if or $.F.Q $.F.Status}}No rule matches.{{else}}No rules: events put on this bus go nowhere.{{end}}</div>{{end}}
+</div>{{end}}{{end}}
+
+{{define "event-result"}}<div class="result">
+  {{if .Error}}<div class="notice error">Failed: {{.Error}}</div>{{else}}
+  <div class="meta"><b class="green-text">Put event {{.EventID}}</b><span><b>{{len .Matched}}</b> of the bus's rules matched</span></div>
+  {{range .Matched}}<div class="match"><b>{{.Name}}</b>{{if not .Enabled}} <span class="badge">disabled: not delivered</span>{{end}} →
+    {{range $i, $t := .Targets}}{{if $i}}, {{end}}{{if $t.Link}}<a href="{{$t.Link}}">{{$t.Name}}</a>{{else}}<code>{{$t.Arn}}</code>{{end}}{{else}}no targets{{end}}</div>
+  {{else}}<p class="hint">No rule of this bus matched the event.</p>{{end}}
+  {{if .Unmatched}}<small>Did not match: {{range $i, $n := .Unmatched}}{{if $i}}, {{end}}{{$n}}{{end}}</small>{{end}}
+  <small>The event the patterns were tested against</small><pre>{{jsonText .Event}}</pre>{{end}}
+</div>{{end}}
+
+{{/* ---------- Scheduler schedule group ---------- */}}
+{{define "info-group"}}{{with .Group}}
+  <dl><div><dt>ARN</dt><dd>{{.Info.Arn}}</dd></div>
+  <div><dt>Created</dt><dd>{{time .Info.Created}}</dd></div><div><dt>Modified</dt><dd>{{time .Info.Modified}}</dd></div>
+  <div><dt>Tags</dt><dd>{{template "tags" .Tags}}</dd></div></dl>
+{{end}}{{end}}
+
+{{define "filters-group"}}{{template "field" (field "status" "State" | choose ruleStates | val .F.Status)}}
+  {{template "field" (field "q" "Schedule name contains" | val .F.Q)}}{{end}}
+
+{{define "schedule-fields"}}
+  {{template "field" (field "schedule" "Name" "required" "placeholder=send-reminder")}}
+  <div class="row">{{template "field" (field "expression" "Expression" "required" "placeholder=rate(1 hour)" "hint=at(2026-12-24T18:00:00), rate(...) or cron(...).")}}
+  {{template "field" (field "timezone" "Time zone" "placeholder=UTC")}}</div>
+  {{template "field" (field "target" "Target" | choose (labelled "Choose a queue, topic, state machine or function" .))}}
+  {{template "field" (field "input" "Input" "rows=3" `placeholder={"reminder": "standup"}` "hint=The message, the published text, the execution input or the event.")}}
+  {{template "field" (field "group_id" "Message group" "hint=For a FIFO queue.")}}
+  {{template "field" (field "disabled" "Create it disabled" "type=checkbox")}}
+  {{template "field" (field "delete_after" "Delete it after its last run" "type=checkbox")}}
+{{end}}
+
+{{define "ops-group"}}{{with .Group}}
+  <form class="op" hx-post="{{$.Self}}/create-schedule" hx-target="#detail" hx-swap="innerHTML" hx-include="#filters">
+    <h3>Create a schedule</h3>
+    {{template "schedule-fields" .Targets}}
+    <button>Create the schedule</button></form>
+{{end}}{{end}}
+
+{{define "body-group"}}{{with .Group}}{{if .Schedules}}<div class="scroll"><table class="top">
+  <tr><th>Schedule</th><th>State</th><th>Expression</th><th>Next run</th><th>Target</th><th>Input</th><th></th></tr>
+  {{range .Schedules}}<tr>
+    <td class="key">{{.Name}}{{if .Spec.Description}}<div class="small">{{.Spec.Description}}</div>{{end}}</td>
+    <td><b class="{{if eq .Spec.State "DISABLED"}}amber-text{{else}}green-text{{end}}">{{enum .Spec.State}}</b></td>
+    <td class="key">{{.Spec.ScheduleExpression}}{{if .Spec.ScheduleExpressionTimezone}}<div class="small">{{.Spec.ScheduleExpressionTimezone}}</div>{{end}}</td>
+    <td>{{if .NextFire.IsZero}}—{{else}}{{time .NextFire}}{{end}}{{if eq .Spec.ActionAfterCompletion "DELETE"}}<div class="small">deleted after its last run</div>{{end}}</td>
+    <td class="key">{{if .TargetLink}}<a href="{{.TargetLink}}">{{.TargetName}}</a>{{else}}{{.Spec.Target.Arn}}{{end}}</td>
+    <td class="doc">{{if .Spec.Target.Input}}<pre>{{jsonText .Spec.Target.Input}}</pre>{{else}}None{{end}}</td>
+    <td class="row-actions">
+      <form hx-post="{{$.Self}}/schedule-state" hx-target="#detail" hx-swap="innerHTML" hx-include="#filters"><input type="hidden" name="schedule" value="{{.Name}}"><input type="hidden" name="enabled" value="{{if eq .Spec.State "DISABLED"}}true{{else}}false{{end}}"><button class="small">{{if eq .Spec.State "DISABLED"}}Enable{{else}}Disable{{end}}</button></form>
+      <form hx-post="{{$.Self}}/delete-schedule" hx-target="#detail" hx-swap="innerHTML" hx-include="#filters" hx-confirm="Delete schedule {{.Name}}?"><input type="hidden" name="schedule" value="{{.Name}}"><button class="small danger">Delete</button></form></td>
+  </tr>{{end}}
+</table></div>{{else}}<div class="none">{{if or $.F.Q $.F.Status}}No schedule matches.{{else}}No schedules in this group.{{end}}</div>{{end}}{{end}}{{end}}
+
+{{/* ---------- a value shown only when asked for ---------- */}}
+{{define "revealed"}}{{if .Error}}<div class="notice error">Failed: {{.Error}}</div>{{else}}<pre class="secret">{{.Value}}</pre>{{if .Note}}<small class="hint">{{.Note}}</small>{{end}}{{end}}{{end}}
+
+{{/* ---------- Secrets Manager secret ---------- */}}
+{{define "info-secret"}}{{with .Secret}}
+  {{if .Entry.Deleted}}<div class="notice error">Scheduled for deletion on {{time .Deleted}}. Restore it from the operations to keep it.</div>{{end}}
+  <dl><div><dt>ARN</dt><dd>{{.Entry.ARN}}</dd></div>
+  <div><dt>Description</dt><dd>{{if .Entry.Description}}{{.Entry.Description}}{{else}}None{{end}}</dd></div>
+  <div><dt>Created</dt><dd>{{time .Created}}</dd></div>
+  <div><dt>Last changed</dt><dd>{{if .Changed.IsZero}}Never{{else}}{{time .Changed}}{{end}}</dd></div>
+  <div><dt>Last read</dt><dd>{{if .Accessed.IsZero}}Never{{else}}{{time .Accessed}}{{end}}</dd></div>
+  <div><dt>Encryption key</dt><dd>{{if .Entry.KmsKeyId}}{{.Entry.KmsKeyId}}{{else}}aws/secretsmanager{{end}}</dd></div>
+  <div><dt>Rotation</dt><dd>{{if .Entry.RotationEnabled}}On{{with .Entry.RotationRules}}, every {{.AutomaticallyAfterDays}} days{{end}}{{if .Entry.RotationLambdaARN}} by {{arnName .Entry.RotationLambdaARN}}{{end}}{{else}}Off{{end}}</dd></div>
+  <div><dt>Tags</dt><dd>{{template "tags" .Tags}}</dd></div></dl>
+  <details class="dropdown panel reveal" hx-post="{{$.Self}}/reveal" hx-trigger="toggle once" hx-target="find .revealed" hx-swap="innerHTML">
+    <summary>Reveal the current value</summary><div class="revealed"><p class="hint">Reading…</p></div></details>
+{{end}}{{end}}
+
+{{define "filters-secret"}}{{template "field" (field "q" "Version or stage contains" "placeholder=AWSPREVIOUS" | val .F.Q)}}{{end}}
+
+{{define "ops-secret"}}{{with .Secret}}
+  <form class="op" hx-post="{{$.Self}}/put-value" hx-target="#detail" hx-swap="innerHTML" hx-include="#filters">
+    <h3>Store a new value</h3><p>It becomes the AWSCURRENT version; the one before becomes AWSPREVIOUS.</p>
+    {{template "field" (field "value" "Value" "rows=4" "required" `placeholder={"password": "…"}`)}}
+    <button>Store</button></form>
+  {{if .Entry.Deleted}}<form class="op" hx-post="{{$.Self}}/restore" hx-target="#detail" hx-swap="innerHTML" hx-include="#filters">
+    <h3>Restore</h3><p>Cancel the scheduled deletion.</p><button>Restore the secret</button></form>
+  {{else}}<form class="op" hx-post="{{$.Self}}/schedule-deletion" hx-target="#detail" hx-swap="innerHTML" hx-include="#filters" hx-confirm="Schedule the deletion of {{$.Name}}?">
+    <h3>Schedule deletion</h3><p>Clients can no longer read it; it can be restored until the window ends.</p>
+    {{template "field" (field "days" "Recovery window in days" "inputmode=numeric" "placeholder=30" "hint=7 to 30.")}}
+    <button class="danger">Schedule deletion</button></form>{{end}}
+{{end}}{{end}}
+
+{{define "body-secret"}}{{with .Secret}}{{if .Versions}}<div class="scroll"><table class="top">
+  <tr><th>Version</th><th>Stages</th><th>Created</th><th>Last read</th><th>Value</th></tr>
+  {{range .Versions}}<tr>
+    <td class="key">{{.VersionId}}</td>
+    <td>{{range .VersionStages}}<span class="badge">{{.}}</span> {{else}}<span class="hint">deprecated</span>{{end}}</td>
+    <td>{{time .Created}}</td><td>{{with .LastAccessedDate}}{{time (epochTime .)}}{{else}}Never{{end}}</td>
+    <td class="doc"><details class="dropdown inline reveal" hx-post="{{$.Self}}/reveal?version={{queryEscape .VersionId}}" hx-trigger="toggle once" hx-target="find .revealed" hx-swap="innerHTML">
+      <summary>Reveal</summary><div class="revealed"></div></details></td>
+  </tr>{{end}}
+</table></div>{{else}}<div class="none">{{if $.F.Q}}No version matches.{{else}}No versions.{{end}}</div>{{end}}{{end}}{{end}}
+
+{{/* ---------- SSM parameters under a path ---------- */}}
+{{define "info-path"}}{{with .Path}}<dl><div><dt>Path</dt><dd><code>{{.Path}}</code></dd></div>
+  <div><dt>Values</dt><dd>SecureString values are shown only when revealed.</dd></div></dl>{{end}}{{end}}
+
+{{define "filters-path"}}{{template "field" (field "prefix" "Path prefix" (printf "placeholder=%s/" (pathPrefix .Name)) | val .F.Prefix)}}
+  {{template "field" (field "q" "Name contains" | val .F.Q)}}{{end}}
+
+{{define "ops-path"}}
+  <form class="op" hx-post="{{.Self}}/put" hx-target="#detail" hx-swap="innerHTML" hx-include="#filters">
+    <h3>Put a parameter</h3><p>A new parameter, or a new version of one.</p>
+    {{template "field" (field "parameter" "Name" "required" | val (printf "%s/" (pathPrefix .Name)))}}
+    {{template "field" (field "type" "Type" | choose parameterTypes)}}
+    {{template "field" (field "value" "Value" "rows=3" "required")}}
+    {{template "field" (field "description" "Description" "placeholder=Optional")}}
+    <button>Put</button></form>
+{{end}}
+
+{{define "parameter-value"}}{{if .Secure}}<details class="dropdown inline reveal" hx-post="{{.URL}}" hx-trigger="toggle once" hx-target="find .revealed" hx-swap="innerHTML">
+  <summary>Reveal</summary><div class="revealed"></div></details>{{else}}<pre>{{.Value}}</pre>{{end}}{{end}}
+
+{{define "body-path"}}{{with .Path}}<div class="list">{{range .Parameters}}
+  <div class="entry">
+    <div class="meta"><span class="name">{{.Name}}</span><span class="badge">{{.Type}}</span><span>Version <b>{{.Version}}</b></span>
+      <span>Modified <b>{{time .Modified}}</b></span>{{range .Labels}}<span class="badge">label {{.}}</span>{{end}}
+      <span class="buttons"><form hx-post="{{$.Self}}/delete" hx-target="#detail" hx-swap="innerHTML" hx-include="#filters" hx-confirm="Delete {{.Name}} and its history?"><input type="hidden" name="parameter" value="{{.Name}}"><button class="small danger">Delete</button></form></span></div>
+    {{if .Description}}<div class="meta">{{.Description}}</div>{{end}}
+    {{template "parameter-value" (paramValue $.Self .Name 0 .Type .Value)}}
+    <details class="dropdown inline"><summary>New value</summary>
+      <form hx-post="{{$.Self}}/put" hx-target="#detail" hx-swap="innerHTML" hx-include="#filters">
+        <input type="hidden" name="parameter" value="{{.Name}}"><input type="hidden" name="type" value="{{.Type}}">
+        {{template "field" (field "value" "Value" "rows=3" "required" "hint=Stored as a new version." | val .Value)}}
+        <button>Store</button></form></details>
+    <details class="dropdown inline"><summary>History · {{len .History}} versions</summary>
+      <div class="scroll"><table class="top"><tr><th class="n">Version</th><th>Modified</th><th>Labels</th><th>Value</th></tr>
+      {{$name := .Name}}{{range .History}}<tr><td class="n">{{.Version}}</td><td>{{time .Modified}}</td><td>{{range .Labels}}<span class="badge">{{.}}</span> {{end}}</td>
+        <td class="doc">{{template "parameter-value" (paramValue $.Self $name .Version .Type .Value)}}</td></tr>{{end}}</table></div></details>
+  </div>{{else}}<div class="none">No parameter matches.</div>{{end}}
+</div>{{end}}{{end}}
+
+{{/* ---------- IAM roles, users and groups ---------- */}}
+{{define "info-entity"}}{{with .Entity}}
+  <dl><div><dt>ARN</dt><dd>{{.ARN}}</dd></div><div><dt>Path</dt><dd><code>{{.Path}}</code></dd></div>
+  <div><dt>Id</dt><dd><code>{{.ID}}</code></dd></div><div><dt>Created</dt><dd>{{time .Created}}</dd></div>
+  {{if eq .Kind "role"}}<div><dt>Description</dt><dd>{{if .Description}}{{.Description}}{{else}}None{{end}}</dd></div>
+  <div><dt>Maximum session</dt><dd>{{seconds .MaxSession}}</dd></div>{{end}}
+  {{if ne .Kind "group"}}<div><dt>Permissions boundary</dt><dd>{{if .Boundary}}<code>{{.Boundary}}</code>{{else}}None{{end}}</dd></div>
+  <div><dt>Tags</dt><dd>{{template "tags" .Tags}}</dd></div>{{end}}
+  {{if eq .Kind "user"}}<div><dt>Groups</dt><dd>{{range $i, $n := .Groups}}{{if $i}}, {{end}}<a href="{{iamLink "group" $n}}">{{$n}}</a>{{else}}None{{end}}</dd></div>
+  <div><dt>Access keys</dt><dd>{{range .AccessKeys}}<div><code>{{.ID}}</code> · {{.Status}} · {{time .Created}}</div>{{else}}None{{end}}</dd></div>{{end}}
+  {{if eq .Kind "group"}}<div><dt>Members</dt><dd>{{range $i, $n := .Members}}{{if $i}}, {{end}}<a href="{{iamLink "user" $n}}">{{$n}}</a>{{else}}None{{end}}</dd></div>{{end}}</dl>
+  {{if eq .Kind "role"}}<details class="dropdown panel" open><summary>Trust policy</summary><pre>{{jsonText .Trust}}</pre></details>{{end}}
+{{end}}{{end}}
+
+{{define "filters-entity"}}{{template "field" (field "q" "Policy name contains" | val .F.Q)}}{{end}}
+
+{{define "ops-entity"}}{{with .Entity}}
+  <form class="op" hx-post="{{$.Self}}/attach" hx-target="#detail" hx-swap="innerHTML" hx-include="#filters">
+    <h3>Attach a managed policy</h3><p>stratus stores the policies of an identity; it never enforces them.</p>
+    {{template "field" (field "arn" "Customer managed policy" | choose (opt "None" .Policies))}}
+    {{template "field" (field "other" "Or an AWS managed policy" "placeholder=arn:aws:iam::aws:policy/ReadOnlyAccess")}}
+    <button>Attach</button></form>
+{{end}}{{end}}
+
+{{define "body-entity"}}{{with .Entity}}
+  <h3 class="sub">Managed policies</h3>
+  {{if .Attached}}<div class="scroll"><table><tr><th>Policy</th><th>ARN</th><th></th></tr>
+  {{range .Attached}}<tr><td>{{if .AWSManaged}}{{.Name}} <span class="badge">AWS managed</span>{{else}}<a href="{{iamLink "policy" .Name}}">{{.Name}}</a>{{end}}</td><td class="key small">{{.ARN}}</td>
+    <td class="row-actions"><form hx-post="{{$.Self}}/detach" hx-target="#detail" hx-swap="innerHTML" hx-include="#filters" hx-confirm="Detach {{.Name}} from {{$.Name}}?"><input type="hidden" name="arn" value="{{.ARN}}"><button class="small danger">Detach</button></form></td></tr>{{end}}
+  </table></div>{{else}}<div class="none">{{if $.F.Q}}No attached policy matches.{{else}}No managed policies attached.{{end}}</div>{{end}}
+  <h3 class="sub">Inline policies</h3>
+  {{if .Inline}}<div class="list">{{range .Inline}}<div class="entry"><div class="meta"><span class="name">{{.Name}}</span></div><pre>{{jsonText .Document}}</pre></div>{{end}}</div>
+  {{else}}<div class="none">{{if $.F.Q}}No inline policy matches.{{else}}No inline policies.{{end}}</div>{{end}}
+{{end}}{{end}}
+
+{{/* ---------- IAM customer managed policy ---------- */}}
+{{define "info-policy"}}{{with .Policy}}
+  <dl><div><dt>ARN</dt><dd>{{.ARN}}</dd></div><div><dt>Path</dt><dd><code>{{.Path}}</code></dd></div>
+  <div><dt>Description</dt><dd>{{if .Description}}{{.Description}}{{else}}None{{end}}</dd></div>
+  <div><dt>Default version</dt><dd>{{.DefaultVersion}}</dd></div>
+  <div><dt>Created</dt><dd>{{time .Created}}</dd></div><div><dt>Updated</dt><dd>{{time .Updated}}</dd></div>
+  <div><dt>Attached to</dt><dd>{{range .AttachedTo}}<div>{{.Kind}} <a href="{{iamLink .Kind .Name}}">{{.Name}}</a></div>{{else}}Nothing{{end}}</dd></div>
+  {{if .Boundary}}<div><dt>Permissions boundary of</dt><dd>{{range .Boundary}}<div>{{.Kind}} <a href="{{iamLink .Kind .Name}}">{{.Name}}</a></div>{{end}}</dd></div>{{end}}
+  <div><dt>Tags</dt><dd>{{template "tags" .Tags}}</dd></div></dl>
+{{end}}{{end}}
+
+{{define "filters-policy"}}{{template "field" (field "q" "Version or document contains" | val .F.Q)}}{{end}}
+
+{{define "ops-policy"}}{{with .Policy}}
+  <form class="op" hx-post="{{$.Self}}/put-version" hx-target="#detail" hx-swap="innerHTML" hx-include="#filters">
+    <h3>New version</h3><p>Stored as the default version. IAM keeps five; the oldest goes first.</p>
+    {{template "field" (field "document" "Policy document" "rows=6" "required" | val (jsonText .Document))}}
+    <button>Store version</button></form>
+{{end}}{{end}}
+
+{{define "body-policy"}}{{with .Policy}}<div class="list">{{range .Versions}}
+  <div class="entry"><div class="meta"><span class="name">{{.ID}}</span>{{if .Default}}<span class="badge">default</span>{{end}}<span>Created <b>{{time .Created}}</b></span></div>
+    <pre>{{jsonText .Document}}</pre></div>{{else}}<div class="none">No version matches.</div>{{end}}
+</div>{{end}}{{end}}
+
+{{/* ---------- an S3 bucket's stored configuration ---------- */}}
+{{define "bucket-config"}}{{if or .CORS .Policy .Stored}}<details class="dropdown panel"><summary>Stored configuration{{if .CORS}} · {{len .CORS}} CORS rules{{end}}{{if .Policy}} · policy{{end}}{{range storedNames .}} · {{.}}{{end}}</summary>
+  {{if .CORS}}<h3 class="sub">CORS rules</h3><div class="scroll"><table><tr><th>Id</th><th>Origins</th><th>Methods</th><th>Headers</th><th>Exposed headers</th><th class="n">Max age</th></tr>
+  {{range .CORS}}<tr><td class="key">{{.ID}}</td><td class="key">{{range $i, $o := .AllowedOrigins}}{{if $i}}, {{end}}{{$o}}{{end}}</td><td>{{range $i, $m := .AllowedMethods}}{{if $i}}, {{end}}{{$m}}{{end}}</td>
+    <td class="key">{{range $i, $h := .AllowedHeaders}}{{if $i}}, {{end}}{{$h}}{{end}}</td><td class="key">{{range $i, $h := .ExposeHeaders}}{{if $i}}, {{end}}{{$h}}{{end}}</td><td class="n">{{if .MaxAgeSeconds}}{{seconds .MaxAgeSeconds}}{{end}}</td></tr>{{end}}
+  </table></div>{{end}}
+  {{if .Policy}}<h3 class="sub">Bucket policy</h3><pre>{{jsonText .Policy}}</pre>{{end}}
+  {{range $name, $doc := .Stored}}<h3 class="sub">{{$name}}</h3><pre>{{$doc}}</pre>{{end}}
+  <p class="hint">Read-only here; stratus enforces CORS and object lock, and stores the rest as sent.</p>
+</details>{{end}}{{end}}

@@ -141,6 +141,8 @@ func TestNextRetryExhaustsPerRetrier(t *testing.T) {
 	}
 }
 
+const mapBody = `{"StartAt":"In","States":{"In":{"Type":"Succeed"}}}`
+
 func TestDefinitionValidation(t *testing.T) {
 	task := func(extra string) string {
 		return `{"StartAt":"T","States":{"T":{"Type":"Task","Resource":"arn:aws:states:::sqs:sendMessage"` + extra + `,"End":true}}}`
@@ -161,10 +163,36 @@ func TestDefinitionValidation(t *testing.T) {
 		{"unknown type", `{"StartAt":"A","States":{"A":{"Type":"Dance"}}}`, "unknown state type"},
 		{"unknown field", `{"StartAt":"A","States":{"A":{"Type":"Succeed","Bogus":1}}}`, "Bogus"},
 		{"Next on Succeed", `{"StartAt":"A","States":{"A":{"Type":"Succeed","Next":"A"}}}`, "Next"},
-		{"Parallel", `{"StartAt":"A","States":{"A":{"Type":"Parallel","Branches":[],"End":true}}}`, "Parallel state type is not supported"},
-		{"Map", `{"StartAt":"A","States":{"A":{"Type":"Map","End":true}}}`, "Map state type is not supported"},
-		{"JSONata", `{"QueryLanguage":"JSONata","StartAt":"A","States":{"A":{"Type":"Succeed"}}}`, "JSONata"},
-		{"Assign", `{"StartAt":"A","States":{"A":{"Type":"Pass","Assign":{},"End":true}}}`, "Assign"},
+		{"Parallel without branches", `{"StartAt":"A","States":{"A":{"Type":"Parallel","Branches":[],"End":true}}}`, "non-empty Branches"},
+		{"Parallel branch leaves", `{"StartAt":"A","States":{"A":{"Type":"Parallel","Branches":[{"StartAt":"B","States":{"B":{"Type":"Pass","Next":"C"}}}],"Next":"C"},"C":{"Type":"Succeed"}}}`, `"C", which is not a state`},
+		{"Parallel duplicate name", `{"StartAt":"A","States":{"A":{"Type":"Parallel","Branches":[{"StartAt":"A","States":{"A":{"Type":"Succeed"}}}],"End":true}}}`, "unique"},
+		{"Parallel bad branch field", `{"StartAt":"A","States":{"A":{"Type":"Parallel","Branches":[{"StartAt":"B","Bogus":1,"States":{"B":{"Type":"Succeed"}}}],"End":true}}}`, "Bogus"},
+		{"Parallel unknown task", `{"StartAt":"A","States":{"A":{"Type":"Parallel","Branches":[{"StartAt":"B","States":{"B":{"Type":"Task","Resource":"arn:aws:states:::nope:x","End":true}}}],"End":true}}}`, "arn:aws:states:::nope:x"},
+		{"Map without processor", `{"StartAt":"A","States":{"A":{"Type":"Map","End":true}}}`, "ItemProcessor and Iterator"},
+		{"Map both processors", `{"StartAt":"A","States":{"A":{"Type":"Map","ItemProcessor":` + mapBody + `,"Iterator":` + mapBody + `,"End":true}}}`, "ItemProcessor and Iterator"},
+		{"Map selector twice", `{"StartAt":"A","States":{"A":{"Type":"Map","ItemProcessor":` + mapBody + `,"ItemSelector":{},"Parameters":{},"End":true}}}`, "mutually exclusive"},
+		{"Map bad mode", `{"StartAt":"A","States":{"A":{"Type":"Map","ItemProcessor":{"ProcessorConfig":{"Mode":"FAST"},"StartAt":"B","States":{"B":{"Type":"Succeed"}}},"End":true}}}`, "INLINE or DISTRIBUTED"},
+		{"Map distributed without type", `{"StartAt":"A","States":{"A":{"Type":"Map","ItemProcessor":{"ProcessorConfig":{"Mode":"DISTRIBUTED"},"StartAt":"B","States":{"B":{"Type":"Succeed"}}},"End":true}}}`, "ExecutionType"},
+		{"Map item reader", `{"StartAt":"A","States":{"A":{"Type":"Map","ItemProcessor":` + mapBody + `,"ItemReader":{},"End":true}}}`, "ItemReader"},
+		{"Map result writer", `{"StartAt":"A","States":{"A":{"Type":"Map","ItemProcessor":` + mapBody + `,"ResultWriter":{},"End":true}}}`, "ResultWriter"},
+		{"Map negative concurrency", `{"StartAt":"A","States":{"A":{"Type":"Map","ItemProcessor":` + mapBody + `,"MaxConcurrency":-1,"End":true}}}`, "MaxConcurrency"},
+		{"Map percentage", `{"StartAt":"A","States":{"A":{"Type":"Map","ItemProcessor":` + mapBody + `,"ToleratedFailurePercentage":101,"End":true}}}`, "ToleratedFailurePercentage"},
+		{"Map count twice", `{"StartAt":"A","States":{"A":{"Type":"Map","ItemProcessor":` + mapBody + `,"ToleratedFailureCount":1,"ToleratedFailureCountPath":"$.n","End":true}}}`, "mutually exclusive"},
+		{"Map processor leaves", `{"StartAt":"A","States":{"A":{"Type":"Map","ItemProcessor":{"StartAt":"B","States":{"B":{"Type":"Pass","Next":"A"}}},"End":true}}}`, `"A", which is not a state`},
+		{"JSONata syntax", `{"QueryLanguage":"JSONata","StartAt":"A","States":{"A":{"Type":"Succeed","Output":"{% $states.input.( %}"}}}`, "not valid"},
+		{"bad query language", `{"QueryLanguage":"XPath","StartAt":"A","States":{"A":{"Type":"Succeed"}}}`, "JSONPath or JSONata"},
+		{"JSONPath field in JSONata", `{"QueryLanguage":"JSONata","StartAt":"A","States":{"A":{"Type":"Pass","InputPath":"$.a","End":true}}}`, "InputPath"},
+		{"JSONata field in JSONPath", `{"StartAt":"A","States":{"A":{"Type":"Pass","Output":"x","End":true}}}`, "Output"},
+		{"back to JSONPath", `{"QueryLanguage":"JSONata","StartAt":"A","States":{"A":{"Type":"Pass","QueryLanguage":"JSONPath","End":true}}}`, "cannot use JSONPath"},
+		{"JSONata condition", `{"QueryLanguage":"JSONata","StartAt":"A","States":{"A":{"Type":"Choice","Choices":[{"Condition":"yes","Next":"A"}]}}}`, "Condition"},
+		{"JSONata rule with Variable", `{"QueryLanguage":"JSONata","StartAt":"A","States":{"A":{"Type":"Choice","Choices":[{"Variable":"$.a","IsNull":true,"Next":"A"}]}}}`, "Variable"},
+		{"JSONata wait literal", `{"QueryLanguage":"JSONata","StartAt":"A","States":{"A":{"Type":"Wait","Seconds":"soon","End":true}}}`, "Seconds"},
+		{"JSONata catch ResultPath", `{"QueryLanguage":"JSONata","StartAt":"T","States":{"T":{"Type":"Task","Resource":"arn:aws:states:::sqs:sendMessage","Catch":[{"ErrorEquals":["States.ALL"],"ResultPath":"$.e","Next":"T"}],"End":true}}}`, "ResultPath"},
+		{"Assign bad name", `{"StartAt":"A","States":{"A":{"Type":"Pass","Assign":{"1x":1},"End":true}}}`, "not a valid variable name"},
+		{"Assign states", `{"StartAt":"A","States":{"A":{"Type":"Pass","Assign":{"states":1},"End":true}}}`, "not a valid variable name"},
+		{"Assign not object", `{"StartAt":"A","States":{"A":{"Type":"Pass","Assign":[1],"End":true}}}`, "Assign must be an object"},
+		{"Assign on Succeed", `{"StartAt":"A","States":{"A":{"Type":"Succeed","Assign":{"a":1}}}}`, "Assign"},
+		{"Assign nested rule", `{"StartAt":"A","States":{"A":{"Type":"Choice","Choices":[{"Not":{"Variable":"$.a","IsNull":true,"Assign":{"x":1}},"Next":"A"}]}}}`, "top-level"},
 		{"rich path", `{"StartAt":"A","States":{"A":{"Type":"Pass","InputPath":"$.a[*]","End":true}}}`, "unsupported JSONPath"},
 		{"ResultPath index", `{"StartAt":"A","States":{"A":{"Type":"Pass","ResultPath":"$.a[0]","End":true}}}`, "array indexes"},
 		{"wait two timers", `{"StartAt":"A","States":{"A":{"Type":"Wait","Seconds":1,"SecondsPath":"$.s","End":true}}}`, "exactly one"},

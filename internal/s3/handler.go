@@ -16,6 +16,9 @@ const maxPresignExpiry = 7 * 24 * time.Hour
 
 func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("x-amz-request-id", w.Header().Get(awsapi.RequestIDHeader))
+	if s.handleCORS(w, r) {
+		return
+	}
 	if err := s.serve(w, r); err != nil {
 		writeError(w, r, err)
 	}
@@ -100,6 +103,9 @@ func (s *Service) checkPresignedExpiry(q url.Values) error {
 }
 
 func (s *Service) routeBucket(w http.ResponseWriter, r *http.Request, name string, q url.Values) error {
+	if handled, err := s.routeBucketConfig(w, r, name, q); handled {
+		return err
+	}
 	if op := unsupportedOperation(r.Method, q, bucketSubresources); op != "" {
 		return errNotImplemented(op)
 	}
@@ -159,6 +165,9 @@ func (s *Service) routeBucketGet(w http.ResponseWriter, r *http.Request, name st
 }
 
 func (s *Service) routeObject(w http.ResponseWriter, r *http.Request, bucketName, key string, q url.Values) error {
+	if handled, err := s.routeObjectConfig(w, r, bucketName, key, q); handled {
+		return err
+	}
 	if op := unsupportedOperation(r.Method, q, objectSubresources); op != "" {
 		return errNotImplemented(op)
 	}
@@ -208,20 +217,9 @@ func (s *Service) routeObject(w http.ResponseWriter, r *http.Request, bucketName
 // this emulator does not, by the query parameter that selects them; a POST
 // entry is the full operation name, the others are prefixed with the verb.
 var (
-	bucketSubresources = map[string]string{
-		"acl": "BucketAcl", "policy": "BucketPolicy", "policyStatus": "BucketPolicyStatus", "cors": "BucketCors",
-		"encryption": "BucketEncryption", "website": "BucketWebsite",
-		"logging": "BucketLogging", "ownershipControls": "BucketOwnershipControls",
-		"publicAccessBlock": "PublicAccessBlock", "object-lock": "ObjectLockConfiguration",
-		"replication": "BucketReplication", "accelerate": "BucketAccelerateConfiguration",
-		"requestPayment": "BucketRequestPayment", "analytics": "BucketAnalyticsConfiguration",
-		"inventory": "BucketInventoryConfiguration", "metrics": "BucketMetricsConfiguration",
-		"intelligent-tiering": "BucketIntelligentTieringConfiguration",
-	}
+	bucketSubresources = map[string]string{}
 	objectSubresources = map[string]string{
-		"acl": "ObjectAcl", "retention": "ObjectRetention",
-		"legal-hold": "ObjectLegalHold", "attributes": "ObjectAttributes", "torrent": "ObjectTorrent",
-		"restore": "RestoreObject", "select": "SelectObjectContent", "renameObject": "RenameObject",
+		"torrent": "ObjectTorrent", "select": "SelectObjectContent", "renameObject": "RenameObject",
 	}
 	verbs = map[string]string{http.MethodGet: "Get", http.MethodHead: "Get", http.MethodPut: "Put", http.MethodDelete: "Delete"}
 )
@@ -243,5 +241,6 @@ func sourceOf(w http.ResponseWriter, r *http.Request) eventSource {
 	if h, _, err := net.SplitHostPort(ip); err == nil {
 		ip = h
 	}
-	return eventSource{requestID: w.Header().Get(awsapi.RequestIDHeader), sourceIP: ip}
+	return eventSource{requestID: w.Header().Get(awsapi.RequestIDHeader), sourceIP: ip,
+		bypassGovernance: strings.EqualFold(r.Header.Get("x-amz-bypass-governance-retention"), "true")}
 }

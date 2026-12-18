@@ -39,6 +39,10 @@ var operations = map[string]operation{
 	"BatchWriteItem":     op((*Service).batchWriteItemOp),
 	"TransactWriteItems": op((*Service).transactWriteItemsOp),
 	"TransactGetItems":   op((*Service).transactGetItemsOp),
+	"UpdateTable":        op((*Service).updateTableOp),
+	"TagResource":        op((*Service).tagResourceOp),
+	"UntagResource":      op((*Service).untagResourceOp),
+	"ListTagsOfResource": op((*Service).listTagsOfResourceOp),
 }
 
 // op adapts a typed operation: it decodes the request body into In. An
@@ -113,33 +117,6 @@ func (in expressionInput) context(used bool) (*expr.Context, error) {
 		return nil, errValidation("ExpressionAttributeValues can only be specified when using expressions")
 	}
 	return expr.NewContext(names, values), nil
-}
-
-// legacyInput holds the pre-expression parameters, which stratus rejects
-// rather than ignore.
-type legacyInput struct {
-	Expected            json.RawMessage
-	AttributesToGet     json.RawMessage
-	KeyConditions       json.RawMessage
-	QueryFilter         json.RawMessage
-	ScanFilter          json.RawMessage
-	AttributeUpdates    json.RawMessage
-	ConditionalOperator json.RawMessage
-}
-
-func (in legacyInput) check() error {
-	for name, v := range map[string]json.RawMessage{
-		"Expected": in.Expected, "AttributesToGet": in.AttributesToGet, "KeyConditions": in.KeyConditions,
-		"QueryFilter": in.QueryFilter, "ScanFilter": in.ScanFilter, "AttributeUpdates": in.AttributeUpdates,
-		"ConditionalOperator": in.ConditionalOperator,
-	} {
-		if v != nil {
-			return errValidation("stratus does not support the legacy parameter %s; use expressions "+
-				"(ConditionExpression, KeyConditionExpression, FilterExpression, ProjectionExpression, "+
-				"UpdateExpression) instead", name)
-		}
-	}
-	return nil
 }
 
 // parseProjection parses an optional ProjectionExpression.

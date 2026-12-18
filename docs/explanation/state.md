@@ -12,6 +12,9 @@ state/
 ├── dynamodb.json       tables and items (DynamoDB's own JSON for attribute values)
 ├── s3.json             buckets and object metadata, naming the files below
 ├── stepfunctions.json  state machines and executions
+├── secretsmanager.json secrets, with every version and staging label
+├── ssm.json            parameters, with every version, label and tag
+├── iam.json            users, groups, roles, policies, access keys, instance profiles
 └── s3/                 object bytes, one file per version or upload part
 ```
 
@@ -43,6 +46,7 @@ rather than served with no bytes.
 | DynamoDB | the items are written in the table's sort order and indexed again on load |
 | S3 | every version and delete marker, uploads in progress with their parts |
 | Step Functions | each execution with the version of the definition it started with, its history, and, if running, the state it is in |
+| IAM | every entity with its ids and access keys; an attachment of a policy that is not kept is dropped. STS's temporary credentials are not kept |
 
 ## Resuming an execution
 
@@ -75,7 +79,7 @@ without saved data cannot disagree about what the manifest means.
 LocalStack Community with `PERSISTENCE=1` kept what its external engines write to disk: DynamoDB
 Local's SQLite files and kinesis-mock's JSON. Queues, buckets and executions held in its own
 process were lost. Its init scripts also ran only against empty state, so the saved state drifted
-away from the scripts over time. stratus keeps all five services, and applies the manifest at
+away from the scripts over time. stratus keeps every service, and applies the manifest at
 every start, so the manifest stays the definition of what exists.
 
 ## Limits

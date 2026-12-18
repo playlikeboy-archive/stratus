@@ -2,11 +2,18 @@ package manifest
 
 // The services, as Persistence names them.
 const (
-	ServiceSQS           = "sqs"
-	ServiceKinesis       = "kinesis"
-	ServiceS3            = "s3"
-	ServiceDynamoDB      = "dynamodb"
-	ServiceStepFunctions = "stepFunctions"
+	ServiceSQS            = "sqs"
+	ServiceKinesis        = "kinesis"
+	ServiceS3             = "s3"
+	ServiceDynamoDB       = "dynamodb"
+	ServiceStepFunctions  = "stepFunctions"
+	ServiceSecretsManager = "secretsManager"
+	ServiceSSM            = "ssm"
+	ServiceIAM            = "iam"
+	ServiceSNS            = "sns"
+	ServiceEventBridge    = "eventBridge"
+	ServiceScheduler      = "scheduler"
+	ServiceLambda         = "lambda"
 )
 
 // Persistence says which resources keep their data across a restart.
@@ -28,9 +35,13 @@ func (m Manifest) PersistenceFor(stateDir bool) Persistence {
 		services: map[string]*bool{
 			ServiceSQS: m.SQS.Persistence, ServiceKinesis: m.Kinesis.Persistence, ServiceS3: m.S3.Persistence,
 			ServiceDynamoDB: m.DynamoDB.Persistence, ServiceStepFunctions: m.StepFunctions.Persistence,
+			ServiceSecretsManager: m.SecretsManager.Persistence, ServiceSSM: m.SSM.Persistence,
+			ServiceIAM: m.IAM.Persistence,
+			ServiceSNS: m.SNS.Persistence, ServiceEventBridge: m.EventBridge.Persistence,
 		},
 		resources: map[string]map[string]bool{},
 	}
+	p.services[ServiceLambda] = m.Lambda.Persistence
 	set := func(service, name string, v *bool) {
 		if v == nil {
 			return
@@ -54,6 +65,22 @@ func (m Manifest) PersistenceFor(stateDir bool) Persistence {
 	}
 	for _, sm := range m.StepFunctions.StateMachines {
 		set(ServiceStepFunctions, sm.Name, sm.Persistence)
+	}
+	for _, sec := range m.SecretsManager.Secrets {
+		set(ServiceSecretsManager, sec.Name, sec.Persistence)
+	}
+	for _, prm := range m.SSM.Parameters {
+		set(ServiceSSM, prm.Name, prm.Persistence)
+	}
+	m.IAM.persistence(set)
+	for _, t := range m.SNS.Topics {
+		set(ServiceSNS, t.Name, t.Persistence)
+	}
+	for _, b := range m.EventBridge.Buses {
+		set(ServiceEventBridge, b.Name, b.Persistence)
+	}
+	for _, f := range m.Lambda.Functions {
+		set(ServiceLambda, f.Name, f.Persistence)
 	}
 	return p
 }

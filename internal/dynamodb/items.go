@@ -24,11 +24,13 @@ type writeOptions struct {
 	ReturnValuesOnConditionCheckFailure string
 }
 
-// parse checks the shared parameters and parses the condition. allowed are
-// the ReturnValues the operation accepts; more is true when the request has
-// expressions besides the condition.
-func (o writeOptions) parse(allowed []string, more bool) (*expr.Context, *expr.Condition, string, error) {
-	if err := o.check(); err != nil {
+// parse checks the shared parameters and parses the condition, from
+// ConditionExpression or Expected. allowed are the ReturnValues the operation
+// accepts, legacy the legacy parameters it has; update is the request's
+// UpdateExpression, if any.
+func (o writeOptions) parse(allowed, legacy []string, update string) (*expr.Context, *expr.Condition, string, error) {
+	if err := checkMixed(o.used(legacy...), expressionParam{"ConditionExpression", o.ConditionExpression != ""},
+		expressionParam{"UpdateExpression", update != ""}); err != nil {
 		return nil, nil, "", err
 	}
 	capMode, err := o.wantCapacity()
@@ -41,13 +43,21 @@ func (o writeOptions) parse(allowed []string, more bool) (*expr.Context, *expr.C
 	if err := checkReturnOnFailure(o.ReturnValuesOnConditionCheckFailure); err != nil {
 		return nil, nil, "", err
 	}
-	ctx, err := o.context(more || o.ConditionExpression != "")
+	ctx, err := o.context(update != "" || o.ConditionExpression != "")
 	if err != nil {
 		return nil, nil, "", err
+	}
+	if o.ConditionExpression == "" {
+		cond, err := o.expected()
+		return ctx, cond, capMode, err
 	}
 	cond, err := parseCondition("ConditionExpression", o.ConditionExpression, ctx)
 	return ctx, cond, capMode, err
 }
+
+// writeLegacy are the legacy parameters of PutItem and DeleteItem; UpdateItem
+// also has AttributeUpdates.
+var writeLegacy = []string{paramExpected, paramConditionalOperator}
 
 func singleWriteCapacity(mode string, t *table, w write) *consumedCapacity {
 	if mode == "" {
@@ -64,7 +74,7 @@ type putItemInput struct {
 }
 
 func (s *Service) putItemOp(in putItemInput) (any, error) {
-	ctx, cond, capMode, err := in.parse([]string{"NONE", "ALL_OLD"}, false)
+	ctx, cond, capMode, err := in.parse([]string{"NONE", "ALL_OLD"}, writeLegacy, "")
 	if err != nil {
 		return nil, err
 	}
@@ -85,7 +95,7 @@ func (s *Service) putItemOp(in putItemInput) (any, error) {
 	if err != nil {
 		return nil, asConditionalCheckFailed(err, in.ReturnValuesOnConditionCheckFailure)
 	}
-	w.apply()
+	w.apply(s)
 	out := attributesOutput{ConsumedCapacity: singleWriteCapacity(capMode, t, w)}
 	if in.ReturnValues == "ALL_OLD" {
 		out.Attributes = w.old
@@ -99,7 +109,7 @@ type deleteItemInput struct {
 }
 
 func (s *Service) deleteItemOp(in deleteItemInput) (any, error) {
-	ctx, cond, capMode, err := in.parse([]string{"NONE", "ALL_OLD"}, false)
+	ctx, cond, capMode, err := in.parse([]string{"NONE", "ALL_OLD"}, writeLegacy, "")
 	if err != nil {
 		return nil, err
 	}
@@ -116,7 +126,7 @@ func (s *Service) deleteItemOp(in deleteItemInput) (any, error) {
 	if err != nil {
 		return nil, asConditionalCheckFailed(err, in.ReturnValuesOnConditionCheckFailure)
 	}
-	w.apply()
+	w.apply(s)
 	out := attributesOutput{ConsumedCapacity: singleWriteCapacity(capMode, t, w)}
 	if in.ReturnValues == "ALL_OLD" {
 		out.Attributes = w.old
@@ -132,7 +142,7 @@ type updateItemInput struct {
 
 func (s *Service) updateItemOp(in updateItemInput) (any, error) {
 	ctx, cond, capMode, err := in.parse([]string{"NONE", "ALL_OLD", "UPDATED_OLD", "ALL_NEW", "UPDATED_NEW"},
-		in.UpdateExpression != "")
+		append([]string{paramAttributeUpdates}, writeLegacy...), in.UpdateExpression)
 	if err != nil {
 		return nil, err
 	}
@@ -143,6 +153,9 @@ func (s *Service) updateItemOp(in updateItemInput) (any, error) {
 		return nil, err
 	}
 	upd, err := t.parseUpdate(in.UpdateExpression, ctx)
+	if upd == nil && err == nil {
+		upd, err = t.attributeUpdates(in.AttributeUpdates)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -153,7 +166,7 @@ func (s *Service) updateItemOp(in updateItemInput) (any, error) {
 	if err != nil {
 		return nil, asConditionalCheckFailed(err, in.ReturnValuesOnConditionCheckFailure)
 	}
-	w.apply()
+	w.apply(s)
 	return attributesOutput{
 		Attributes:       updateReturnValues(in.ReturnValues, w, upd),
 		ConsumedCapacity: singleWriteCapacity(capMode, t, w),
@@ -200,7 +213,8 @@ type getItemOutput struct {
 }
 
 func (s *Service) getItemOp(in getItemInput) (any, error) {
-	if err := in.check(); err != nil {
+	if err := checkMixed(in.used(paramAttributesToGet),
+		expressionParam{"ProjectionExpression", in.ProjectionExpression != ""}); err != nil {
 		return nil, err
 	}
 	capMode, err := in.wantCapacity()
@@ -211,7 +225,7 @@ func (s *Service) getItemOp(in getItemInput) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	paths, err := parseProjection(in.ProjectionExpression, ctx)
+	paths, err := in.projection(in.ProjectionExpression, ctx)
 	if err != nil {
 		return nil, err
 	}

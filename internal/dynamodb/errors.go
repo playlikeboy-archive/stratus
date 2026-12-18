@@ -55,6 +55,33 @@ func errTableNotFound(name string) *apiError {
 	}
 }
 
+func errResourceNotFound(message string) *apiError {
+	return &apiError{
+		status:    http.StatusBadRequest,
+		namespace: namespace,
+		code:      "ResourceNotFoundException",
+		message:   message,
+	}
+}
+
+func errResourceInUse(message string) *apiError {
+	return &apiError{
+		status:    http.StatusBadRequest,
+		namespace: namespace,
+		code:      "ResourceInUseException",
+		message:   message,
+	}
+}
+
+func errLimitExceeded(message string) *apiError {
+	return &apiError{
+		status:    http.StatusBadRequest,
+		namespace: namespace,
+		code:      "LimitExceededException",
+		message:   message,
+	}
+}
+
 func errTableInUse(name string) *apiError {
 	return &apiError{
 		status:    http.StatusBadRequest,

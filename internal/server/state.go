@@ -37,6 +37,13 @@ func (s *Server) stateFiles() []stateFile {
 		{manifest.ServiceKinesis, "kinesis.json", s.targets.Kinesis},
 		{manifest.ServiceS3, "s3.json", s.targets.S3},
 		{manifest.ServiceDynamoDB, "dynamodb.json", s.targets.DynamoDB},
+		{manifest.ServiceSecretsManager, "secretsmanager.json", s.targets.SecretsManager},
+		{manifest.ServiceSSM, "ssm.json", s.targets.SSM},
+		{manifest.ServiceIAM, "iam.json", s.targets.IAM},
+		{manifest.ServiceSNS, "sns.json", s.targets.SNS},
+		{manifest.ServiceEventBridge, "events.json", s.targets.EventBridge},
+		{manifest.ServiceScheduler, "scheduler.json", s.schedules},
+		{manifest.ServiceLambda, "lambda.json", s.targets.Lambda},
 		{manifest.ServiceStepFunctions, "stepfunctions.json", s.targets.SFN},
 	}
 }

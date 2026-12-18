@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"html/template"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -18,7 +19,7 @@ import (
 // The web UI: one page that htmx refreshes with server-rendered fragments.
 // It needs no build step and no network: htmx is embedded.
 
-//go:embed ui/favicon.svg ui/fields.html ui/dropdown.js ui/page.html ui/resources.html ui/detail.html ui/style.css ui/htmx-2.0.4.min.js
+//go:embed ui/favicon.svg ui/fields.html ui/dropdown.js ui/overview.js ui/page.html ui/resources.html ui/detail.html ui/services.html ui/style.css ui/htmx-2.0.4.min.js
 var uiFiles embed.FS
 
 var uiTemplates = template.Must(template.New("").Funcs(template.FuncMap{
@@ -49,7 +50,32 @@ var uiTemplates = template.Must(template.New("").Funcs(template.FuncMap{
 	"status":        statusLabel,
 	"retention":     retention,
 	"enum":          humanEnum,
-}).ParseFS(uiFiles, "ui/fields.html", "ui/page.html", "ui/resources.html", "ui/detail.html"))
+	"pathEscape":    url.PathEscape,
+	"queryEscape":   url.QueryEscape,
+	"arnName":       lastARNPart,
+	"uiServices":    func() []choice { return uiServices },
+	"opt":           func(empty string, values []string) []choice { return choices(empty, values) },
+	"labelled":      withEmpty,
+	"jsonText":      jsonText,
+	"filterScopes":  func() []choice { return filterScopes },
+	"mappingStates": func() []choice {
+		return withEmpty("Any state", []choice{{"Enabled", "Enabled"}, {"Disabled", "Disabled"}})
+	},
+	"ruleStates": func() []choice {
+		return withEmpty("Any state", []choice{{"ENABLED", "Enabled"}, {"DISABLED", "Disabled"}})
+	},
+	"epochTime":      fromEpoch,
+	"pathPrefix":     func(p string) string { return strings.TrimSuffix(p, "/") },
+	"parameterTypes": func() []choice { return parameterTypes },
+	"paramValue":     paramValue,
+	"seconds":        func(n int) string { return humanDuration(time.Duration(n) * time.Second) },
+	"defaultTrust":   func() string { return defaultTrust },
+	"storedNames":    storedNames,
+	"defaultPolicy":  func() string { return defaultPolicy },
+	"iamLink": func(kind, name string) string {
+		return "/_stratus/ui/" + iamPrefixes[kind] + "/" + url.PathEscape(name)
+	},
+}).ParseFS(uiFiles, "ui/fields.html", "ui/page.html", "ui/resources.html", "ui/detail.html", "ui/services.html"))
 
 func (s *Server) registerUI() {
 	s.control.HandleFunc("GET /_stratus/{$}", func(w http.ResponseWriter, r *http.Request) {
@@ -58,11 +84,17 @@ func (s *Server) registerUI() {
 	s.control.HandleFunc("GET /_stratus/ui", s.handleUIPage)
 	s.control.HandleFunc("GET /_stratus/ui/htmx.min.js", serveUIFile("ui/htmx-2.0.4.min.js", "text/javascript; charset=utf-8"))
 	s.control.HandleFunc("GET /_stratus/ui/dropdown.js", serveUIFile("ui/dropdown.js", "text/javascript; charset=utf-8"))
+	s.control.HandleFunc("GET /_stratus/ui/overview.js", serveUIFile("ui/overview.js", "text/javascript; charset=utf-8"))
 	s.control.HandleFunc("GET /_stratus/ui/favicon.svg", serveUIFile("ui/favicon.svg", "image/svg+xml"))
 	s.control.HandleFunc("GET /_stratus/ui/style.css", serveUIFile("ui/style.css", "text/css; charset=utf-8"))
 	s.control.HandleFunc("GET /_stratus/ui/resources", s.handleUIResources)
 	s.control.HandleFunc("GET /_stratus/ui/create-form", s.handleUICreateForm)
 	s.registerUIDetails()
+	s.registerUISNS()
+	s.registerUILambda()
+	s.registerUIEvents()
+	s.registerUISecrets()
+	s.registerUIIAM()
 	s.control.HandleFunc("POST /_stratus/ui/reset", s.uiAction(func(*http.Request) (string, error) {
 		if err := s.Reset(); err != nil {
 			return "", err
@@ -135,6 +167,9 @@ func (s *Server) renderResources(w http.ResponseWriter, notice string) {
 func (s *Server) handleUICreateForm(w http.ResponseWriter, r *http.Request) {
 	o := s.overview("")
 	o.Kind = r.URL.Query().Get("type")
+	if o.Kind == "schedule" {
+		o.GroupNames, o.CreateTargets = s.groupNames(), s.targetChoices(true)
+	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	_ = uiTemplates.ExecuteTemplate(w, "create-form", o)
 }
@@ -142,22 +177,61 @@ func (s *Server) handleUICreateForm(w http.ResponseWriter, r *http.Request) {
 // resourceTypes are the kinds of resource the create panel makes.
 var resourceTypes = []choice{
 	{"", "Choose a type"}, {"queue", "SQS queue"}, {"stream", "Kinesis stream"}, {"bucket", "S3 bucket"},
-	{"table", "DynamoDB table"}, {"machine", "Step Functions state machine"},
+	{"table", "DynamoDB table"}, {"machine", "Step Functions state machine"}, {"topic", "SNS topic"}, {"function", "Lambda function"},
+	{"bus", "EventBridge event bus"}, {"schedule", "EventBridge Scheduler schedule"}, {"schedule-group", "EventBridge Scheduler schedule group"},
+	{"secret", "Secrets Manager secret"}, {"parameter", "SSM parameter"},
+	{"role", "IAM role"}, {"user", "IAM user"}, {"group", "IAM group"}, {"policy", "IAM managed policy"},
+}
+
+// filterScopes are what an SNS filter policy can read.
+var filterScopes = []choice{{"MessageAttributes", "The message attributes"}, {"MessageBody", "The message body (JSON)"}}
+
+// parameterTypes are the types of an SSM parameter.
+var parameterTypes = []choice{{"String", "String"}, {"StringList", "StringList (comma-separated)"}, {"SecureString", "SecureString (shown only when revealed)"}}
+
+// parameterValue is how a template shows a parameter's value: as it is, or
+// behind a Reveal that posts to URL.
+type parameterValue struct {
+	URL, Value string
+	Secure     bool
+}
+
+func paramValue(self, name string, version int64, typ, value string) parameterValue {
+	return parameterValue{URL: revealURL(self, name, version), Value: value, Secure: typ == "SecureString"}
+}
+
+// uiServices are the services of the overview, in the order it shows them,
+// with the names its filter buttons show.
+var uiServices = []choice{
+	{"sqs", "SQS"}, {"sns", "SNS"}, {"events", "EventBridge"}, {"scheduler", "Scheduler"},
+	{"kinesis", "Kinesis"}, {"dynamodb", "DynamoDB"}, {"s3", "S3"},
+	{"lambda", "Lambda"}, {"states", "Step Functions"},
+	{"secretsmanager", "Secrets Manager"}, {"ssm", "SSM"}, {"iam", "IAM"},
 }
 
 // overview is everything the UI shows.
 type overview struct {
-	Kind     string // the kind chosen in the create panel
-	Notice   string
-	Region   string
-	Account  string
-	Services []string
-	At       string
-	Queues   []queueSummary
-	Streams  []kinesis.StreamSummary
-	Buckets  []s3.BucketSummary
-	Tables   []dynamodb.TableSummary
-	Machines []sfn.MachineSummary
+	Kind       string // the kind chosen in the create panel
+	Notice     string
+	Region     string
+	Account    string
+	Services   []string
+	At         string
+	Queues     []queueSummary
+	Streams    []kinesis.StreamSummary
+	Buckets    []s3.BucketSummary
+	Tables     []dynamodb.TableSummary
+	Machines   []sfn.MachineSummary
+	Topics     []topicSummary
+	Functions  []functionSummary
+	Buses      []busSummary
+	Groups     []groupSummary
+	Secrets    []secretSummary
+	Paths      []pathSummary
+	Identities []iamSummary
+	// For the create form of a schedule only: its groups and targets.
+	GroupNames    []string
+	CreateTargets []choice
 }
 
 type queueSummary struct {
@@ -169,16 +243,23 @@ type queueSummary struct {
 func (s *Server) overview(notice string) overview {
 	t := s.targets
 	return overview{
-		Notice:   notice,
-		Region:   s.identity.Region,
-		Account:  s.identity.Account,
-		Services: s.gateway.Services(),
-		At:       time.Now().Format("15:04:05"),
-		Queues:   s.queueSummaries(),
-		Streams:  t.Kinesis.Streams(),
-		Buckets:  t.S3.Buckets(),
-		Tables:   t.DynamoDB.Tables(),
-		Machines: t.SFN.StateMachines(),
+		Notice:     notice,
+		Region:     s.identity.Region,
+		Account:    s.identity.Account,
+		Services:   s.gateway.Services(),
+		At:         time.Now().Format("15:04:05"),
+		Queues:     s.queueSummaries(),
+		Streams:    t.Kinesis.Streams(),
+		Buckets:    t.S3.Buckets(),
+		Tables:     t.DynamoDB.Tables(),
+		Machines:   t.SFN.StateMachines(),
+		Topics:     s.topicSummaries(),
+		Functions:  s.functionSummaries(),
+		Buses:      s.busSummaries(),
+		Groups:     s.groupSummaries(),
+		Secrets:    s.secretSummaries(),
+		Paths:      s.pathSummaries(),
+		Identities: s.iamSummaries(),
 	}
 }
 

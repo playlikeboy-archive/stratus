@@ -44,7 +44,8 @@ func (s *Service) releaseTask(tk *taskWait) {
 }
 
 // awaitToken waits for the task's result, its timeout, or a missed heartbeat.
-func (e *execution) awaitToken(st *state, tk *taskWait, timeout, heartbeat time.Duration) (any, error) {
+// failed records a failure in the history and returns the error to go on with.
+func (e *thread) awaitToken(tk *taskWait, timeout, heartbeat time.Duration, failed func(*IntegrationError) error) (any, error) {
 	var timeoutAt time.Time
 	if timeout > 0 {
 		timeoutAt = e.s.clock.Now().Add(timeout)
@@ -55,7 +56,7 @@ func (e *execution) awaitToken(st *state, tk *taskWait, timeout, heartbeat time.
 		e.s.mu.Unlock()
 		if out != nil {
 			if out.err != nil {
-				return nil, e.taskFailed(st, out.err)
+				return nil, failed(out.err)
 			}
 			return out.output, nil
 		}
@@ -65,7 +66,7 @@ func (e *execution) awaitToken(st *state, tk *taskWait, timeout, heartbeat time.
 			deadline = last.Add(heartbeat)
 		}
 		if !deadline.IsZero() && !now.Before(deadline) {
-			return nil, e.taskFailed(st, &IntegrationError{Name: errTimeout, Cause: "The task timed out."})
+			return nil, failed(&IntegrationError{Name: errTimeout, Cause: "The task timed out."})
 		}
 		if err := e.block(deadline, tk.notify); err != nil {
 			return nil, err

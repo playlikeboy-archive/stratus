@@ -14,12 +14,20 @@ import (
 	"github.com/stratus-emulator/stratus/internal/awsapi"
 	"github.com/stratus-emulator/stratus/internal/clock"
 	"github.com/stratus-emulator/stratus/internal/dynamodb"
+	"github.com/stratus-emulator/stratus/internal/events"
 	"github.com/stratus-emulator/stratus/internal/gateway"
+	"github.com/stratus-emulator/stratus/internal/iam"
 	"github.com/stratus-emulator/stratus/internal/kinesis"
+	"github.com/stratus-emulator/stratus/internal/lambda"
 	"github.com/stratus-emulator/stratus/internal/manifest"
 	"github.com/stratus-emulator/stratus/internal/s3"
+	"github.com/stratus-emulator/stratus/internal/scheduler"
+	"github.com/stratus-emulator/stratus/internal/secretsmanager"
 	"github.com/stratus-emulator/stratus/internal/sfn"
+	"github.com/stratus-emulator/stratus/internal/sns"
 	"github.com/stratus-emulator/stratus/internal/sqs"
+	"github.com/stratus-emulator/stratus/internal/ssm"
+	"github.com/stratus-emulator/stratus/internal/sts"
 )
 
 // Config is what an emulator is built from. Zero fields take the defaults.
@@ -41,6 +49,11 @@ type Config struct {
 	// StateInterval is how often the state is saved, besides on Close.
 	// Zero: DefaultStateInterval.
 	StateInterval time.Duration
+	// ScheduleInterval is how often the EventBridge scheduled rules whose
+	// time has come are fired in the background. Zero: never by themselves,
+	// only through FireSchedules or POST /_stratus/fire-schedules, so tests
+	// stay deterministic.
+	ScheduleInterval time.Duration
 }
 
 // Server is one emulator. It is ready as soon as New returns: the manifest's
@@ -61,6 +74,9 @@ type Server struct {
 
 	closeOnce sync.Once
 	closed    chan struct{} // closed by Close; stops the background TTL expiry
+
+	schedules *scheduler.Service
+	lambdaDir string // where Lambda keeps function code; removed by Close unless it is under stateDir
 }
 
 func New(cfg Config) (*Server, error) {
@@ -82,13 +98,33 @@ func New(cfg Config) (*Server, error) {
 	buckets := s3.New(cfg.Identity, cfg.Clock, dataDir)
 	buckets.SetQueueNotifier(notifyQueue(queues))
 	tables := dynamodb.New(cfg.Identity, cfg.Clock)
+	secrets := secretsmanager.New(cfg.Identity, cfg.Clock)
+	parameters := ssm.New(cfg.Identity, cfg.Clock)
 	machines := sfn.New(cfg.Identity, cfg.Clock)
 	machines.RegisterIntegration(sqsSendMessageResource, sqsSendMessage(queues))
+	identities := iam.New(cfg.Identity, cfg.Clock)
+	tokens := sts.New(cfg.Identity, cfg.Clock, identities)
+	topics := sns.New(cfg.Identity, cfg.Clock)
+	wireSNS(topics, queues, buckets, machines)
+	registerServiceIntegrations(machines, queues, streams, tables, buckets)
+	bus := events.New(cfg.Identity, cfg.Clock)
+	wireEvents(bus, queues, topics, streams, machines, buckets)
+	fnDir, err := lambdaDirOf(cfg)
+	if err != nil {
+		if cfg.StateDir == "" {
+			_ = os.RemoveAll(dataDir)
+		}
+		return nil, err
+	}
+	functions := lambda.New(lambda.Config{Identity: cfg.Identity, Clock: cfg.Clock, Dir: fnDir,
+		SQS: queues, Kinesis: streams, DynamoDB: tables, SNS: topics, S3: buckets})
+	wireLambda(functions, topics, buckets, machines)
+	wireEventsToLambda(bus, functions)
 	s := &Server{
 		identity: cfg.Identity,
 		manifest: cfg.Manifest,
-		targets:  manifest.Targets{Identity: cfg.Identity, SQS: queues, Kinesis: streams, S3: buckets, DynamoDB: tables, SFN: machines},
-		gateway:  gateway.New(queues, streams, buckets, tables, machines).WithFallback(buckets),
+		targets:  manifest.Targets{Identity: cfg.Identity, SQS: queues, Kinesis: streams, S3: buckets, DynamoDB: tables, SFN: machines, SecretsManager: secrets, SSM: parameters},
+		gateway:  gateway.New(queues, streams, buckets, tables, machines, secrets, parameters, topics).WithFallback(buckets),
 		control:  http.NewServeMux(),
 		dataDir:  dataDir,
 		closed:   make(chan struct{}),
@@ -96,6 +132,18 @@ func New(cfg Config) (*Server, error) {
 		stateDir:    cfg.StateDir,
 		persistence: cfg.Manifest.PersistenceFor(cfg.StateDir != ""),
 	}
+	s.gateway.Register(tables.StreamsAPI())
+	s.targets.IAM = identities
+	s.gateway.Add(identities, tokens)
+	s.targets.SNS = topics
+	s.control.Handle(sns.ControlPath, topics.ControlHandler())
+	s.gateway.Add(bus)
+	s.targets.EventBridge = bus
+	s.addScheduler(bus, cfg.Clock)
+	s.control.HandleFunc("POST /_stratus/fire-schedules", s.handleFireSchedules)
+	s.targets.Lambda, s.lambdaDir = functions, fnDir
+	s.gateway.Add(functions)
+	s.control.Handle(lambda.ControlPath, functions.ControlHandler())
 	s.control.HandleFunc("GET /_stratus/ready", s.handleReady)
 	s.control.HandleFunc("POST /_stratus/reset", s.handleReset)
 	s.control.HandleFunc("POST /_stratus/save", s.handleSave)
@@ -116,6 +164,9 @@ func New(cfg Config) (*Server, error) {
 	}
 	if cfg.TTLInterval > 0 {
 		go s.expireTTLEvery(cfg.TTLInterval)
+	}
+	if cfg.ScheduleInterval > 0 {
+		go s.runSchedulesEvery(cfg.ScheduleInterval)
 	}
 	if s.stateDir != "" {
 		if err := s.Save(); err != nil {
@@ -194,6 +245,9 @@ func DefaultDataDir() string {
 func (s *Server) Close() error {
 	first := false
 	s.closeOnce.Do(func() { close(s.closed); first = true })
+	if first {
+		s.closeLambda()
+	}
 	if s.stateDir != "" {
 		if !first {
 			return nil
@@ -210,6 +264,7 @@ func (s *Server) Close() error {
 // state directory, object files included, as it found it.
 func (s *Server) closeWithoutSaving() {
 	s.closeOnce.Do(func() { close(s.closed) })
+	s.closeLambda()
 	if s.stateDir != "" {
 		s.targets.S3.KeepFiles()
 		return

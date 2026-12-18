@@ -38,22 +38,33 @@ all other state in memory.
 
 | Service | Covers | Not emulated |
 |---|---|---|
-| **SQS** | standard and FIFO queues, delays, visibility timeouts, long polling, message attributes, dead-letter queues, message move tasks, batch operations, retention, tags; JSON and query protocols | permissions (`AddPermission`, `RemovePermission`) |
-| **Kinesis** | streams and shards, `PutRecord`/`PutRecords`, every shard iterator type with expiry (a checkpoint of an earlier stream of the name, deleted or from before a restart, is refused as `InvalidArgumentException`), `GetRecords` with `MillisBehindLatest`, retention, tags, server-side encryption settings | enhanced fan-out (`SubscribeToShard`), shard split and merge |
-| **S3** | objects, multipart uploads, versioning, range and conditional requests, all checksum algorithms, `aws-chunked` bodies, presigned URLs, lifecycle expiry, bucket and object tagging, event notifications to queues | ACLs, policies, object lock, replication |
-| **DynamoDB** | tables, items, `Query`/`Scan`, the full expression language, local and global secondary indexes, batches, transactions, TTL | streams, `UpdateTable` |
-| **Step Functions** | Amazon States Language with `Pass`, `Task`, `Wait`, `Choice`, `Succeed`, `Fail`, `Retry`/`Catch`, task tokens; the `sqs:sendMessage` integration | `Parallel`, `Map`, `.sync` integrations, JSONata, activities |
+| **SQS** | standard and FIFO queues, delays, visibility timeouts, long polling, message attributes, dead-letter queues, message move tasks, batch operations, retention, tags, permissions (`AddPermission`, `RemovePermission`, stored not enforced); JSON and query protocols | — |
+| **Kinesis** | streams and shards, `PutRecord`/`PutRecords`, every shard iterator type with expiry (a checkpoint of an earlier stream of the name, deleted or from before a restart, is refused as `InvalidArgumentException`), `GetRecords` with `MillisBehindLatest`, retention, tags, server-side encryption settings, shard split and merge and `UpdateShardCount` with shard lineage, enhanced fan-out consumers and `SubscribeToShard` over HTTP/1.1 and HTTP/2 | throughput limits, CloudWatch metrics, KMS |
+| **S3** | objects, multipart uploads, versioning, range and conditional requests, all checksum algorithms, `aws-chunked` bodies, presigned URLs, lifecycle expiry, bucket and object tagging, event notifications to queues and SNS topics, CORS (enforced), `GetObjectAttributes`, object lock (retention and legal hold enforced on deleting a version), policies, ACLs, encryption, public access block, ownership controls, website, logging, replication and other bucket configuration (stored and returned, not enforced) | `SelectObjectContent`, website endpoint, actual replication |
+| **DynamoDB** | tables, items, `Query`/`Scan`, the full expression language and the legacy parameters, local and global secondary indexes, batches, transactions, TTL, `UpdateTable` (indexes, billing, streams, deletion protection), tags, DynamoDB Streams with every view type | backups, global tables, Kinesis streaming destinations |
+| **Step Functions** | every Amazon States Language state including `Parallel` and inline `Map`, `Retry`/`Catch`, every intrinsic function, JSONata and variables, task tokens, activities, tags, `StartSyncExecution`, versions and aliases (weighted routing); integrations with SQS, SNS, DynamoDB, nested executions (`.sync`) and `aws-sdk:` calls to SQS, DynamoDB, S3, Kinesis and Step Functions | distributed `Map` item readers and result writers, other services' integrations |
+| **Secrets Manager** | secrets by name, ARN or partial ARN, versions with `AWSCURRENT`/`AWSPREVIOUS` staging labels and `ClientRequestToken` idempotency, string and binary values, scheduled deletion and restore, filtered and paged listing, batch reads, random passwords, tags, resource policies (stored, not enforced) | rotation (the configuration is stored, nothing rotates), replication, KMS encryption |
+| **SSM Parameter Store** | `String`, `StringList` and `SecureString` (kept as plain text) parameters, versions and labels, hierarchies with `GetParametersByPath`, `GetParameter` by name, `name:version`, `name:label` or ARN, history, filters and paging, tags, tiers and `AllowedPattern` | every other Systems Manager operation, policies other than stored text |
+| **STS** | `AssumeRole`, `AssumeRoleWithWebIdentity` (unsigned), `AssumeRoleWithSAML`, `GetSessionToken`, `GetFederationToken`, `GetAccessKeyInfo`; temporary credentials that `GetCallerIdentity` answers as the assumed role | policy enforcement: any role can be assumed; token and assertion signatures |
+| **IAM** | users, groups, roles, managed policies with versions, inline policies, attachments, access keys, instance profiles, permissions boundaries, tags, pagination, IAM's typed errors | policy enforcement (every request is allowed), login profiles, MFA, OIDC and SAML providers |
+| **SNS** | standard and FIFO topics, subscriptions of queues and HTTP(S) endpoints with confirmation, `Publish`/`PublishBatch`, the signed message envelope, raw delivery, filter policies on attributes and body, dead-letter queues, tags; S3 notifications to topics | email, SMS, mobile push, Firehose, delivery retries |
+| **EventBridge** | event buses, permissions (stored, not enforced), rules with complete event patterns, `PutEvents` with per-entry errors, targets delivered before `PutEvents` returns (SQS with FIFO groups, SNS, Kinesis, Step Functions, other buses), `Input`/`InputPath`/`InputTransformer`, dead-letter queues, scheduled rules (`rate`, `cron`) fired on demand or every `-schedule-interval`, `TestEventPattern`, tags; S3 and Step Functions events on the default bus, the Step Functions `events:putEvents` integration | archives and replays, API destinations and connections, global endpoints, partner event sources, schema registry, Pipes, delivery retries; CloudWatch Logs and other targets are accepted, not delivered |
+| **EventBridge Scheduler** | schedule groups, schedules with `at`, `rate` and `cron` in any time zone, start and end dates, `ActionAfterCompletion`, templated targets (SQS, SNS, Kinesis, Step Functions), event bus targets, the `sqs:sendMessage`, `sns:publish` and `sfn:startExecution` universal targets, context attributes, dead-letter queues, tags of groups; schedules fire on demand or every `-schedule-interval` | flexible time windows (fire at the scheduled time), retries, KMS keys, other universal targets (accepted, not run) |
+| **Lambda** | functions run behind an HTTP endpoint speaking the Runtime Interface Emulator protocol (any AWS base image) or, for `provided.al2`/`provided.al2023`, as a `bootstrap` process served the Runtime API; versions, aliases, synchronous and asynchronous invocations with retries, destinations and dead-letter queues, event source mappings for SQS, Kinesis and DynamoDB streams, SNS, S3 and Step Functions triggers, function URLs; permissions, concurrency and other configuration stored | built-in language runtimes (see [Lambda functions](docs/guides/lambda.md)), layers, response streaming, code signing |
 
 An operation that is not emulated answers with an error that names it. Some optional request
-settings are accepted and have no effect: server-side encryption, and DynamoDB stream and tag settings
-on `CreateTable`.
+settings are accepted and have no effect: server-side encryption, and a DynamoDB table class.
 
 Time-driven clean-up runs in the background only when asked to, so tests stay deterministic. SQS
 drops a message past its retention when its queue is next used. DynamoDB TTL deletes expired items
 every `-ttl-interval` (`stratustest.WithTTLInterval`), or once on `POST /_stratus/expire-ttl`
 (`Server.ExpireTTL`); without either, expired items stay, as in LocalStack by default. Like
 DynamoDB it ignores a TTL attribute that is not a number, and one more than five years in the past.
-S3 lifecycle expiry and Kinesis trimming do nothing until a test asks for them through the Go API.
+S3 lifecycle expiry, Kinesis trimming and the 24-hour retention of DynamoDB stream records do nothing
+until a test asks for them through the Go API.
+EventBridge scheduled rules and EventBridge Scheduler schedules fire every `-schedule-interval` (`stratustest.WithScheduleInterval`)
+once their time has come, or all at once on `POST /_stratus/fire-schedules`
+(`Server.FireSchedules`); without either, they never fire.
 
 S3 keeps each object's bytes in a file of a directory of its own, created at start under
 `-data-dir` and removed on exit, so large objects do not hold memory; a file goes once no version
@@ -155,6 +166,7 @@ dynamodb:
       partitionKey: {name: customer}            # type S unless given
       sortKey: {name: order_id, type: N}
       ttlAttribute: expires_at
+      stream: NEW_AND_OLD_IMAGES                # KEYS_ONLY, NEW_IMAGE or OLD_IMAGE
       localIndexes:
         - name: by-status
           sortKey: {name: status}
@@ -167,6 +179,23 @@ stepFunctions:
       definitionFile: delayed-notification.asl.json   # relative to the manifest; or `definition:` inline
       substitutions:                                  # replaces ${QueueUrl} in the definition
         QueueUrl: http://localhost:4566/000000000000/orders
+
+sns:
+  topics:
+    - name: order-events           # a name ending in .fifo makes a FIFO topic
+      subscriptions:               # queues of the manifest, confirmed at once
+        - {queue: uploads, rawMessageDelivery: true, filterPolicy: {type: [order_placed]}}
+
+eventBridge:
+  buses:
+    - name: orders                 # `default` always exists and may be listed to add rules
+      rules:
+        - name: order-placed
+          eventPattern: {source: [shop], detail-type: [OrderPlaced]}   # YAML or a JSON string
+          targets:
+            - {queue: orders, inputPath: $.detail}
+            - {topic: order-events}
+            - {stateMachine: delayed-notification}
 ```
 
 Resources may be listed in any order. An unknown key, a duplicate name, or a reference to a queue
@@ -190,8 +219,10 @@ then applies the manifest over it:
 
 - a resource the manifest adds is created; one it no longer lists stays;
 - a setting that can change in place is taken from the manifest: queue attributes, dead-letter
-  links, bucket versioning, lifecycle and notifications, a table's TTL attribute, a state machine's
+  links, bucket versioning, lifecycle and notifications, a table's TTL attribute and stream, a state machine's
   definition;
+  links, bucket versioning, lifecycle and notifications, a table's TTL attribute, a state machine's
+  definition, a topic's settings and its subscriptions' attributes;
 - a change that cannot be made in place, such as a table's keys or indexes, a stream's shard count
   or a state machine's type, stops the start and says which resource to delete;
 - Kinesis sequence numbers go on where they stopped, so a consumer's checkpoint stays valid;
@@ -223,19 +254,23 @@ saves at once; `POST /_stratus/reset` empties every resource, and the next save 
 | `POST /_stratus/reset` | drop all state and create the manifest's resources again |
 | `POST /_stratus/expire-ttl` | delete the DynamoDB items past their TTL now; answers `{"deleted": n}` |
 | `POST /_stratus/save` | save the state to `-state-dir` now; does nothing without one |
+| `POST /_stratus/fire-schedules` | fire every enabled EventBridge scheduled rule and EventBridge Scheduler schedule now, or only the rule `?rule=<name>`; answers `{"fired": n}` |
 | `GET /_localstack/health` | the same answer in LocalStack's shape, for existing health checks |
 | `GET /_stratus/ui` | the web panel, below |
 
 ## Web panel
 
-Open `http://localhost:4566/_stratus/ui` in a browser. The overview shows a card per queue,
-stream, bucket, table and state machine with its counts, refreshed every 2 seconds, and creates
-resources of each kind. **Reset** returns to the manifest's state, **Expire TTL** deletes expired
+Open `http://localhost:4566/_stratus/ui` in a browser. The overview groups a card per resource by
+service: queues, topics, event buses, schedule groups, streams, tables, buckets, functions, state
+machines, secrets, parameter paths and IAM identities, each with its counts, refreshed every 2
+seconds. A button per service shows or hides its section (the choice is kept in the browser;
+Alt-click shows that service alone), and a field filters the cards by name. Resources of each kind
+can be created from it. **Reset** returns to the manifest's state, **Expire TTL** deletes expired
 DynamoDB items.
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="assets/screenshots/panel-overview-light.png">
-  <img src="assets/screenshots/panel-overview-dark.png" alt="The overview of the web panel: a card per queue, stream, bucket, table and state machine with its counts">
+  <img src="assets/screenshots/panel-overview-dark.png" alt="The overview of the web panel: cards grouped by service, with a button per service to show or hide it and a filter by name">
 </picture>
 
 A resource's name opens its page: its settings, a search suited to the service, its operations and
@@ -244,13 +279,27 @@ its data, refreshed every 3 seconds (not while you edit it).
 | Resource | Settings | Search | Change |
 |---|---|---|---|
 | Queue | attributes, dead-letter queue and its sources | text in bodies and attributes | send; edit (a new message replaces the old: SQS cannot change one); delete; purge; redrive a DLQ to its source |
-| Stream | ARN, mode, retention, shards with hash ranges and record counts | partition key, shard, text in the decoded data | put a record (records cannot be changed or deleted) |
-| Bucket | versioning, lifecycle rules, notifications | key prefix and text | upload a file or store text; edit a text object; delete; empty |
-| Table | key schema, indexes, TTL, item count and size | partition key value, in the table or an index; text | put, edit and delete items as DynamoDB JSON |
-| State machine | ARN, type, role, definition | execution status and name | start an execution; stop a running one |
+| Topic (SNS) | attributes, access and delivery policies, tags | subscription protocol or endpoint | publish (subject, body, attributes, FIFO group); subscribe a queue, an HTTP(S) endpoint or a Lambda function, with raw delivery and a filter policy; unsubscribe |
+| Event bus (EventBridge) | ARN, policy, rules with their pattern or schedule, state and targets | rule name, state | put a test event and see which rules matched; create a rule; enable or disable it; add and remove targets; fire a scheduled rule now (default bus) |
+| Schedule group (Scheduler) | ARN, state, schedules with expression, time zone, target and state | schedule name, state | create a schedule with an SQS, SNS, Step Functions or Lambda target and its input; enable or disable it; delete it |
+| Stream (Kinesis) | ARN, mode, retention, shards with hash ranges, record counts and lineage (parents, closed) | partition key, shard, text in the decoded data | put a record (records cannot be changed or deleted); register and deregister consumers, which the page lists |
+| Table (DynamoDB) | key schema, indexes, TTL, item count and size, stream status and view type, tags | partition key value, in the table or an index; text | put, edit and delete items as DynamoDB JSON; the stream's latest records, with old and new images |
+| Bucket (S3) | versioning, lifecycle rules, notifications, tags, object lock, ACL; CORS rules, policy and other stored configuration (read-only) | key prefix and text | upload a file or store text; edit a text object; delete; empty |
+| Function (Lambda) | runtime, how it runs (endpoint or native), handler, timeout, environment, versions, aliases | event source mappings by state and source | invoke with a JSON payload and see the result, function error and log tail; publish a version; create or move an alias; enable, disable or delete an event source mapping, with its state and last result |
+| State machine (Step Functions) | ARN, type, role, definition | execution status and name | start an execution of the latest definition, a version or an alias; stop a running one; publish versions; create, move (with a weighted second version) and delete aliases |
+| Secret (Secrets Manager) | description, encryption key, rotation, tags, versions and their stages | version or stage | reveal the current value or a version's, only on request; store a new value; schedule deletion; restore |
+| Parameters (SSM), by top-level path | type, version, labels and history of each parameter | path prefix, name | put a parameter or a new version; delete; reveal a SecureString value, only on request |
+| Role, user, group (IAM) | ARN, trust policy, attached and inline policies as indented JSON, groups or members, access keys (never their secrets), tags | policy name | attach and detach managed policies |
+| Managed policy (IAM) | document of each version, what it is attached to | version or document text | store a new default version |
 
 Every resource can also be deleted from its page. Changes go through the emulator's own AWS API,
-so they are validated and have their usual effects, such as S3 notifications to queues.
+so they are validated and have their usual effects, such as S3 notifications to queues, a
+published message reaching its subscribed queues, or an event reaching a rule's targets. IAM is shown
+as it is stored: stratus never evaluates a policy.
+
+**Secret values stay hidden.** A secret's value and a SecureString parameter's value never appear
+on the overview or in a refreshed part of a page: they are fetched only when you open their
+**Reveal**, and shown there alone.
 
 **Kinesis data is decoded.** A record aggregated by the Kinesis Producer Library is split into its
 user records, each with its partition key; gzip and zlib payloads are decompressed (up to 1 MiB)

@@ -1,6 +1,9 @@
 package server
 
 import (
+	"bytes"
+	"encoding/json"
+	"errors"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -104,3 +107,22 @@ var uidSeq atomic.Uint64
 // uid is an id unique across every page the server renders, for the ARIA
 // links between a dropdown's label, button and options.
 func uid() string { return "dd" + strconv.FormatUint(uidSeq.Add(1), 36) }
+
+// decodeJSON reads a JSON document held in a string; an empty one is an
+// error, so that callers can tell it from a document that was there.
+func decodeJSON(text string, v any) error {
+	if strings.TrimSpace(text) == "" {
+		return errors.New("empty")
+	}
+	return json.Unmarshal([]byte(text), v)
+}
+
+// jsonText shows a JSON document indented, or the text as it is when it is
+// not JSON.
+func jsonText(text string) string {
+	var b bytes.Buffer
+	if json.Indent(&b, []byte(strings.TrimSpace(text)), "", "  ") != nil {
+		return text
+	}
+	return b.String()
+}

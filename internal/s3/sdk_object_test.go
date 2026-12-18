@@ -102,10 +102,15 @@ func TestSDKTypedErrors(t *testing.T) {
 	if !errors.As(err, &notFound) {
 		t.Fatalf("HeadBucket on a missing bucket: %v, want NotFound", err)
 	}
-	_, err = e.client.GetBucketPolicy(ctx, &s3sdk.GetBucketPolicyInput{Bucket: aws.String("bkt")})
+	_, err = e.client.SelectObjectContent(ctx, &s3sdk.SelectObjectContentInput{
+		Bucket: aws.String("bkt"), Key: aws.String("k"), Expression: aws.String("select * from s3object"),
+		ExpressionType:      types.ExpressionTypeSql,
+		InputSerialization:  &types.InputSerialization{CSV: &types.CSVInput{}},
+		OutputSerialization: &types.OutputSerialization{CSV: &types.CSVOutput{}},
+	})
 	wantAPIError(t, err, "NotImplemented")
 	wantStatus(t, err, 501)
-	if !strings.Contains(err.Error(), "GetBucketPolicy") {
+	if !strings.Contains(err.Error(), "SelectObjectContent") {
 		t.Fatalf("NotImplemented does not name the operation: %v", err)
 	}
 }

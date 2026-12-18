@@ -56,9 +56,10 @@ type page struct {
 }
 
 // prepare resolves the table and index and parses what Query and Scan share;
-// the caller holds the lock and calls ctx.CheckUnused once it has parsed the
+// filterParam is the operation's legacy filter, QueryFilter or ScanFilter.
+// The caller holds the lock and calls ctx.CheckUnused once it has parsed the
 // rest.
-func (s *Service) prepare(o readOptions, ctx *expr.Context) (*reader, error) {
+func (s *Service) prepare(o readOptions, ctx *expr.Context, filterParam string) (*reader, error) {
 	capMode, err := o.wantCapacity()
 	if err != nil {
 		return nil, err
@@ -91,8 +92,18 @@ func (s *Service) prepare(o readOptions, ctx *expr.Context) (*reader, error) {
 	if r.filter, err = parseCondition("FilterExpression", o.FilterExpression, ctx); err != nil {
 		return nil, err
 	}
-	if r.paths, err = parseProjection(o.ProjectionExpression, ctx); err != nil {
+	if o.FilterExpression == "" {
+		if r.filter, err = o.filter(filterParam); err != nil {
+			return nil, err
+		}
+	}
+	if r.paths, err = o.projection(o.ProjectionExpression, ctx); err != nil {
 		return nil, err
+	}
+	if o.AttributesToGet != nil {
+		if err := checkSelectAttributesToGet(o.Select); err != nil {
+			return nil, err
+		}
 	}
 	r.sel, err = resolveSelect(o.Select, r.paths != nil, r.ix)
 	return r, err

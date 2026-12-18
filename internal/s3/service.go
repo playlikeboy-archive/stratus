@@ -30,6 +30,13 @@ type Service struct {
 	buckets  map[string]*bucket
 	notifier func(queueARN, messageBody string) error
 	sequence uint64 // orders notification events
+
+	// topicNotifier publishes an event message to an SNS topic.
+	topicNotifier func(topicARN, messageBody string) error
+	// eventBridgeNotifier puts an event on the default EventBridge bus.
+	eventBridgeNotifier func(detailType, bucketARN, detail string) error
+	// functionNotifier invokes a Lambda function with an event message.
+	functionNotifier func(functionARN, messageBody string) error
 }
 
 // BucketOptions configures a bucket created through the Go API.
@@ -40,6 +47,22 @@ type BucketOptions struct {
 	Lifecycle []LifecycleRule
 	// Notifications are the queues told about object events.
 	Notifications []QueueNotification
+	// CORS is the bucket's CORS configuration, enforced on requests that carry an Origin.
+	CORS []CORSRule
+	// Policy is the bucket policy as JSON; it is stored and returned, never evaluated.
+	Policy string
+
+	// objectLock, acl and ownership come from the headers of CreateBucket.
+	objectLock bool
+	acl        *aclPolicy
+	ownership  string
+	// TopicNotifications are the SNS topics told about object events.
+	TopicNotifications []TopicNotification
+	// EventBridge sends the bucket's object events to the default
+	// EventBridge bus, as an EventBridgeConfiguration does.
+	EventBridge bool
+	// FunctionNotifications are the Lambda functions told about object events.
+	FunctionNotifications []FunctionNotification
 }
 
 // LifecycleRule is one lifecycle rule. A rule applies to the keys under
@@ -118,7 +141,10 @@ func (s *Service) CreateBucket(name string, opts BucketOptions) error {
 	if err := validateLifecycle(opts.Lifecycle); err != nil {
 		return err
 	}
-	notifications, err := notificationsFromQueues(opts.Notifications)
+	if err := validateBucketConfig(opts); err != nil {
+		return err
+	}
+	notifications, err := notificationsWithFunctions(opts)
 	if err != nil {
 		return err
 	}
@@ -133,6 +159,16 @@ func (s *Service) CreateBucket(name string, opts BucketOptions) error {
 	}
 	b.lifecycle = slices.Clone(opts.Lifecycle)
 	b.notifications = notifications
+	b.cfg.CORS = slices.Clone(opts.CORS)
+	b.cfg.Policy = opts.Policy
+	b.cfg.ACL = opts.acl
+	if opts.ownership != "" {
+		b.cfg.setRaw("ownershipControls", ownershipDocument(opts.ownership))
+	}
+	if opts.objectLock {
+		b.versioning = versioningEnabled
+		b.cfg.ObjectLock = &objectLockConfig{}
+	}
 	s.buckets[name] = b
 	return nil
 }

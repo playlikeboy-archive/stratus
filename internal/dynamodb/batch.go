@@ -81,14 +81,15 @@ func checkBatchGetSize(requests map[string]keysAndAttributes) error {
 }
 
 func (s *Service) batchGetTable(name string, req keysAndAttributes, ct *capacityTracker) ([]attr.Item, error) {
-	if err := req.check(); err != nil {
+	if err := checkMixed(req.used(paramAttributesToGet),
+		expressionParam{"ProjectionExpression", req.ProjectionExpression != ""}); err != nil {
 		return nil, err
 	}
 	ctx, err := req.context(req.ProjectionExpression != "")
 	if err != nil {
 		return nil, err
 	}
-	paths, err := parseProjection(req.ProjectionExpression, ctx)
+	paths, err := req.projection(req.ProjectionExpression, ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -183,7 +184,7 @@ func (s *Service) batchWriteItemOp(in batchWriteItemInput) (any, error) {
 		}
 	}
 	for _, w := range writes {
-		w.apply()
+		w.apply(s)
 	}
 	return batchWriteItemOutput{
 		UnprocessedItems: map[string][]writeRequest{},

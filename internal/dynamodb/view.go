@@ -7,13 +7,16 @@ import (
 )
 
 // inIndex reports whether item appears in ix. Secondary indexes are sparse:
-// an item missing one of the index keys is not in the index.
+// an item missing one of the index keys is not in the index, nor is one whose
+// index key has another type or is empty, which only an index created over existing
+// items by UpdateTable can find.
 func (t *table) inIndex(ix *index, item attr.Item) bool {
 	for _, k := range []string{ix.pk, ix.sk} {
 		if k == "" {
 			continue
 		}
-		if _, ok := item[k]; !ok {
+		v, ok := item[k]
+		if !ok || v.Type != t.types[k] || (v.Type == attr.S && v.S == "") || (v.Type == attr.B && len(v.B) == 0) {
 			return false
 		}
 	}

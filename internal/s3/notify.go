@@ -93,6 +93,9 @@ func validateTarget(t *notificationTarget) error {
 	if strings.HasSuffix(t.Queue, ".fifo") {
 		return errInvalidArgument("FIFO SQS queues are not supported as S3 event destinations.")
 	}
+	if strings.HasSuffix(t.Topic, ".fifo") {
+		return errInvalidArgument("FIFO SNS topics are not supported as S3 event destinations.")
+	}
 	if len(t.Events) == 0 {
 		return errInvalidArgument("A notification configuration names no event.")
 	}
@@ -149,10 +152,12 @@ type delivery struct {
 // eventsLocked builds the messages for the queues that want an event about
 // o; the caller holds s.mu for writing.
 func (s *Service) eventsLocked(b *bucket, o *object, eventName string, src eventSource) []delivery {
+	out := s.topicEventsLocked(b, o, eventName, src)
+	out = append(out, s.eventBridgeEventsLocked(b, o, eventName, src)...)
+	out = append(out, s.functionEventsLocked(b, o, eventName, src)...)
 	if s.notifier == nil {
-		return nil
+		return out
 	}
-	var out []delivery
 	for _, q := range b.notifications.Queues {
 		if !q.matches(eventName, o.key) {
 			continue

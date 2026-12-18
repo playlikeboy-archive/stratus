@@ -15,11 +15,13 @@ Runs stratus inside a Go test, on a loopback port, with no container and no exte
 | `WithManifest(yaml)` | the resources of a manifest given as YAML |
 | `WithManifestFile(path)` | the resources of a manifest file |
 | `WithTTLInterval(d)` | deletes expired DynamoDB items every `d` |
+| `WithScheduleInterval(d)` | fires the EventBridge scheduled rules and Scheduler schedules whose time has come every `d` |
 | `WithTLS()` | serves HTTPS |
 | `Server.URL` | the endpoint |
 | `Server.Client()` | an HTTP client trusting the emulator's certificate |
 | `Server.Reset()` | back to the manifest's state |
 | `Server.ExpireTTL() int` | deletes expired DynamoDB items now |
+| `Server.FireSchedules() int` | fires every enabled EventBridge scheduled rule and Scheduler schedule now; returns how many fired |
 | `Account`, `Region` | the fixed identity: `000000000000`, `eu-central-1` |
 
 Guide: [Go tests](../guides/go-tests.md).

@@ -8,16 +8,25 @@
 <link rel="stylesheet" href="/_stratus/ui/style.css">
 <script src="/_stratus/ui/htmx.min.js"></script>
 <script src="/_stratus/ui/dropdown.js" defer></script>
+<script src="/_stratus/ui/overview.js" defer></script>
 </head>
 <body>
 {{template "header" .}}
-<main>
+<main id="overview">
+<script>try { document.getElementById("overview").dataset.hidden = localStorage.getItem("stratus.hidden") || ""; } catch (e) {}</script>
   <details class="dropdown panel"><summary>Create a resource</summary><div class="create">
     <form class="create-type" hx-get="/_stratus/ui/create-form" hx-target="#create-form" hx-swap="innerHTML" hx-trigger="change">
       {{template "field" (field "type" "Resource type" | choose resourceTypes)}}
     </form>
     <div id="create-form">{{template "create-form" .}}</div>
   </div></details>
+  <div class="filterbar">
+    <div class="chips" role="group" aria-label="Services shown">
+      <button type="button" class="chip all" data-all>All services</button>
+      {{range uiServices}}<button type="button" class="chip" data-service="{{.Value}}" aria-pressed="true">{{.Label}}</button>{{end}}
+    </div>
+    <div class="filter">{{template "field" (field "filter" "Filter by name" "placeholder=Part of a name")}}</div>
+  </div>
   <div id="resources" hx-get="/_stratus/ui/resources" hx-trigger="every 2s" hx-swap="innerHTML">{{template "resources.html" .}}</div>
 </main>
 </body>
@@ -61,4 +70,53 @@
   {{template "field" (field "name" "Name" "required" "placeholder=nightly-report")}}
   {{template "field" (field "definition" "Definition (Amazon States Language)" "rows=5" "required" | val `{"StartAt": "Done", "States": {"Done": {"Type": "Pass", "End": true}}}`)}}
   <button>Create state machine</button></form>{{end}}
+{{if eq .Kind "topic"}}<form class="op" hx-post="/_stratus/ui/create/topic" hx-target="#resources" hx-swap="innerHTML">
+  {{template "field" (field "name" "Name" "required" "placeholder=orders" "hint=A name ending in .fifo makes a FIFO topic.")}}
+  {{template "field" (field "display" "Display name" "placeholder=Optional")}}
+  {{template "field" (field "dedup" "Content-based deduplication (FIFO topics)" "type=checkbox")}}
+  <button>Create topic</button></form>{{end}}
+{{if eq .Kind "function"}}<form class="op" hx-post="/_stratus/ui/create/function" hx-target="#resources" hx-swap="innerHTML">
+  {{template "field" (field "name" "Name" "required" "placeholder=greeter")}}
+  {{template "field" (field "endpoint" "Endpoint" "required" "placeholder=http://host.docker.internal:9000" "hint=An HTTP server speaking the Runtime Interface Emulator protocol, such as an AWS base image on port 8080. A native function is declared in the manifest with its zip.")}}
+  {{template "field" (field "timeout" "Timeout in seconds" "inputmode=numeric" "placeholder=3")}}
+  {{template "field" (field "environment" "Environment" "rows=3" "placeholder=GREETING=hello" "hint=One NAME=value per line.")}}
+  <button>Create function</button></form>{{end}}
+{{if eq .Kind "bus"}}<form class="op" hx-post="/_stratus/ui/create/bus" hx-target="#resources" hx-swap="innerHTML">
+  {{template "field" (field "name" "Name" "required" "placeholder=orders")}}
+  {{template "field" (field "description" "Description" "placeholder=Optional")}}
+  <button>Create bus</button></form>{{end}}
+{{if eq .Kind "schedule"}}<form class="op" hx-post="/_stratus/ui/create/schedule" hx-target="#resources" hx-swap="innerHTML">
+  {{template "field" (field "group" "Schedule group" | choose (opt "" .GroupNames))}}
+  {{template "schedule-fields" .CreateTargets}}
+  <button>Create schedule</button></form>{{end}}
+{{if eq .Kind "schedule-group"}}<form class="op" hx-post="/_stratus/ui/create/schedule-group" hx-target="#resources" hx-swap="innerHTML">
+  {{template "field" (field "name" "Name" "required" "placeholder=reminders")}}
+  <button>Create schedule group</button></form>{{end}}
+{{if eq .Kind "secret"}}<form class="op" hx-post="/_stratus/ui/create/secret" hx-target="#resources" hx-swap="innerHTML">
+  {{template "field" (field "name" "Name" "required" "placeholder=db/password")}}
+  {{template "field" (field "value" "Value" "rows=3" "required" "hint=Never shown on the overview; a secret's page shows it only when you reveal it.")}}
+  {{template "field" (field "description" "Description" "placeholder=Optional")}}
+  <button>Create secret</button></form>{{end}}
+{{if eq .Kind "parameter"}}<form class="op" hx-post="/_stratus/ui/create/parameter" hx-target="#resources" hx-swap="innerHTML">
+  {{template "field" (field "parameter" "Name" "required" "placeholder=/app/feature-flag")}}
+  {{template "field" (field "type" "Type" | choose parameterTypes)}}
+  {{template "field" (field "value" "Value" "rows=2" "required")}}
+  {{template "field" (field "description" "Description" "placeholder=Optional")}}
+  <button>Create parameter</button></form>{{end}}
+{{if eq .Kind "role"}}<form class="op" hx-post="/_stratus/ui/create/role" hx-target="#resources" hx-swap="innerHTML">
+  {{template "field" (field "name" "Name" "required" "placeholder=order-worker")}}
+  {{template "field" (field "trust" "Trust policy" "rows=5" "required" "hint=Who may assume the role. stratus stores policies; it never enforces them." | val defaultTrust)}}
+  {{template "field" (field "description" "Description" "placeholder=Optional")}}
+  <button>Create role</button></form>{{end}}
+{{if eq .Kind "user"}}<form class="op" hx-post="/_stratus/ui/create/user" hx-target="#resources" hx-swap="innerHTML">
+  {{template "field" (field "name" "Name" "required" "placeholder=ci")}}
+  <button>Create user</button></form>{{end}}
+{{if eq .Kind "group"}}<form class="op" hx-post="/_stratus/ui/create/group" hx-target="#resources" hx-swap="innerHTML">
+  {{template "field" (field "name" "Name" "required" "placeholder=developers")}}
+  <button>Create group</button></form>{{end}}
+{{if eq .Kind "policy"}}<form class="op" hx-post="/_stratus/ui/create/policy" hx-target="#resources" hx-swap="innerHTML">
+  {{template "field" (field "name" "Name" "required" "placeholder=send-orders")}}
+  {{template "field" (field "document" "Policy document" "rows=5" "required" | val defaultPolicy)}}
+  {{template "field" (field "description" "Description" "placeholder=Optional")}}
+  <button>Create policy</button></form>{{end}}
 {{end}}

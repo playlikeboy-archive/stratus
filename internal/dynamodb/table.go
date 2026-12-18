@@ -19,6 +19,18 @@ type table struct {
 	ttl       string // the TTL attribute, empty when TTL is disabled
 	types     map[string]attr.Type
 
+	// tags are the table's tags; deletionProtection refuses DeleteTable.
+	tags               map[string]string
+	deletionProtection bool
+	// stream is the table's latest stream, enabled or not; nil when the
+	// table never had one.
+	stream *stream
+	// payPerRequestAt is when the table last switched to PAY_PER_REQUEST;
+	// zero: since its creation.
+	payPerRequestAt time.Time
+	// throughput records the changes of the table's provisioned throughput.
+	throughput throughputChanges
+
 	parts map[string]*partition
 	order []string // the encoded partition keys, sorted
 	count int
@@ -36,6 +48,13 @@ func newTable(spec TableSpec, arn, id string, createdAt time.Time) *table {
 	for _, k := range spec.keyAttributes() {
 		t.types[k.Name] = attr.Type(k.Type)
 	}
+	// What a spec says only of the table's creation is kept apart, where
+	// TagResource, UpdateTable and the like change it.
+	t.tags, t.deletionProtection = spec.Tags, spec.DeletionProtection
+	if t.tags == nil {
+		t.tags = map[string]string{}
+	}
+	t.spec.Tags, t.spec.DeletionProtection, t.spec.StreamViewType = nil, false, ""
 	return t
 }
 

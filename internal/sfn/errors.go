@@ -62,3 +62,19 @@ func errTaskTimedOut() *awsapi.Error {
 func errValidation(message string) *awsapi.Error {
 	return apiError("ValidationException", message)
 }
+
+func errActivityNotFound(arn string) *awsapi.Error {
+	return apiError("ActivityDoesNotExist", "Activity Does Not Exist: '"+arn+"'")
+}
+
+func errResourceNotFound(arn string) *awsapi.Error {
+	return apiError("ResourceNotFound", "Resource not found: '"+arn+"'")
+}
+
+func errTooManyTags(arn string) *awsapi.Error {
+	return apiError("TooManyTags", "Too many tags on '"+arn+"': a resource has at most 50 tags.")
+}
+
+func errTypeNotSupported(message string) *awsapi.Error {
+	return apiError("StateMachineTypeNotSupported", message)
+}

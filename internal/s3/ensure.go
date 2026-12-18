@@ -10,7 +10,10 @@ func (s *Service) EnsureBucket(name string, opts BucketOptions) error {
 	if err := validateLifecycle(opts.Lifecycle); err != nil {
 		return err
 	}
-	notifications, err := notificationsFromQueues(opts.Notifications)
+	if err := validateBucketConfig(opts); err != nil {
+		return err
+	}
+	notifications, err := notificationsWithFunctions(opts)
 	if err != nil {
 		return err
 	}
@@ -29,5 +32,7 @@ func (s *Service) EnsureBucket(name string, opts BucketOptions) error {
 	}
 	b.lifecycle = slices.Clone(opts.Lifecycle)
 	b.notifications = notifications
+	b.cfg.CORS = slices.Clone(opts.CORS)
+	b.cfg.Policy = opts.Policy
 	return nil
 }

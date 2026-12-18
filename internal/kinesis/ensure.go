@@ -1,6 +1,6 @@
 package kinesis
 
-// ShardCount is the number of shards of a stream, and whether it exists.
+// ShardCount is the number of open shards of a stream, and whether it exists.
 func (s *Service) ShardCount(name string) (int, bool) {
 	s.mu.RLock()
 	st, ok := s.streams[name]
@@ -10,5 +10,5 @@ func (s *Service) ShardCount(name string) (int, bool) {
 	}
 	st.mu.RLock()
 	defer st.mu.RUnlock()
-	return len(st.shards), true
+	return st.openCount(), true
 }

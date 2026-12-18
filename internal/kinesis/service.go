@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/stratus-emulator/stratus/internal/awsapi"
@@ -41,6 +42,10 @@ type Service struct {
 	mu      sync.RWMutex
 	streams map[string]*stream
 	nextGen uint64
+
+	// subLifetime and subHeartbeat time SubscribeToShard streams, in
+	// nanoseconds; atomic, so a test can shorten them while serving.
+	subLifetime, subHeartbeat atomic.Int64
 }
 
 // stream is one data stream. mu guards everything below it.
@@ -57,7 +62,20 @@ type stream struct {
 	encryptionType string
 	keyID          string
 	tags           map[string]string
-	shards         []*shard
+	// shards holds every shard, open and closed, at the index of its id:
+	// shardId-000000000003 is shards[3]. A reshard only appends.
+	shards []*shard
+	// open is the open shards by starting hash key, the ones records go to.
+	open []*shard
+	// consumers are the registered enhanced fan-out consumers, oldest first.
+	consumers []*consumer
+	// metrics are the enabled enhanced monitoring metrics, sorted.
+	metrics []string
+	// policy is the resource policy, a JSON document; empty for none.
+	policy string
+	// changed is closed, and replaced, whenever records arrive, the shards
+	// change or the stream goes: a subscription waits on it for news.
+	changed chan struct{}
 	// firstSeq is the counter at creation, the time the stream was created in
 	// nanoseconds: every stream of a name, in this emulator or one before a
 	// restart, issues sequence numbers above those of the ones before it, so a
@@ -69,7 +87,10 @@ type stream struct {
 
 // New returns an empty service of the given account and region.
 func New(identity awsapi.Identity, c clock.Clock) *Service {
-	return &Service{identity: identity, clock: c, streams: map[string]*stream{}}
+	s := &Service{identity: identity, clock: c, streams: map[string]*stream{}}
+	s.subLifetime.Store(int64(subscriptionLifetime))
+	s.subHeartbeat.Store(int64(subscriptionHeartbeat))
+	return s
 }
 
 func (s *Service) Name() string         { return "kinesis" }
@@ -83,11 +104,39 @@ func (s *Service) Reset() {
 	s.streams = map[string]*stream{}
 	s.mu.Unlock()
 	for _, st := range dropped {
-		st.mu.Lock()
-		st.deleted = true
-		st.mu.Unlock()
+		st.markDeleted()
 	}
 }
+
+// markDeleted flags a stream that left the table and wakes whoever waits on it.
+func (st *stream) markDeleted() {
+	st.mu.Lock()
+	st.deleted = true
+	st.notify()
+	st.mu.Unlock()
+}
+
+// notify wakes everyone waiting on st.changed. The caller holds st.mu for
+// writing.
+func (st *stream) notify() {
+	if st.changed != nil {
+		close(st.changed)
+	}
+	st.changed = make(chan struct{})
+}
+
+// waitChannel is closed at the next change of st.
+func (st *stream) waitChannel() <-chan struct{} {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if st.changed == nil {
+		st.changed = make(chan struct{})
+	}
+	return st.changed
+}
+
+// openCount is the number of shards records can go to.
+func (st *stream) openCount() int { return len(st.open) }
 
 // CreateStream creates an ACTIVE stream of the given number of shards (1 to
 // 10000) that splits the hash key space evenly. It fails with
@@ -110,7 +159,9 @@ func (s *Service) createStream(name string, shards int, mode string) error {
 	}
 	total := shards
 	for _, st := range s.streams {
-		total += len(st.shards)
+		st.mu.RLock()
+		total += st.openCount()
+		st.mu.RUnlock()
 	}
 	if total > maxTotalShards {
 		return errLimitExceeded("The emulator holds at most 100000 shards in total.")
@@ -118,21 +169,25 @@ func (s *Service) createStream(name string, shards int, mode string) error {
 	s.nextGen++
 	now := s.clock.Now()
 	first := uint64(max(now.UnixNano(), 0))
-	s.streams[name] = &stream{
+	created := now.Truncate(time.Millisecond)
+	st := &stream{
 		name:           name,
 		arn:            s.identity.ARN("kinesis", "stream/"+name),
 		gen:            s.nextGen,
-		created:        now.Truncate(time.Millisecond),
+		created:        created,
 		mode:           mode,
 		retentionHours: defaultRetentionHours,
-		shards:         newShards(shards),
+		shards:         newShards(shards, first, created),
 		firstSeq:       first,
 		lastSeq:        first,
+		changed:        make(chan struct{}),
 	}
+	st.reindex()
+	s.streams[name] = st
 	return nil
 }
 
-// DeleteStream removes a stream and its records.
+// DeleteStream removes a stream, its records and its consumers.
 func (s *Service) DeleteStream(name string) error {
 	s.mu.Lock()
 	st, ok := s.streams[name]
@@ -141,15 +196,15 @@ func (s *Service) DeleteStream(name string) error {
 	if !ok {
 		return errStreamNotFound(name, s.identity.Account)
 	}
-	st.mu.Lock()
-	st.deleted = true
-	st.mu.Unlock()
+	st.markDeleted()
 	return nil
 }
 
 // TrimExpired drops every record older than its stream's retention period, by
-// the injected clock, and returns how many it dropped. Nothing calls it by
-// itself: retention is enforced only when the host asks.
+// the injected clock, and returns how many it dropped. A closed shard that
+// closed longer than the retention period ago goes too, as in Kinesis: it is
+// no longer listed and cannot be read. Nothing calls it by itself: retention
+// is enforced only when the host asks.
 func (s *Service) TrimExpired() int {
 	now := s.clock.Now()
 	trimmed := 0
@@ -158,6 +213,9 @@ func (s *Service) TrimExpired() int {
 		st.mu.Lock()
 		for _, sh := range st.shards {
 			trimmed += sh.trimBefore(cutoff)
+			if sh.closed && !sh.expired && len(sh.records) == 0 && sh.closedAt.Before(cutoff) {
+				sh.expired = true
+			}
 		}
 		st.mu.Unlock()
 	}
@@ -249,16 +307,36 @@ func (s *Service) put(st *stream, entries []entry) ([]placement, error) {
 			h = partitionHash(e.pk)
 		}
 		sh := st.route(h)
+		if sh == nil {
+			return nil, errInternal("No open shard holds the hash key " + h.String() + ".")
+		}
 		st.lastSeq++
 		sh.append(record{seq: st.lastSeq, arrival: now, data: e.data, pk: e.pk})
 		out[i] = placement{shard: sh.id, seq: st.lastSeq}
 	}
+	st.notify()
 	return out, nil
 }
 
-// route is the shard whose hash range holds h: the last one that starts at or
-// below it.
+// route is the open shard whose hash range holds h: the last one that starts
+// at or below it. The open shards always cover the whole hash space.
 func (st *stream) route(h *big.Int) *shard {
-	i := sort.Search(len(st.shards), func(i int) bool { return st.shards[i].start.Cmp(h) > 0 })
-	return st.shards[i-1]
+	i := sort.Search(len(st.open), func(i int) bool { return st.open[i].start.Cmp(h) > 0 })
+	if i == 0 || st.open[i-1].end.Cmp(h) < 0 {
+		return nil
+	}
+	return st.open[i-1]
+}
+
+// reindex rebuilds st.open after the shards changed. The caller holds st.mu
+// for writing, or owns st alone.
+func (st *stream) reindex() {
+	open := make([]*shard, 0, len(st.shards))
+	for _, sh := range st.shards {
+		if !sh.closed {
+			open = append(open, sh)
+		}
+	}
+	st.open = open
+	sort.Slice(st.open, func(i, j int) bool { return st.open[i].start.Cmp(st.open[j].start) < 0 })
 }

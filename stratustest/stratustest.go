@@ -37,6 +37,8 @@ type options struct {
 	manifest    manifest.Manifest
 	tls         bool
 	ttlInterval time.Duration
+
+	scheduleInterval time.Duration
 }
 
 // Option configures Start.
@@ -86,13 +88,19 @@ func Start(tb testing.TB, opts ...Option) *Server {
 	for _, opt := range opts {
 		opt(tb, &o)
 	}
-	inner, err := server.New(server.Config{Manifest: o.manifest, DataDir: tb.TempDir(), TTLInterval: o.ttlInterval})
+	inner, err := server.New(server.Config{Manifest: o.manifest, DataDir: tb.TempDir(), TTLInterval: o.ttlInterval, ScheduleInterval: o.scheduleInterval})
 	if err != nil {
 		tb.Fatalf("stratustest: %v", err)
 	}
 	// Registered first, so it runs after the HTTP server has stopped.
 	tb.Cleanup(func() { _ = inner.Close() })
 	ts := httptest.NewUnstartedServer(inner)
+	// HTTP/2 as the stratus binary serves it: negotiated over TLS, and with
+	// prior knowledge (h2c) over plain HTTP.
+	ts.EnableHTTP2 = true
+	ts.Config.Protocols = new(http.Protocols)
+	ts.Config.Protocols.SetHTTP1(true)
+	ts.Config.Protocols.SetUnencryptedHTTP2(true)
 	if o.tls {
 		ts.StartTLS()
 	} else {
@@ -118,3 +126,15 @@ func (s *Server) Reset() {
 // ExpireTTL deletes the DynamoDB items whose TTL attribute is in the past, as
 // DynamoDB does in the background, and returns how many it deleted.
 func (s *Server) ExpireTTL() int { return s.inner.ExpireTTL() }
+
+// WithScheduleInterval fires the EventBridge scheduled rules whose time has
+// come every d, in the background. Without it they fire only through
+// Server.FireSchedules.
+func WithScheduleInterval(d time.Duration) Option {
+	return func(_ testing.TB, o *options) { o.scheduleInterval = d }
+}
+
+// FireSchedules fires every enabled EventBridge scheduled rule and
+// EventBridge Scheduler schedule now, whether its time has come or not, and
+// returns how many fired. Their targets have the event when it returns.
+func (s *Server) FireSchedules() int { return s.inner.FireSchedules() }

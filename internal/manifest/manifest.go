@@ -19,10 +19,16 @@ import (
 
 	"github.com/stratus-emulator/stratus/internal/awsapi"
 	"github.com/stratus-emulator/stratus/internal/dynamodb"
+	"github.com/stratus-emulator/stratus/internal/events"
+	"github.com/stratus-emulator/stratus/internal/iam"
 	"github.com/stratus-emulator/stratus/internal/kinesis"
+	"github.com/stratus-emulator/stratus/internal/lambda"
 	"github.com/stratus-emulator/stratus/internal/s3"
+	"github.com/stratus-emulator/stratus/internal/secretsmanager"
 	"github.com/stratus-emulator/stratus/internal/sfn"
+	"github.com/stratus-emulator/stratus/internal/sns"
 	"github.com/stratus-emulator/stratus/internal/sqs"
+	"github.com/stratus-emulator/stratus/internal/ssm"
 )
 
 // Targets is the services a manifest creates its resources in.
@@ -33,6 +39,13 @@ type Targets struct {
 	S3       *s3.Service
 	DynamoDB *dynamodb.Service
 	SFN      *sfn.Service
+
+	SecretsManager *secretsmanager.Service
+	SSM            *ssm.Service
+	IAM            *iam.Service
+	SNS            *sns.Service
+	EventBridge    *events.Service
+	Lambda         *lambda.Service
 }
 
 // Manifest is the resources to create; the zero value creates nothing.
@@ -46,8 +59,20 @@ type Manifest struct {
 	Kinesis  Kinesis  `yaml:"kinesis"`
 	S3       S3       `yaml:"s3"`
 	DynamoDB DynamoDB `yaml:"dynamodb"`
+
+	SecretsManager SecretsManager `yaml:"secretsManager"`
+	SSM            SSM            `yaml:"ssm"`
+
+	SNS SNS `yaml:"sns"`
+	// Lambda is applied after the queues, streams and tables its event
+	// sources read, and before the state machines that call its functions.
+	Lambda Lambda `yaml:"lambda"`
 	// StepFunctions is applied last: a state machine may refer to the other resources.
 	StepFunctions StepFunctions `yaml:"stepFunctions"`
+	// IAM is applied first: the other resources may name its roles.
+	IAM IAM `yaml:"iam"`
+	// EventBridge is applied after the resources its targets name.
+	EventBridge EventBridge `yaml:"eventBridge"`
 }
 
 type S3 struct {
@@ -65,6 +90,15 @@ type Bucket struct {
 	Versioning    bool                 `yaml:"versioning"`
 	Lifecycle     []BucketExpiration   `yaml:"lifecycle"`
 	Notifications []BucketNotification `yaml:"notifications"`
+	// CORS is the bucket's CORS configuration, enforced.
+	CORS []BucketCORS `yaml:"cors"`
+	// Policy is the bucket policy, as a JSON string or a mapping; PolicyFile
+	// names a JSON file relative to the manifest instead. Stored, not enforced.
+	Policy     BucketPolicy `yaml:"policy"`
+	PolicyFile string       `yaml:"policyFile"`
+	// EventBridge sends the bucket's object events to the default
+	// EventBridge bus.
+	EventBridge bool `yaml:"eventBridge"`
 }
 
 // BucketExpiration expires the objects under Prefix after ExpirationDays.
@@ -76,6 +110,10 @@ type BucketExpiration struct {
 // BucketNotification sends the bucket's events to a queue of this manifest.
 type BucketNotification struct {
 	Queue string `yaml:"queue"`
+	// Topic sends them to a topic of this manifest instead.
+	Topic string `yaml:"topic"`
+	// Function sends them to a Lambda function of this manifest instead.
+	Function string `yaml:"function"`
 	// Events defaults to "s3:ObjectCreated:*".
 	Events []string `yaml:"events"`
 	Prefix string   `yaml:"prefix"`
@@ -156,6 +194,18 @@ func Load(path string) (Manifest, error) {
 		return Manifest{}, fmt.Errorf("manifest %s: %w", path, err)
 	}
 	if err := m.readDefinitionFiles(filepath.Dir(path)); err != nil {
+		return Manifest{}, fmt.Errorf("manifest %s: %w", path, err)
+	}
+	if err := m.readPolicyFiles(filepath.Dir(path)); err != nil {
+		return Manifest{}, fmt.Errorf("manifest %s: %w", path, err)
+	}
+	if err := m.SecretsManager.readValueFiles(filepath.Dir(path)); err != nil {
+		return Manifest{}, fmt.Errorf("manifest %s: %w", path, err)
+	}
+	if err := m.IAM.readFiles(filepath.Dir(path)); err != nil {
+		return Manifest{}, fmt.Errorf("manifest %s: %w", path, err)
+	}
+	if err := m.Lambda.setDir(filepath.Dir(path)); err != nil {
 		return Manifest{}, fmt.Errorf("manifest %s: %w", path, err)
 	}
 	return m, nil
@@ -243,6 +293,18 @@ func (m Manifest) validate() error {
 			}
 		}
 		for _, n := range b.Notifications {
+			if n.Function != "" {
+				if err := m.Lambda.checkBucketFunction(b.Name, n); err != nil {
+					return err
+				}
+				continue
+			}
+			if n.Topic != "" {
+				if err := m.SNS.checkBucketTopic(b.Name, n); err != nil {
+					return err
+				}
+				continue
+			}
 			if !names[n.Queue] {
 				return fmt.Errorf("s3.buckets: %q notifies the queue %q, which is not declared", b.Name, n.Queue)
 			}
@@ -251,7 +313,19 @@ func (m Manifest) validate() error {
 			}
 		}
 	}
+	if err := m.validateBucketConfig(); err != nil {
+		return err
+	}
 	if err := m.DynamoDB.validate(); err != nil {
+		return err
+	}
+	if err := m.SecretsManager.validate(); err != nil {
+		return err
+	}
+	if err := m.SSM.validate(); err != nil {
+		return err
+	}
+	if err := m.SNS.validate(names); err != nil {
 		return err
 	}
 	machines := map[string]bool{}
@@ -266,12 +340,29 @@ func (m Manifest) validate() error {
 		}
 		machines[sm.Name] = true
 	}
+	if err := m.IAM.validate(); err != nil {
+		return err
+	}
+	if err := m.EventBridge.validate(m); err != nil {
+		return err
+	}
+	if err := m.Lambda.validate(m); err != nil {
+		return err
+	}
 	return nil
 }
 
 // Apply creates the manifest's resources.
 func (m Manifest) Apply(t Targets) error {
+	if t.IAM != nil {
+		if err := m.IAM.apply(t.IAM); err != nil {
+			return err
+		}
+	}
 	if err := m.applyQueues(t.Identity, t.SQS); err != nil {
+		return err
+	}
+	if err := m.SNS.apply(t.Identity, t.SNS); err != nil {
 		return err
 	}
 	for _, st := range m.Kinesis.Streams {
@@ -294,6 +385,17 @@ func (m Manifest) Apply(t Targets) error {
 	if err := m.DynamoDB.apply(t.DynamoDB); err != nil {
 		return err
 	}
+	if err := m.SecretsManager.apply(t.SecretsManager); err != nil {
+		return err
+	}
+	if err := m.SSM.apply(t.SSM); err != nil {
+		return err
+	}
+	if t.Lambda != nil {
+		if err := m.Lambda.apply(t); err != nil {
+			return err
+		}
+	}
 	for _, sm := range m.StepFunctions.StateMachines {
 		definition := sm.Definition
 		for key, value := range sm.Substitutions {
@@ -308,6 +410,11 @@ func (m Manifest) Apply(t Targets) error {
 				return conflict("state machine", sm.Name, err)
 			}
 			return fmt.Errorf("state machine %q: %w", sm.Name, err)
+		}
+	}
+	if t.EventBridge != nil {
+		if err := m.EventBridge.apply(t.Identity, t.EventBridge); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -385,11 +492,24 @@ func (q Queue) attributes() map[string]string {
 }
 
 func (b Bucket) options(identity awsapi.Identity) s3.BucketOptions {
-	opts := s3.BucketOptions{Versioning: b.Versioning}
+	opts := s3.BucketOptions{Versioning: b.Versioning, CORS: b.corsRules(), Policy: string(b.Policy)}
+	opts.EventBridge = b.EventBridge
 	for _, rule := range b.Lifecycle {
 		opts.Lifecycle = append(opts.Lifecycle, s3.LifecycleRule{Prefix: rule.Prefix, ExpirationDays: rule.ExpirationDays})
 	}
 	for _, n := range b.Notifications {
+		if n.Function != "" {
+			opts.FunctionNotifications = append(opts.FunctionNotifications, s3.FunctionNotification{
+				FunctionARN: identity.ARN("lambda", "function:"+n.Function), Events: n.Events, Prefix: n.Prefix, Suffix: n.Suffix,
+			})
+			continue
+		}
+		if n.Topic != "" {
+			opts.TopicNotifications = append(opts.TopicNotifications, s3.TopicNotification{
+				TopicARN: identity.ARN("sns", n.Topic), Events: n.Events, Prefix: n.Prefix, Suffix: n.Suffix,
+			})
+			continue
+		}
 		opts.Notifications = append(opts.Notifications, s3.QueueNotification{
 			QueueARN: identity.ARN("sqs", n.Queue),
 			Events:   n.Events,

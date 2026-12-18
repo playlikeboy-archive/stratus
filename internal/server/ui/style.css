@@ -189,3 +189,56 @@ header h1 a { display: inline-flex; align-items: center; gap: 9px; }
 .logo-a { fill: var(--logo-a); }
 .logo-b { fill: var(--logo-b); }
 .wordmark { font-weight: inherit; }
+
+/* The overview: one section per service, buttons that hide or show each,
+   and a filter on names. main[data-hidden] lists the hidden services. */
+.filterbar { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: flex-end; margin: 4px 0 6px; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; flex: 1 1 560px; }
+.chip { font-size: 12px; font-weight: 600; padding: 5px 10px; border-radius: 999px; background: var(--card); color: var(--muted); }
+.chip[aria-pressed="true"] { background: color-mix(in srgb, var(--accent) 14%, var(--card)); color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 40%, var(--line)); }
+.chip.all { color: var(--text); }
+.filterbar .filter { flex: 0 1 190px; min-width: 150px; }
+.service { margin-top: 6px; }
+.service.filtered-out { display: none; }
+.grid .card[hidden] { display: none; }
+main[data-hidden~="sqs"] .service[data-service="sqs"],
+main[data-hidden~="sns"] .service[data-service="sns"],
+main[data-hidden~="events"] .service[data-service="events"],
+main[data-hidden~="scheduler"] .service[data-service="scheduler"],
+main[data-hidden~="kinesis"] .service[data-service="kinesis"],
+main[data-hidden~="dynamodb"] .service[data-service="dynamodb"],
+main[data-hidden~="s3"] .service[data-service="s3"],
+main[data-hidden~="lambda"] .service[data-service="lambda"],
+main[data-hidden~="states"] .service[data-service="states"],
+main[data-hidden~="secretsmanager"] .service[data-service="secretsmanager"],
+main[data-hidden~="ssm"] .service[data-service="ssm"],
+main[data-hidden~="iam"] .service[data-service="iam"] { display: none; }
+td.doc { white-space: normal; min-width: 220px; max-width: 460px; }
+td.doc pre { max-height: 180px; }
+td div.small, td small { font-size: 11px; color: var(--muted); }
+table.top td { vertical-align: top; }
+td.row-actions { text-align: right; }
+td.row-actions form { display: inline-block; margin-left: 6px; }
+.ops-grid .wide { grid-column: 1 / -1; }
+.result { display: grid; gap: 6px; }
+.result:empty { display: none; }
+.result .meta { display: flex; flex-wrap: wrap; gap: 4px 14px; color: var(--muted); font-size: 12px; }
+.result .meta b { color: var(--text); }
+.result .meta b.green-text { color: var(--green); }
+.result .meta b.red-text { color: var(--red); }
+.result small { color: var(--muted); }
+.tables { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 10px; align-items: start; }
+td.wrap { white-space: normal; overflow-wrap: anywhere; }
+h3.sub { font-size: 13px; margin: 14px 0 6px; color: var(--muted); font-weight: 600; }
+#detail > .tables, #detail > .scroll + .tables, .tables + .tables { margin-top: 10px; }
+.entry .meta .buttons { margin-left: auto; display: flex; gap: 6px; }
+.entry .meta .buttons form { margin-left: 0; }
+.result .match { font-size: 13px; }
+.rule-body { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 8px; align-items: start; }
+.entry .meta b.green-text { color: var(--green); }
+.entry .meta b.amber-text { color: var(--amber); }
+.entry .meta b.red-text { color: var(--red); }
+.reveal .revealed { display: grid; gap: 4px; margin-top: 6px; }
+.dropdown.panel.reveal > summary { color: var(--accent); }
+pre.secret { border: 1px dashed color-mix(in srgb, var(--amber) 55%, var(--line)); }
