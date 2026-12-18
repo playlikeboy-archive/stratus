@@ -85,7 +85,7 @@ func (s *Service) putItemOp(in putItemInput) (any, error) {
 	if err != nil {
 		return nil, asConditionalCheckFailed(err, in.ReturnValuesOnConditionCheckFailure)
 	}
-	w.apply()
+	w.apply(s)
 	out := attributesOutput{ConsumedCapacity: singleWriteCapacity(capMode, t, w)}
 	if in.ReturnValues == "ALL_OLD" {
 		out.Attributes = w.old
@@ -116,7 +116,7 @@ func (s *Service) deleteItemOp(in deleteItemInput) (any, error) {
 	if err != nil {
 		return nil, asConditionalCheckFailed(err, in.ReturnValuesOnConditionCheckFailure)
 	}
-	w.apply()
+	w.apply(s)
 	out := attributesOutput{ConsumedCapacity: singleWriteCapacity(capMode, t, w)}
 	if in.ReturnValues == "ALL_OLD" {
 		out.Attributes = w.old
@@ -153,7 +153,7 @@ func (s *Service) updateItemOp(in updateItemInput) (any, error) {
 	if err != nil {
 		return nil, asConditionalCheckFailed(err, in.ReturnValuesOnConditionCheckFailure)
 	}
-	w.apply()
+	w.apply(s)
 	return attributesOutput{
 		Attributes:       updateReturnValues(in.ReturnValues, w, upd),
 		ConsumedCapacity: singleWriteCapacity(capMode, t, w),

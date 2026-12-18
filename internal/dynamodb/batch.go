@@ -183,7 +183,7 @@ func (s *Service) batchWriteItemOp(in batchWriteItemInput) (any, error) {
 		}
 	}
 	for _, w := range writes {
-		w.apply()
+		w.apply(s)
 	}
 	return batchWriteItemOutput{
 		UnprocessedItems: map[string][]writeRequest{},

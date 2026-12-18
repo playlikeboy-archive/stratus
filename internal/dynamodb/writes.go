@@ -20,14 +20,18 @@ type write struct {
 	checkOnly bool
 }
 
-func (w write) apply() {
+// apply makes the change, and writes its record to the table's stream
+// through s; the caller holds the lock.
+func (w write) apply(s *Service) {
 	switch {
 	case w.checkOnly:
+		return
 	case w.new == nil:
 		w.t.remove(w.key)
 	default:
 		w.t.put(w.new)
 	}
+	s.emit(w.t, w.old, w.new, nil)
 }
 
 // conditionFailed is a ConditionExpression that does not hold; old is the

@@ -2,6 +2,7 @@ package dynamodb
 
 import (
 	"slices"
+	"time"
 
 	"github.com/stratus-emulator/stratus/internal/dynamodb/attr"
 )
@@ -32,6 +33,8 @@ type throughputDescription struct {
 	ReadCapacityUnits      int64
 	WriteCapacityUnits     int64
 	NumberOfDecreasesToday int64
+	LastIncreaseDateTime   float64 `json:",omitempty"`
+	LastDecreaseDateTime   float64 `json:",omitempty"`
 }
 
 type indexDescription struct {
@@ -65,6 +68,14 @@ type tableDescription struct {
 	LocalSecondaryIndexes     []indexDescription `json:",omitempty"`
 	GlobalSecondaryIndexes    []indexDescription `json:",omitempty"`
 	DeletionProtectionEnabled bool
+	StreamSpecification       *streamSpecification `json:",omitempty"`
+	LatestStreamArn           string               `json:",omitempty"`
+	LatestStreamLabel         string               `json:",omitempty"`
+}
+
+type streamSpecification struct {
+	StreamEnabled  bool
+	StreamViewType string `json:",omitempty"`
 }
 
 func keySchemaOf(pk KeyAttribute, sk *KeyAttribute) []keySchemaElement {
@@ -75,9 +86,10 @@ func keySchemaOf(pk KeyAttribute, sk *KeyAttribute) []keySchemaElement {
 	return ks
 }
 
-// describe returns the table's description with the given status.
-func (t *table) describe(status string) tableDescription {
-	created := float64(t.createdAt.UnixMilli()) / 1000
+// describe returns the table's description with the given status; now is
+// the service's time.
+func (t *table) describe(status string, now time.Time) tableDescription {
+	created := epochSeconds(t.createdAt)
 	d := tableDescription{
 		TableName:          t.spec.Name,
 		TableStatus:        status,
@@ -92,8 +104,19 @@ func (t *table) describe(status string) tableDescription {
 			ReadCapacityUnits: t.spec.ReadCapacity, WriteCapacityUnits: t.spec.WriteCapacity,
 		},
 	}
+	d.ProvisionedThroughput = t.throughput.describe(t.spec.ReadCapacity, t.spec.WriteCapacity, now)
+	d.DeletionProtectionEnabled = t.deletionProtection
 	if t.spec.BillingMode == PayPerRequest {
 		d.BillingModeSummary.LastUpdateToPayPerRequestDateTime = created
+		if !t.payPerRequestAt.IsZero() {
+			d.BillingModeSummary.LastUpdateToPayPerRequestDateTime = epochSeconds(t.payPerRequestAt)
+		}
+	}
+	if st := t.stream; st != nil {
+		d.LatestStreamArn, d.LatestStreamLabel = st.arn, st.label
+		if st.enabled {
+			d.StreamSpecification = &streamSpecification{StreamEnabled: true, StreamViewType: st.viewType}
+		}
 	}
 	var seen []string
 	for _, k := range t.spec.keyAttributes() {
@@ -113,6 +136,10 @@ func (t *table) describe(status string) tableDescription {
 		desc.IndexStatus = "ACTIVE"
 		desc.ProvisionedThroughput = &throughputDescription{
 			ReadCapacityUnits: t.spec.ReadCapacity, WriteCapacityUnits: t.spec.WriteCapacity,
+		}
+		if t.spec.BillingMode == Provisioned && spec.ReadCapacity != 0 {
+			desc.ProvisionedThroughput.ReadCapacityUnits = spec.ReadCapacity
+			desc.ProvisionedThroughput.WriteCapacityUnits = spec.WriteCapacity
 		}
 		d.GlobalSecondaryIndexes = append(d.GlobalSecondaryIndexes, desc)
 	}
@@ -136,4 +163,48 @@ func (t *table) describeIndex(spec *IndexSpec) indexDescription {
 		}
 	}
 	return desc
+}
+
+func epochSeconds(at time.Time) float64 { return float64(at.UnixMilli()) / 1000 }
+
+// throughputChanges records when a table's provisioned throughput last went
+// up and down, and how many decreases there were on the UTC day of the last.
+type throughputChanges struct {
+	LastIncrease time.Time `json:"lastIncrease,omitzero"`
+	LastDecrease time.Time `json:"lastDecrease,omitzero"`
+	Decreases    int64     `json:"decreases,omitempty"`
+}
+
+// record notes a change from the old capacities to the new ones.
+func (c *throughputChanges) record(oldRead, oldWrite, newRead, newWrite int64, now time.Time) {
+	if newRead > oldRead || newWrite > oldWrite {
+		c.LastIncrease = now
+	}
+	if newRead < oldRead || newWrite < oldWrite {
+		if !sameUTCDay(c.LastDecrease, now) {
+			c.Decreases = 0
+		}
+		c.LastDecrease = now
+		c.Decreases++
+	}
+}
+
+func (c throughputChanges) describe(read, write int64, now time.Time) throughputDescription {
+	d := throughputDescription{ReadCapacityUnits: read, WriteCapacityUnits: write}
+	if !c.LastIncrease.IsZero() {
+		d.LastIncreaseDateTime = epochSeconds(c.LastIncrease)
+	}
+	if !c.LastDecrease.IsZero() {
+		d.LastDecreaseDateTime = epochSeconds(c.LastDecrease)
+		if sameUTCDay(c.LastDecrease, now) {
+			d.NumberOfDecreasesToday = c.Decreases
+		}
+	}
+	return d
+}
+
+func sameUTCDay(a, b time.Time) bool {
+	ay, am, ad := a.UTC().Date()
+	by, bm, bd := b.UTC().Date()
+	return ay == by && am == bm && ad == bd
 }
