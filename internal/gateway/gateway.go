@@ -61,6 +61,12 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	target := r.Header.Get("X-Amz-Target")
 	scope := credentialScopeService(r)
+	if target == "" && scope == "" {
+		if s := g.anonymous(r); s != nil {
+			s.ServeHTTP(w, r)
+			return
+		}
+	}
 	if s := g.resolve(target, scope); s != nil {
 		s.ServeHTTP(w, r)
 		return
@@ -134,4 +140,31 @@ func quote(s string) string {
 		return "none"
 	}
 	return `"` + s + `"`
+}
+
+// AnonymousService is a service with requests that carry neither a target
+// nor a credential scope, such as STS's AssumeRoleWithWebIdentity, which a
+// client sends unsigned.
+type AnonymousService interface {
+	Service
+	// HandlesAnonymous reports whether the unsigned request r is the
+	// service's. It may read the request's form, which stays readable.
+	HandlesAnonymous(r *http.Request) bool
+}
+
+// anonymous finds the service an unsigned request is for, before it falls
+// back to the fallback service.
+func (g *Gateway) anonymous(r *http.Request) Service {
+	for _, s := range g.services {
+		if a, ok := s.(AnonymousService); ok && a.HandlesAnonymous(r) {
+			return s
+		}
+	}
+	return nil
+}
+
+// Add registers more services, after those given to New.
+func (g *Gateway) Add(services ...Service) *Gateway {
+	g.services = append(g.services, services...)
+	return g
 }

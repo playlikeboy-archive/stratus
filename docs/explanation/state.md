@@ -14,6 +14,7 @@ state/
 ├── stepfunctions.json  state machines and executions
 ├── secretsmanager.json secrets, with every version and staging label
 ├── ssm.json            parameters, with every version, label and tag
+├── iam.json            users, groups, roles, policies, access keys, instance profiles
 └── s3/                 object bytes, one file per version or upload part
 ```
 
@@ -45,6 +46,7 @@ rather than served with no bytes.
 | DynamoDB | the items are written in the table's sort order and indexed again on load |
 | S3 | every version and delete marker, uploads in progress with their parts |
 | Step Functions | each execution with the version of the definition it started with, its history, and, if running, the state it is in |
+| IAM | every entity with its ids and access keys; an attachment of a policy that is not kept is dropped. STS's temporary credentials are not kept |
 
 ## Resuming an execution
 

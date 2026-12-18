@@ -39,6 +39,7 @@ func (s *Server) stateFiles() []stateFile {
 		{manifest.ServiceDynamoDB, "dynamodb.json", s.targets.DynamoDB},
 		{manifest.ServiceSecretsManager, "secretsmanager.json", s.targets.SecretsManager},
 		{manifest.ServiceSSM, "ssm.json", s.targets.SSM},
+		{manifest.ServiceIAM, "iam.json", s.targets.IAM},
 		{manifest.ServiceStepFunctions, "stepfunctions.json", s.targets.SFN},
 	}
 }
