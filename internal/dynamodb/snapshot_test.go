@@ -75,3 +75,57 @@ func TestDynamoDBRestoreRefusesAnotherFormat(t *testing.T) {
 		t.Fatal("Restore of format 99 succeeded")
 	}
 }
+
+func TestASnapshotKeepsStreamsTagsAndSettings(t *testing.T) {
+	identity := awsapi.Identity{Account: awsapi.DefaultAccount, Region: awsapi.DefaultRegion}
+	clk := clock.NewFake(time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC))
+	s := New(identity, clk)
+	spec := TableSpec{
+		Name: "orders", PartitionKey: KeyAttribute{Name: "id", Type: "S"}, StreamViewType: StreamNewAndOldImages,
+		DeletionProtection: true, Tags: map[string]string{"team": "core"},
+	}
+	if err := s.CreateTable(spec); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CreateTable(TableSpec{Name: "scratch", PartitionKey: KeyAttribute{Name: "id", Type: "S"},
+		StreamViewType: StreamKeysOnly}); err != nil {
+		t.Fatal(err)
+	}
+	s.mu.Lock()
+	orders := s.tables["orders"]
+	for _, id := range []string{"a", "b"} {
+		write{t: orders, key: attr.Item{"id": attr.Str(id)}, new: attr.Item{"id": attr.Str(id)}}.apply(s)
+	}
+	s.mu.Unlock()
+	arn := s.LatestStreamARN("orders")
+	before, _ := s.StreamRecords(arn, "", 0)
+
+	data, err := s.Snapshot(func(name string) bool { return name == "orders" })
+	if err != nil {
+		t.Fatal(err)
+	}
+	next := New(identity, clk)
+	if err := next.Restore(data, nil); err != nil {
+		t.Fatalf("Restore: %v", err)
+	}
+	got := next.tables["orders"]
+	if got == nil || !got.deletionProtection || got.tags["team"] != "core" || got.stream == nil || got.stream.arn != arn {
+		t.Fatalf("table after Restore: %+v", got)
+	}
+	if len(next.Streams("")) != 1 {
+		t.Errorf("streams after Restore = %+v, want only that of orders", next.Streams(""))
+	}
+	after, err := next.StreamRecords(arn, "", 0)
+	if err != nil || len(after) != 2 || after[1].DynamoDB.SequenceNumber != before[1].DynamoDB.SequenceNumber ||
+		after[1].EventID != before[1].EventID {
+		t.Fatalf("records after Restore = %+v, %v", after, err)
+	}
+	// Sequence numbers go on after the restored ones.
+	next.mu.Lock()
+	write{t: got, key: attr.Item{"id": attr.Str("c")}, new: attr.Item{"id": attr.Str("c")}}.apply(next)
+	next.mu.Unlock()
+	all, _ := next.StreamRecords(arn, after[1].DynamoDB.SequenceNumber, 0)
+	if len(all) != 1 || all[0].DynamoDB.SequenceNumber <= after[1].DynamoDB.SequenceNumber {
+		t.Errorf("a record after Restore = %+v", all)
+	}
+}

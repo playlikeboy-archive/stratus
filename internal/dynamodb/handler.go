@@ -39,6 +39,10 @@ var operations = map[string]operation{
 	"BatchWriteItem":     op((*Service).batchWriteItemOp),
 	"TransactWriteItems": op((*Service).transactWriteItemsOp),
 	"TransactGetItems":   op((*Service).transactGetItemsOp),
+	"UpdateTable":        op((*Service).updateTableOp),
+	"TagResource":        op((*Service).tagResourceOp),
+	"UntagResource":      op((*Service).untagResourceOp),
+	"ListTagsOfResource": op((*Service).listTagsOfResourceOp),
 }
 
 // op adapts a typed operation: it decodes the request body into In. An

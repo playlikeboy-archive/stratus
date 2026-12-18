@@ -41,19 +41,19 @@ all other state in memory.
 | **SQS** | standard and FIFO queues, delays, visibility timeouts, long polling, message attributes, dead-letter queues, message move tasks, batch operations, retention, tags; JSON and query protocols | permissions (`AddPermission`, `RemovePermission`) |
 | **Kinesis** | streams and shards, `PutRecord`/`PutRecords`, every shard iterator type with expiry (a checkpoint of an earlier stream of the name, deleted or from before a restart, is refused as `InvalidArgumentException`), `GetRecords` with `MillisBehindLatest`, retention, tags, server-side encryption settings | enhanced fan-out (`SubscribeToShard`), shard split and merge |
 | **S3** | objects, multipart uploads, versioning, range and conditional requests, all checksum algorithms, `aws-chunked` bodies, presigned URLs, lifecycle expiry, bucket and object tagging, event notifications to queues | ACLs, policies, object lock, replication |
-| **DynamoDB** | tables, items, `Query`/`Scan`, the full expression language, local and global secondary indexes, batches, transactions, TTL | streams, `UpdateTable` |
+| **DynamoDB** | tables, items, `Query`/`Scan`, the full expression language, local and global secondary indexes, batches, transactions, TTL, `UpdateTable` (indexes, billing, streams, deletion protection), tags, DynamoDB Streams with every view type | backups, global tables, Kinesis streaming destinations |
 | **Step Functions** | Amazon States Language with `Pass`, `Task`, `Wait`, `Choice`, `Succeed`, `Fail`, `Retry`/`Catch`, task tokens; the `sqs:sendMessage` integration | `Parallel`, `Map`, `.sync` integrations, JSONata, activities |
 
 An operation that is not emulated answers with an error that names it. Some optional request
-settings are accepted and have no effect: server-side encryption, and DynamoDB stream and tag settings
-on `CreateTable`.
+settings are accepted and have no effect: server-side encryption, and a DynamoDB table class.
 
 Time-driven clean-up runs in the background only when asked to, so tests stay deterministic. SQS
 drops a message past its retention when its queue is next used. DynamoDB TTL deletes expired items
 every `-ttl-interval` (`stratustest.WithTTLInterval`), or once on `POST /_stratus/expire-ttl`
 (`Server.ExpireTTL`); without either, expired items stay, as in LocalStack by default. Like
 DynamoDB it ignores a TTL attribute that is not a number, and one more than five years in the past.
-S3 lifecycle expiry and Kinesis trimming do nothing until a test asks for them through the Go API.
+S3 lifecycle expiry, Kinesis trimming and the 24-hour retention of DynamoDB stream records do nothing
+until a test asks for them through the Go API.
 
 S3 keeps each object's bytes in a file of a directory of its own, created at start under
 `-data-dir` and removed on exit, so large objects do not hold memory; a file goes once no version
@@ -155,6 +155,7 @@ dynamodb:
       partitionKey: {name: customer}            # type S unless given
       sortKey: {name: order_id, type: N}
       ttlAttribute: expires_at
+      stream: NEW_AND_OLD_IMAGES                # KEYS_ONLY, NEW_IMAGE or OLD_IMAGE
       localIndexes:
         - name: by-status
           sortKey: {name: status}
@@ -190,7 +191,7 @@ then applies the manifest over it:
 
 - a resource the manifest adds is created; one it no longer lists stays;
 - a setting that can change in place is taken from the manifest: queue attributes, dead-letter
-  links, bucket versioning, lifecycle and notifications, a table's TTL attribute, a state machine's
+  links, bucket versioning, lifecycle and notifications, a table's TTL attribute and stream, a state machine's
   definition;
 - a change that cannot be made in place, such as a table's keys or indexes, a stream's shard count
   or a state machine's type, stops the start and says which resource to delete;

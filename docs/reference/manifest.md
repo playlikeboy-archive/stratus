@@ -32,7 +32,7 @@ The start fails, naming the key, when the manifest has:
 - a bucket notification to a FIFO queue (S3 delivers only to standard queues);
 - a lifecycle rule without `expirationDays`;
 - a negative shard count;
-- a table without `partitionKey`;
+- a table without `partitionKey`, or with a `stream` that is not a view type;
 - a state machine with both, or neither, of `definition` and `definitionFile`.
 
 The AWS services' own rules apply on top, for example to queue and bucket names, or to an
@@ -122,6 +122,7 @@ s3:
 | `ttlAttribute` | string | none | the attribute holding each item's expiry, in epoch seconds |
 | `localIndexes[]` | index | none | local secondary indexes: `name`, `sortKey`, `projection`, `nonKeyAttributes` |
 | `globalIndexes[]` | index | none | global secondary indexes: also `partitionKey` |
+| `stream` | `KEYS_ONLY`, `NEW_IMAGE`, `OLD_IMAGE` or `NEW_AND_OLD_IMAGES` | none | enables the table's DynamoDB stream with this view type |
 | `persistence` | bool | the service's | see above |
 
 An index's `projection` is `ALL` (the default), `KEYS_ONLY` or `INCLUDE`; `INCLUDE` lists the
@@ -134,6 +135,7 @@ dynamodb:
       partitionKey: {name: customer}
       sortKey: {name: order_id, type: N}
       ttlAttribute: expires_at
+      stream: NEW_AND_OLD_IMAGES
       localIndexes:
         - name: by-status
           sortKey: {name: status}
@@ -141,7 +143,9 @@ dynamodb:
           nonKeyAttributes: [total]
 ```
 
-Tables are created `PAY_PER_REQUEST` and `ACTIVE` at once.
+Tables are created `PAY_PER_REQUEST` and `ACTIVE` at once. Over saved data, a table keeps its
+stream while `stream` names the same view type; a different one, or none, disables it, and a new
+stream is enabled when one is named.
 
 ## `stepFunctions.stateMachines[]`
 

@@ -11,6 +11,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	sdk "github.com/aws/aws-sdk-go-v2/service/dynamodb"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
+	streamsdk "github.com/aws/aws-sdk-go-v2/service/dynamodbstreams"
 	"github.com/aws/smithy-go"
 
 	"github.com/stratus-emulator/stratus/internal/awsapi"
@@ -27,23 +28,32 @@ type harness struct {
 	clock  *clock.Fake
 	url    string
 	client *sdk.Client
+	// streams is a DynamoDB Streams client on the same endpoint.
+	streams *streamsdk.Client
 }
 
 func start(t *testing.T) *harness {
 	t.Helper()
 	clk := clock.NewFake(testStart)
 	svc := New(awsapi.Identity{Account: awsapi.DefaultAccount, Region: awsapi.DefaultRegion}, clk)
-	srv := httptest.NewServer(gateway.New(svc))
+	srv := httptest.NewServer(gateway.New(svc, svc.StreamsAPI()))
 	t.Cleanup(srv.Close)
+	creds := aws.CredentialsProviderFunc(func(context.Context) (aws.Credentials, error) {
+		return aws.Credentials{AccessKeyID: "test", SecretAccessKey: "test"}, nil
+	})
 	client := sdk.New(sdk.Options{
 		Region:           awsapi.DefaultRegion,
 		BaseEndpoint:     aws.String(srv.URL),
 		RetryMaxAttempts: 1,
-		Credentials: aws.CredentialsProviderFunc(func(context.Context) (aws.Credentials, error) {
-			return aws.Credentials{AccessKeyID: "test", SecretAccessKey: "test"}, nil
-		}),
+		Credentials:      creds,
 	})
-	return &harness{svc: svc, clock: clk, url: srv.URL, client: client}
+	streams := streamsdk.New(streamsdk.Options{
+		Region:           awsapi.DefaultRegion,
+		BaseEndpoint:     aws.String(srv.URL),
+		RetryMaxAttempts: 1,
+		Credentials:      creds,
+	})
+	return &harness{svc: svc, clock: clk, url: srv.URL, client: client, streams: streams}
 }
 
 // ordersSpec is the table most tests use: customer/order keys, a local index

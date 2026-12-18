@@ -96,6 +96,7 @@ func New(cfg Config) (*Server, error) {
 		stateDir:    cfg.StateDir,
 		persistence: cfg.Manifest.PersistenceFor(cfg.StateDir != ""),
 	}
+	s.gateway.Register(tables.StreamsAPI())
 	s.control.HandleFunc("GET /_stratus/ready", s.handleReady)
 	s.control.HandleFunc("POST /_stratus/reset", s.handleReset)
 	s.control.HandleFunc("POST /_stratus/save", s.handleSave)

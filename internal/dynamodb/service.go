@@ -1,6 +1,7 @@
 // Package dynamodb emulates Amazon DynamoDB over the awsJson1.0 protocol:
 // tables with local and global secondary indexes, the item operations with
-// the full expression language, batches, transactions and TTL.
+// the full expression language, batches, transactions and TTL, and, through
+// StreamsAPI, DynamoDB Streams.
 //
 // Every operation, and every transaction as a whole, runs under one lock, so
 // each is atomic. Tables are ACTIVE as soon as they are created and are never
@@ -23,20 +24,28 @@ type Service struct {
 
 	mu     sync.Mutex
 	tables map[string]*table
+	// streams are the tables' streams by ARN, those of deleted tables and
+	// disabled ones included; seq is the latest sequence number given.
+	streams map[string]*stream
+	seq     uint64
 }
 
 func New(identity awsapi.Identity, c clock.Clock) *Service {
-	return &Service{identity: identity, clock: c, tables: map[string]*table{}}
+	return &Service{identity: identity, clock: c, tables: map[string]*table{}, streams: map[string]*stream{}}
 }
 
 func (s *Service) Name() string         { return "dynamodb" }
 func (s *Service) TargetPrefix() string { return targetPrefix }
 
-// Reset drops every table.
+// Reset drops every table and stream.
 func (s *Service) Reset() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.tables = map[string]*table{}
+	for _, st := range s.streams {
+		st.wake()
+	}
+	s.streams = map[string]*stream{}
 }
 
 // CreateTable creates a table, ACTIVE at once. It fails with a
@@ -59,6 +68,9 @@ func (s *Service) createTable(spec TableSpec) (*table, error) {
 	}
 	t := newTable(norm, s.identity.ARN("dynamodb", "table/"+norm.Name), awsapi.NewID(), s.clock.Now())
 	s.tables[norm.Name] = t
+	if norm.StreamViewType != "" {
+		s.enableStream(t, norm.StreamViewType)
+	}
 	return t, nil
 }
 
@@ -87,7 +99,8 @@ func (s *Service) tableNames() []string {
 // ExpireTTL deletes the items whose TTL attribute is in the past by the
 // service's clock and returns how many it deleted. DynamoDB does this in the
 // background; the emulator does it only when asked, so tests stay
-// deterministic. Like DynamoDB it ignores a TTL attribute that is not a
+// deterministic. A deletion writes a REMOVE record, by DynamoDB's service
+// identity, to the table's stream. Like DynamoDB it ignores a TTL attribute that is not a
 // number, and one more than five years in the past.
 func (s *Service) ExpireTTL() int {
 	s.mu.Lock()
@@ -107,6 +120,7 @@ func (s *Service) ExpireTTL() int {
 			}
 			if n := v.Number(); n.Cmp(cutoff) < 0 && n.Cmp(oldest) >= 0 {
 				t.remove(t.keyOf(item))
+				s.emit(t, item, nil, ttlIdentity)
 				deleted++
 			}
 		}

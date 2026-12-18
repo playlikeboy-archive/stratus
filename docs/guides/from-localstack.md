@@ -34,6 +34,7 @@ from a [manifest](../reference/manifest.md) and is ready only once they all exis
 | `put-bucket-notification-configuration` to a queue | `notifications: [{queue: uploads, prefix: …, suffix: …}]` |
 | `dynamodb create-table` + `update-time-to-live` | `partitionKey`, `sortKey`, `ttlAttribute` |
 | `--local-secondary-indexes` | `localIndexes` with `projection` and `nonKeyAttributes` |
+| `--stream-specification StreamEnabled=true,StreamViewType=…` | `stream: NEW_AND_OLD_IMAGES` |
 | `stepfunctions create-state-machine --definition "$(sed …)"` | `definitionFile` + `substitutions` |
 
 Objects (`awslocal s3 cp`) are data, not resources. Put them with a one-shot `curl` container,

@@ -13,13 +13,16 @@ type indexWire struct {
 }
 
 type createTableInput struct {
-	TableName              string
-	KeySchema              []keySchemaElement
-	AttributeDefinitions   []attributeDefinition
-	LocalSecondaryIndexes  []indexWire
-	GlobalSecondaryIndexes []indexWire
-	BillingMode            string
-	ProvisionedThroughput  *throughputWire
+	TableName                 string
+	KeySchema                 []keySchemaElement
+	AttributeDefinitions      []attributeDefinition
+	LocalSecondaryIndexes     []indexWire
+	GlobalSecondaryIndexes    []indexWire
+	BillingMode               string
+	ProvisionedThroughput     *throughputWire
+	StreamSpecification       *streamSpecificationInput
+	DeletionProtectionEnabled bool
+	Tags                      []tag
 }
 
 type tableOutput struct {
@@ -37,7 +40,7 @@ func (s *Service) createTableOp(in createTableInput) (any, error) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return tableOutput{t.describe("ACTIVE")}, nil
+	return tableOutput{t.describe("ACTIVE", s.clock.Now())}, nil
 }
 
 // spec turns the wire form, key schemas referring to attribute definitions,
@@ -51,7 +54,21 @@ func (in createTableInput) spec() (TableSpec, error) {
 		defs[d.AttributeName] = d.AttributeType
 	}
 	r := keyResolver{defs: defs, used: map[string]bool{}}
-	spec := TableSpec{Name: in.TableName, BillingMode: in.BillingMode}
+	spec := TableSpec{Name: in.TableName, BillingMode: in.BillingMode, DeletionProtection: in.DeletionProtectionEnabled}
+	if in.StreamSpecification != nil {
+		viewType, err := in.StreamSpecification.viewType()
+		if err != nil {
+			return spec, err
+		}
+		spec.StreamViewType = viewType
+	}
+	if in.Tags != nil {
+		tags, err := tagMap(in.Tags)
+		if err != nil {
+			return spec, err
+		}
+		spec.Tags = tags
+	}
 	if err := r.resolve(in.KeySchema, &spec.PartitionKey, &spec.SortKey); err != nil {
 		return spec, err
 	}
@@ -65,6 +82,10 @@ func (in createTableInput) spec() (TableSpec, error) {
 			}}
 			if err := r.resolve(w.KeySchema, &ix.PartitionKey, &ix.SortKey); err != nil {
 				return spec, err
+			}
+			if w.ProvisionedThroughput != nil {
+				ix.ReadCapacity = w.ProvisionedThroughput.ReadCapacityUnits
+				ix.WriteCapacity = w.ProvisionedThroughput.WriteCapacityUnits
 			}
 			*list.into = append(*list.into, ix)
 		}
@@ -155,8 +176,17 @@ func (s *Service) deleteTableOp(in tableNameInput) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	if t.deletionProtection {
+		return nil, errValidation("Resource cannot be deleted as it is currently protected against deletion. " +
+			"Disable deletion protection first.")
+	}
+	now := s.clock.Now()
+	d := t.describe("DELETING", now)
 	delete(s.tables, in.TableName)
-	return tableOutput{t.describe("DELETING")}, nil
+	if t.stream != nil {
+		t.stream.disable(now)
+	}
+	return tableOutput{d}, nil
 }
 
 func (s *Service) describeTableOp(in tableNameInput) (any, error) {
@@ -166,7 +196,7 @@ func (s *Service) describeTableOp(in tableNameInput) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return map[string]tableDescription{"Table": t.describe("ACTIVE")}, nil
+	return map[string]tableDescription{"Table": t.describe("ACTIVE", s.clock.Now())}, nil
 }
 
 type listTablesInput struct {

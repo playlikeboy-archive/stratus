@@ -1,6 +1,7 @@
 package dynamodb
 
 import (
+	"maps"
 	"regexp"
 	"slices"
 )
@@ -49,6 +50,14 @@ type TableSpec struct {
 	BillingMode   string
 	ReadCapacity  int64
 	WriteCapacity int64
+	// StreamViewType enables the table's stream with this view type:
+	// StreamKeysOnly, StreamNewImage, StreamOldImage or StreamNewAndOldImages;
+	// empty leaves the stream disabled.
+	StreamViewType string `json:",omitempty"`
+	// DeletionProtection refuses DeleteTable until it is disabled.
+	DeletionProtection bool `json:",omitempty"`
+	// Tags are the table's tags at its creation.
+	Tags map[string]string `json:",omitempty"`
 }
 
 // KeyAttribute is a key attribute: its name and its type, TypeString,
@@ -64,6 +73,10 @@ type IndexSpec struct {
 	PartitionKey KeyAttribute
 	SortKey      *KeyAttribute
 	Projection   Projection
+	// ReadCapacity and WriteCapacity are a global index's provisioned
+	// throughput on a PROVISIONED table; zero takes the table's.
+	ReadCapacity  int64 `json:",omitempty"`
+	WriteCapacity int64 `json:",omitempty"`
 }
 
 // Projection is the set of attributes an index holds besides the keys.
@@ -87,6 +100,13 @@ func (spec TableSpec) normalised() (TableSpec, error) {
 	if err := out.normaliseBilling(); err != nil {
 		return out, err
 	}
+	if err := checkStreamViewType(out.StreamViewType); err != nil {
+		return out, err
+	}
+	if err := checkTags(out.Tags); err != nil {
+		return out, err
+	}
+	out.Tags = maps.Clone(spec.Tags)
 	out.SortKey = cloneKey(spec.SortKey)
 	out.LocalIndexes = cloneIndexes(spec.LocalIndexes)
 	out.GlobalIndexes = cloneIndexes(spec.GlobalIndexes)
@@ -101,6 +121,10 @@ func (spec TableSpec) normalised() (TableSpec, error) {
 			"exceeds per-table limit of %d", maxGlobalIndexes)
 	}
 	for _, g := range out.GlobalIndexes {
+		if out.BillingMode == PayPerRequest && (g.ReadCapacity != 0 || g.WriteCapacity != 0) {
+			return out, errValidation("One or more parameter values were invalid: ProvisionedThroughput should "+
+				"not be specified for index: %s when BillingMode is PAY_PER_REQUEST", g.Name)
+		}
 		if g.PartitionKey.Name == "" {
 			return out, errValidation("One or more parameter values were invalid: Index KeySchema of the "+
 				"global secondary index %s has no hash key", g.Name)

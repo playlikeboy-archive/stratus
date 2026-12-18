@@ -94,7 +94,7 @@ func (s *Service) transactWriteItemsOp(in transactWriteItemsInput) (any, error) 
 		return nil, errTransactionCanceled(reasons)
 	}
 	for _, w := range writes {
-		w.apply()
+		w.apply(s)
 	}
 	return transactWriteItemsOutput{ConsumedCapacity: ct.list(capMode)}, nil
 }

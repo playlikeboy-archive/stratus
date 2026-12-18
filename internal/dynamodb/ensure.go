@@ -12,7 +12,9 @@ var ErrSpecMismatch = errors.New("the table has other keys or indexes")
 
 // EnsureTable creates the table, or, when one of that name exists, as after
 // a restore, checks that it has the spec's keys and indexes and gives it the
-// spec's TTL attribute. Its items stay.
+// spec's TTL attribute and stream. Its items stay, and so does its stream
+// when the spec's view type is that of its enabled stream; otherwise the
+// stream is disabled, and a new one enabled when the spec asks for one.
 func (s *Service) EnsureTable(spec TableSpec) error {
 	norm, err := spec.normalised()
 	if err != nil {
@@ -26,6 +28,7 @@ func (s *Service) EnsureTable(spec TableSpec) error {
 			return fmt.Errorf("%w than the manifest declares", ErrSpecMismatch)
 		}
 		t.ttl = norm.TTLAttribute
+		s.ensureStream(t, norm.StreamViewType)
 		return nil
 	}
 	s.mu.Unlock()
@@ -36,7 +39,27 @@ func (s *Service) EnsureTable(spec TableSpec) error {
 // indexes.
 func shape(spec TableSpec) TableSpec {
 	spec.TTLAttribute, spec.BillingMode, spec.ReadCapacity, spec.WriteCapacity = "", "", 0, 0
+	spec.StreamViewType, spec.DeletionProtection, spec.Tags = "", false, nil
+	spec.GlobalIndexes = cloneIndexes(spec.GlobalIndexes)
+	for i := range spec.GlobalIndexes {
+		spec.GlobalIndexes[i].ReadCapacity, spec.GlobalIndexes[i].WriteCapacity = 0, 0
+	}
 	return spec
+}
+
+// ensureStream gives t an enabled stream of viewType, or none when it is
+// empty; the caller holds the lock.
+func (s *Service) ensureStream(t *table, viewType string) {
+	enabled := t.stream != nil && t.stream.enabled
+	if enabled && t.stream.viewType == viewType {
+		return
+	}
+	if enabled {
+		t.stream.disable(s.clock.Now())
+	}
+	if viewType != "" {
+		s.enableStream(t, viewType)
+	}
 }
 
 // HasTable reports whether the table exists.
