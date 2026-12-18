@@ -69,6 +69,11 @@ var uiTemplates = template.Must(template.New("").Funcs(template.FuncMap{
 	"parameterTypes": func() []choice { return parameterTypes },
 	"paramValue":     paramValue,
 	"seconds":        func(n int) string { return humanDuration(time.Duration(n) * time.Second) },
+	"defaultTrust":   func() string { return defaultTrust },
+	"defaultPolicy":  func() string { return defaultPolicy },
+	"iamLink": func(kind, name string) string {
+		return "/_stratus/ui/" + iamPrefixes[kind] + "/" + url.PathEscape(name)
+	},
 }).ParseFS(uiFiles, "ui/fields.html", "ui/page.html", "ui/resources.html", "ui/detail.html", "ui/services.html"))
 
 func (s *Server) registerUI() {
@@ -88,6 +93,7 @@ func (s *Server) registerUI() {
 	s.registerUILambda()
 	s.registerUIEvents()
 	s.registerUISecrets()
+	s.registerUIIAM()
 	s.control.HandleFunc("POST /_stratus/ui/reset", s.uiAction(func(*http.Request) (string, error) {
 		if err := s.Reset(); err != nil {
 			return "", err
@@ -173,6 +179,7 @@ var resourceTypes = []choice{
 	{"table", "DynamoDB table"}, {"machine", "Step Functions state machine"}, {"topic", "SNS topic"}, {"function", "Lambda function"},
 	{"bus", "EventBridge event bus"}, {"schedule", "EventBridge Scheduler schedule"}, {"schedule-group", "EventBridge Scheduler schedule group"},
 	{"secret", "Secrets Manager secret"}, {"parameter", "SSM parameter"},
+	{"role", "IAM role"}, {"user", "IAM user"}, {"group", "IAM group"}, {"policy", "IAM managed policy"},
 }
 
 // filterScopes are what an SNS filter policy can read.
@@ -198,28 +205,29 @@ var uiServices = []choice{
 	{"sqs", "SQS"}, {"sns", "SNS"}, {"events", "EventBridge"}, {"scheduler", "Scheduler"},
 	{"kinesis", "Kinesis"}, {"dynamodb", "DynamoDB"}, {"s3", "S3"},
 	{"lambda", "Lambda"}, {"states", "Step Functions"},
-	{"secretsmanager", "Secrets Manager"}, {"ssm", "SSM"},
+	{"secretsmanager", "Secrets Manager"}, {"ssm", "SSM"}, {"iam", "IAM"},
 }
 
 // overview is everything the UI shows.
 type overview struct {
-	Kind      string // the kind chosen in the create panel
-	Notice    string
-	Region    string
-	Account   string
-	Services  []string
-	At        string
-	Queues    []queueSummary
-	Streams   []kinesis.StreamSummary
-	Buckets   []s3.BucketSummary
-	Tables    []dynamodb.TableSummary
-	Machines  []sfn.MachineSummary
-	Topics    []topicSummary
-	Functions []functionSummary
-	Buses     []busSummary
-	Groups    []groupSummary
-	Secrets   []secretSummary
-	Paths     []pathSummary
+	Kind       string // the kind chosen in the create panel
+	Notice     string
+	Region     string
+	Account    string
+	Services   []string
+	At         string
+	Queues     []queueSummary
+	Streams    []kinesis.StreamSummary
+	Buckets    []s3.BucketSummary
+	Tables     []dynamodb.TableSummary
+	Machines   []sfn.MachineSummary
+	Topics     []topicSummary
+	Functions  []functionSummary
+	Buses      []busSummary
+	Groups     []groupSummary
+	Secrets    []secretSummary
+	Paths      []pathSummary
+	Identities []iamSummary
 	// For the create form of a schedule only: its groups and targets.
 	GroupNames    []string
 	CreateTargets []choice
@@ -234,22 +242,23 @@ type queueSummary struct {
 func (s *Server) overview(notice string) overview {
 	t := s.targets
 	return overview{
-		Notice:    notice,
-		Region:    s.identity.Region,
-		Account:   s.identity.Account,
-		Services:  s.gateway.Services(),
-		At:        time.Now().Format("15:04:05"),
-		Queues:    s.queueSummaries(),
-		Streams:   t.Kinesis.Streams(),
-		Buckets:   t.S3.Buckets(),
-		Tables:    t.DynamoDB.Tables(),
-		Machines:  t.SFN.StateMachines(),
-		Topics:    s.topicSummaries(),
-		Functions: s.functionSummaries(),
-		Buses:     s.busSummaries(),
-		Groups:    s.groupSummaries(),
-		Secrets:   s.secretSummaries(),
-		Paths:     s.pathSummaries(),
+		Notice:     notice,
+		Region:     s.identity.Region,
+		Account:    s.identity.Account,
+		Services:   s.gateway.Services(),
+		At:         time.Now().Format("15:04:05"),
+		Queues:     s.queueSummaries(),
+		Streams:    t.Kinesis.Streams(),
+		Buckets:    t.S3.Buckets(),
+		Tables:     t.DynamoDB.Tables(),
+		Machines:   t.SFN.StateMachines(),
+		Topics:     s.topicSummaries(),
+		Functions:  s.functionSummaries(),
+		Buses:      s.busSummaries(),
+		Groups:     s.groupSummaries(),
+		Secrets:    s.secretSummaries(),
+		Paths:      s.pathSummaries(),
+		Identities: s.iamSummaries(),
 	}
 }
 

@@ -106,7 +106,7 @@
 </div>{{else}}<div class="none">No secrets.</div>{{end}}
 </section>
 <section class="service" data-service="ssm">
-<h2>Parameters <small>SSM · {{len .Paths}} paths</small></h2>
+<h2>Parameters <small>SSM · {{len .Paths}}</small></h2>
 {{if .Paths}}<div class="grid">{{range .Paths}}
   <div class="card">
     <a class="name card-link" href="/_stratus/ui/ssm/{{pathEscape .Path}}" title="{{.Path}}">{{.Path}}</a>
@@ -114,4 +114,14 @@
     <div class="stats"><span><b>{{.Secure}}</b> secure</span><span>changed <b>{{time .Changed}}</b></span></div>
   </div>{{end}}
 </div>{{else}}<div class="none">No parameters.</div>{{end}}
+</section>
+<section class="service" data-service="iam">
+<h2>Identities <small>IAM · {{len .Identities}}</small></h2>
+{{if .Identities}}<div class="grid">{{range .Identities}}
+  <div class="card">
+    <a class="name card-link" href="{{.Link}}" title="{{.Name}}">{{.Name}}</a>
+    <div class="big">{{.Policies}}<small>{{if eq .Kind "policy"}}attachments{{else}}policies{{end}}</small></div>
+    <div class="stats"><span class="badge">{{if eq .Kind "policy"}}managed policy{{else}}{{.Kind}}{{end}}</span><span>{{.Detail}}</span></div>
+  </div>{{end}}
+</div>{{else}}<div class="none">No roles, users, groups or policies.</div>{{end}}
 </section>

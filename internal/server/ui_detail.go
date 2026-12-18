@@ -49,6 +49,8 @@ type detailPage struct {
 	Group    *groupInfo
 	Secret   *secretInfo
 	Path     *pathInfo
+	Entity   *entityInfo
+	Policy   *policyInfo
 	Shards   []string // a stream's shard ids, for the shard filter
 	Indexes  []string // a table's index names, for the index filter
 	Messages []sqs.PeekedMessage

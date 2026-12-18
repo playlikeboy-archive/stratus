@@ -5,6 +5,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -273,6 +275,11 @@ var servicePosts = []string{
 	"/_stratus/ui/secretsmanager/db%2Fpassword/reveal", "/_stratus/ui/secretsmanager/db%2Fpassword/delete-resource",
 	"/_stratus/ui/create/parameter", "/_stratus/ui/ssm/%2Fapp/put", "/_stratus/ui/ssm/%2Fapp/delete",
 	"/_stratus/ui/ssm/%2Fapp/reveal", "/_stratus/ui/ssm/%2Fapp/delete-resource",
+	"/_stratus/ui/create/role", "/_stratus/ui/create/user", "/_stratus/ui/create/group", "/_stratus/ui/create/policy",
+	"/_stratus/ui/iam/role/worker/attach", "/_stratus/ui/iam/role/worker/detach", "/_stratus/ui/iam/role/worker/delete-resource",
+	"/_stratus/ui/iam/user/ci/attach", "/_stratus/ui/iam/user/ci/detach", "/_stratus/ui/iam/user/ci/delete-resource",
+	"/_stratus/ui/iam/group/devs/attach", "/_stratus/ui/iam/group/devs/detach", "/_stratus/ui/iam/group/devs/delete-resource",
+	"/_stratus/ui/iam/policy/read-orders/put-version", "/_stratus/ui/iam/policy/read-orders/delete-resource",
 }
 
 // Names and values a user chose are shown as text, never as markup.
@@ -292,6 +299,113 @@ func TestUIServicesEscapeHostileContent(t *testing.T) {
 	if _, page := get(t, base+"/_stratus/ui/lambda/x"); strings.Contains(page, hostile) {
 		t.Errorf("the function page does not escape its endpoint")
 	}
+	op(t, base, "/_stratus/ui/create/role", map[string][]string{"name": {"r"}, "description": {hostile},
+		"trust": {`{"Version": "2012-10-17", "Statement": [{"Sid": "` + hostile + `", "Effect": "Allow", "Principal": {"Service": "x"}, "Action": "sts:AssumeRole"}]}`}})
+	if _, page := get(t, base+"/_stratus/ui/iam/role/r"); strings.Contains(page, hostile) || !strings.Contains(page, "&lt;img") {
+		t.Errorf("the role page does not escape its description and trust policy")
+	}
+}
+
+func TestUIIAMPages(t *testing.T) {
+	srv, base := newServicesServer(t)
+	keys, err := srv.callQuery("localhost", "iam", "CreateAccessKey", url.Values{"UserName": {"ci"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	secret := regexp.MustCompile(`<SecretAccessKey>([^<]+)</SecretAccessKey>`).FindStringSubmatch(string(keys))[1]
+
+	_, overview := get(t, base+"/_stratus/ui")
+	mustContain(t, "the overview", overview, `href="/_stratus/ui/iam/role/worker"`, `href="/_stratus/ui/iam/user/ci"`,
+		`href="/_stratus/ui/iam/group/devs"`, `href="/_stratus/ui/iam/policy/read-orders"`, "IAM role", "IAM managed policy")
+
+	code, page := get(t, base+"/_stratus/ui/iam/role/worker")
+	if code != http.StatusOK {
+		t.Fatalf("the role page = %d", code)
+	}
+	mustContain(t, "the role page", page, "Trust policy", `&#34;Service&#34;: &#34;lambda.amazonaws.com&#34;`,
+		`href="/_stratus/ui/iam/policy/read-orders"`, "inline-logs", `&#34;Action&#34;: &#34;logs:*&#34;`, "Attach a managed policy", "Delete worker")
+	_, page = get(t, base+"/_stratus/ui/iam/user/ci")
+	mustContain(t, "the user page", page, `href="/_stratus/ui/iam/group/devs"`, "Access keys", "Active")
+	if strings.Contains(page, secret) {
+		t.Error("the user page shows an access key's secret")
+	}
+	_, page = get(t, base+"/_stratus/ui/iam/group/devs")
+	mustContain(t, "the group page", page, `href="/_stratus/ui/iam/user/ci"`)
+	_, page = get(t, base+"/_stratus/ui/iam/policy/read-orders")
+	mustContain(t, "the policy page", page, `role <a href="/_stratus/ui/iam/role/worker">worker</a>`, `&#34;dynamodb:GetItem&#34;`, "default")
+	if code, _ := get(t, base+"/_stratus/ui/iam/role/nobody"); code != http.StatusNotFound {
+		t.Errorf("a missing role's page = %d", code)
+	}
+
+	// The filter keeps the policies whose name matches.
+	if body := pollBody(t, base+"/_stratus/ui/iam/role/worker?q=inline"); strings.Contains(body, `href="/_stratus/ui/iam/policy/read-orders"`) || !strings.Contains(body, "inline-logs") {
+		t.Errorf("the filtered role page: %.400s", body)
+	}
+
+	// Attach and detach, a customer policy and an AWS managed one.
+	arn := "arn:aws:iam::" + srv.identity.Account + ":policy/read-orders"
+	body := op(t, base, "/_stratus/ui/iam/group/devs/attach", map[string][]string{"arn": {arn}})
+	if !strings.Contains(body, "Attached read-orders.") || !strings.Contains(body, `href="/_stratus/ui/iam/policy/read-orders"`) {
+		t.Fatalf("attach: %.400s", body)
+	}
+	body = op(t, base, "/_stratus/ui/iam/user/ci/attach", map[string][]string{"other": {"arn:aws:iam::aws:policy/ReadOnlyAccess"}})
+	if !strings.Contains(body, "Attached ReadOnlyAccess.") || !strings.Contains(body, "AWS managed") {
+		t.Fatalf("attach an AWS managed policy: %.400s", body)
+	}
+	if body := op(t, base, "/_stratus/ui/iam/user/ci/attach", nil); !strings.Contains(body, "Failed: choose a policy") {
+		t.Errorf("attach nothing: %.200s", body)
+	}
+	body = op(t, base, "/_stratus/ui/iam/group/devs/detach", map[string][]string{"arn": {arn}})
+	if !strings.Contains(body, "Detached read-orders.") || strings.Contains(body, `href="/_stratus/ui/iam/policy/read-orders"`) {
+		t.Fatalf("detach: %.400s", body)
+	}
+
+	// A new version of the policy becomes its default.
+	body = op(t, base, "/_stratus/ui/iam/policy/read-orders/put-version", map[string][]string{"document": {`{"Version": "2012-10-17", "Statement": [{"Effect": "Allow", "Action": "dynamodb:Query", "Resource": "*"}]}`}})
+	if !strings.Contains(body, "Stored version v2 as the default.") || !strings.Contains(body, "dynamodb:Query") {
+		t.Fatalf("put version: %.400s", body)
+	}
+	if body := op(t, base, "/_stratus/ui/iam/policy/read-orders/put-version", map[string][]string{"document": {"not json"}}); !strings.Contains(body, "Failed:") {
+		t.Errorf("a malformed document should fail: %.200s", body)
+	}
+
+	// Deletes clear what IAM wants gone first.
+	for _, target := range []string{"iam/policy/read-orders", "iam/role/worker", "iam/user/ci", "iam/group/devs"} {
+		code, redirect, _ := uiPostHeaders(t, base+"/_stratus/ui/"+target+"/delete-resource", nil, "HX-Redirect")
+		if code != http.StatusOK || redirect != "/_stratus/ui" {
+			t.Fatalf("delete %s = %d, %q", target, code, redirect)
+		}
+		if code, _ := get(t, base+"/_stratus/ui/"+target); code != http.StatusNotFound {
+			t.Errorf("the deleted %s's page = %d", target, code)
+		}
+	}
+}
+
+func TestUICreatesIdentities(t *testing.T) {
+	_, base := newServicesServer(t)
+	for _, c := range []struct {
+		kind string
+		form map[string][]string
+		want string
+	}{
+		{"role", map[string][]string{"name": {"deployer"}, "trust": {defaultTrust}, "description": {"Deploys"}}, "Created role deployer."},
+		{"user", map[string][]string{"name": {"alice"}}, "Created user alice."},
+		{"group", map[string][]string{"name": {"admins"}}, "Created group admins."},
+		{"policy", map[string][]string{"name": {"send"}, "document": {defaultPolicy}}, "Created policy send."},
+	} {
+		body := op(t, base, "/_stratus/ui/create/"+c.kind, c.form)
+		if !strings.Contains(body, c.want) {
+			t.Errorf("create %s: %.300s", c.kind, body)
+		}
+		if code, _ := get(t, base+"/_stratus/ui/iam/"+c.kind+"/"+c.form["name"][0]); code != http.StatusOK {
+			t.Errorf("the new %s's page = %d", c.kind, code)
+		}
+	}
+	if body := op(t, base, "/_stratus/ui/create/role", map[string][]string{"name": {"bad"}, "trust": {"nope"}}); !strings.Contains(body, "Failed:") {
+		t.Errorf("a malformed trust policy should fail: %.200s", body)
+	}
+	_, page := get(t, base+"/_stratus/ui/create-form?type=role")
+	mustContain(t, "the role form", page, "lambda.amazonaws.com", `name="trust"`)
 }
 
 func TestUIFunctionPageAndOperations(t *testing.T) {

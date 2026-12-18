@@ -103,4 +103,20 @@
   {{template "field" (field "value" "Value" "rows=2" "required")}}
   {{template "field" (field "description" "Description" "placeholder=Optional")}}
   <button>Create parameter</button></form>{{end}}
+{{if eq .Kind "role"}}<form class="op" hx-post="/_stratus/ui/create/role" hx-target="#resources" hx-swap="innerHTML">
+  {{template "field" (field "name" "Name" "required" "placeholder=order-worker")}}
+  {{template "field" (field "trust" "Trust policy" "rows=5" "required" "hint=Who may assume the role. stratus stores policies; it never enforces them." | val defaultTrust)}}
+  {{template "field" (field "description" "Description" "placeholder=Optional")}}
+  <button>Create role</button></form>{{end}}
+{{if eq .Kind "user"}}<form class="op" hx-post="/_stratus/ui/create/user" hx-target="#resources" hx-swap="innerHTML">
+  {{template "field" (field "name" "Name" "required" "placeholder=ci")}}
+  <button>Create user</button></form>{{end}}
+{{if eq .Kind "group"}}<form class="op" hx-post="/_stratus/ui/create/group" hx-target="#resources" hx-swap="innerHTML">
+  {{template "field" (field "name" "Name" "required" "placeholder=developers")}}
+  <button>Create group</button></form>{{end}}
+{{if eq .Kind "policy"}}<form class="op" hx-post="/_stratus/ui/create/policy" hx-target="#resources" hx-swap="innerHTML">
+  {{template "field" (field "name" "Name" "required" "placeholder=send-orders")}}
+  {{template "field" (field "document" "Policy document" "rows=5" "required" | val defaultPolicy)}}
+  {{template "field" (field "description" "Description" "placeholder=Optional")}}
+  <button>Create policy</button></form>{{end}}
 {{end}}

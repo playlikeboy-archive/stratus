@@ -318,3 +318,63 @@
         <td class="doc">{{template "parameter-value" (paramValue $.Self $name .Version .Type .Value)}}</td></tr>{{end}}</table></div></details>
   </div>{{else}}<div class="none">No parameter matches.</div>{{end}}
 </div>{{end}}{{end}}
+
+{{/* ---------- IAM roles, users and groups ---------- */}}
+{{define "info-entity"}}{{with .Entity}}
+  <dl><div><dt>ARN</dt><dd>{{.ARN}}</dd></div><div><dt>Path</dt><dd><code>{{.Path}}</code></dd></div>
+  <div><dt>Id</dt><dd><code>{{.ID}}</code></dd></div><div><dt>Created</dt><dd>{{time .Created}}</dd></div>
+  {{if eq .Kind "role"}}<div><dt>Description</dt><dd>{{if .Description}}{{.Description}}{{else}}None{{end}}</dd></div>
+  <div><dt>Maximum session</dt><dd>{{seconds .MaxSession}}</dd></div>{{end}}
+  {{if ne .Kind "group"}}<div><dt>Permissions boundary</dt><dd>{{if .Boundary}}<code>{{.Boundary}}</code>{{else}}None{{end}}</dd></div>
+  <div><dt>Tags</dt><dd>{{template "tags" .Tags}}</dd></div>{{end}}
+  {{if eq .Kind "user"}}<div><dt>Groups</dt><dd>{{range $i, $n := .Groups}}{{if $i}}, {{end}}<a href="{{iamLink "group" $n}}">{{$n}}</a>{{else}}None{{end}}</dd></div>
+  <div><dt>Access keys</dt><dd>{{range .AccessKeys}}<div><code>{{.ID}}</code> · {{.Status}} · {{time .Created}}</div>{{else}}None{{end}}</dd></div>{{end}}
+  {{if eq .Kind "group"}}<div><dt>Members</dt><dd>{{range $i, $n := .Members}}{{if $i}}, {{end}}<a href="{{iamLink "user" $n}}">{{$n}}</a>{{else}}None{{end}}</dd></div>{{end}}</dl>
+  {{if eq .Kind "role"}}<details class="dropdown panel" open><summary>Trust policy</summary><pre>{{jsonText .Trust}}</pre></details>{{end}}
+{{end}}{{end}}
+
+{{define "filters-entity"}}{{template "field" (field "q" "Policy name contains" | val .F.Q)}}{{end}}
+
+{{define "ops-entity"}}{{with .Entity}}
+  <form class="op" hx-post="{{$.Self}}/attach" hx-target="#detail" hx-swap="innerHTML" hx-include="#filters">
+    <h3>Attach a managed policy</h3><p>stratus stores the policies of an identity; it never enforces them.</p>
+    {{template "field" (field "arn" "Customer managed policy" | choose (opt "None" .Policies))}}
+    {{template "field" (field "other" "Or an AWS managed policy" "placeholder=arn:aws:iam::aws:policy/ReadOnlyAccess")}}
+    <button>Attach</button></form>
+{{end}}{{end}}
+
+{{define "body-entity"}}{{with .Entity}}
+  <h3 class="sub">Managed policies</h3>
+  {{if .Attached}}<div class="scroll"><table><tr><th>Policy</th><th>ARN</th><th></th></tr>
+  {{range .Attached}}<tr><td>{{if .AWSManaged}}{{.Name}} <span class="badge">AWS managed</span>{{else}}<a href="{{iamLink "policy" .Name}}">{{.Name}}</a>{{end}}</td><td class="key small">{{.ARN}}</td>
+    <td class="row-actions"><form hx-post="{{$.Self}}/detach" hx-target="#detail" hx-swap="innerHTML" hx-include="#filters" hx-confirm="Detach {{.Name}} from {{$.Name}}?"><input type="hidden" name="arn" value="{{.ARN}}"><button class="small danger">Detach</button></form></td></tr>{{end}}
+  </table></div>{{else}}<div class="none">{{if $.F.Q}}No attached policy matches.{{else}}No managed policies attached.{{end}}</div>{{end}}
+  <h3 class="sub">Inline policies</h3>
+  {{if .Inline}}<div class="list">{{range .Inline}}<div class="entry"><div class="meta"><span class="name">{{.Name}}</span></div><pre>{{jsonText .Document}}</pre></div>{{end}}</div>
+  {{else}}<div class="none">{{if $.F.Q}}No inline policy matches.{{else}}No inline policies.{{end}}</div>{{end}}
+{{end}}{{end}}
+
+{{/* ---------- IAM customer managed policy ---------- */}}
+{{define "info-policy"}}{{with .Policy}}
+  <dl><div><dt>ARN</dt><dd>{{.ARN}}</dd></div><div><dt>Path</dt><dd><code>{{.Path}}</code></dd></div>
+  <div><dt>Description</dt><dd>{{if .Description}}{{.Description}}{{else}}None{{end}}</dd></div>
+  <div><dt>Default version</dt><dd>{{.DefaultVersion}}</dd></div>
+  <div><dt>Created</dt><dd>{{time .Created}}</dd></div><div><dt>Updated</dt><dd>{{time .Updated}}</dd></div>
+  <div><dt>Attached to</dt><dd>{{range .AttachedTo}}<div>{{.Kind}} <a href="{{iamLink .Kind .Name}}">{{.Name}}</a></div>{{else}}Nothing{{end}}</dd></div>
+  {{if .Boundary}}<div><dt>Permissions boundary of</dt><dd>{{range .Boundary}}<div>{{.Kind}} <a href="{{iamLink .Kind .Name}}">{{.Name}}</a></div>{{end}}</dd></div>{{end}}
+  <div><dt>Tags</dt><dd>{{template "tags" .Tags}}</dd></div></dl>
+{{end}}{{end}}
+
+{{define "filters-policy"}}{{template "field" (field "q" "Version or document contains" | val .F.Q)}}{{end}}
+
+{{define "ops-policy"}}{{with .Policy}}
+  <form class="op" hx-post="{{$.Self}}/put-version" hx-target="#detail" hx-swap="innerHTML" hx-include="#filters">
+    <h3>New version</h3><p>Stored as the default version. IAM keeps five; the oldest goes first.</p>
+    {{template "field" (field "document" "Policy document" "rows=6" "required" | val (jsonText .Document))}}
+    <button>Store version</button></form>
+{{end}}{{end}}
+
+{{define "body-policy"}}{{with .Policy}}<div class="list">{{range .Versions}}
+  <div class="entry"><div class="meta"><span class="name">{{.ID}}</span>{{if .Default}}<span class="badge">default</span>{{end}}<span>Created <b>{{time .Created}}</b></span></div>
+    <pre>{{jsonText .Document}}</pre></div>{{else}}<div class="none">No version matches.</div>{{end}}
+</div>{{end}}{{end}}
