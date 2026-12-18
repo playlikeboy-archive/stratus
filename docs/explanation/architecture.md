@@ -66,6 +66,8 @@ Two AWS integrations are emulated inside the process:
 - **S3 event notifications** put an event message on an SQS queue, filtered by event type, prefix
   and suffix, in the format S3 uses.
 - **Step Functions `sqs:sendMessage`** tasks send to a queue of the same emulator.
+- **Step Functions `dynamodb:*` and `aws-sdk:<service>:<action>`** tasks call DynamoDB, SQS, S3,
+  Kinesis and Step Functions of the same emulator through their own request handlers.
 
 ## Deterministic time
 

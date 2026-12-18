@@ -94,15 +94,74 @@ it ignores a TTL attribute that is not a number, and one more than five years in
 
 ## Step Functions
 
-`CreateStateMachine` · `DeleteStateMachine` · `DescribeExecution` · `DescribeStateMachine` ·
-`GetExecutionHistory` · `ListExecutions` · `ListStateMachines` · `SendTaskFailure` ·
-`SendTaskHeartbeat` · `SendTaskSuccess` · `StartExecution` · `StopExecution` · `UpdateStateMachine`
+`CreateActivity` · `CreateStateMachine` · `DeleteActivity` · `DeleteStateMachine` ·
+`DescribeActivity` · `DescribeExecution` · `DescribeStateMachine` · `GetActivityTask` ·
+`GetExecutionHistory` · `ListActivities` · `ListExecutions` · `ListStateMachines` ·
+`ListTagsForResource` · `SendTaskFailure` · `SendTaskHeartbeat` · `SendTaskSuccess` ·
+`StartExecution` · `StartSyncExecution` · `StopExecution` · `TagResource` · `UntagResource` ·
+`UpdateStateMachine` · `ValidateStateMachineDefinition`
 
-**Covers:** Amazon States Language with `Pass`, `Task`, `Wait`, `Choice`, `Succeed` and `Fail`;
-`InputPath`, `Parameters`, `ResultSelector`, `ResultPath`, `OutputPath`; the intrinsic functions
-`States.Format`, `States.StringToJson`, `States.JsonToString`, `States.Array` and `States.UUID`;
-`Retry` and `Catch`; timeouts and heartbeats; task tokens (`.waitForTaskToken`); the
-`arn:aws:states:::sqs:sendMessage` integration.
+**Covers:** Amazon States Language with `Pass`, `Task`, `Wait`, `Choice`, `Parallel`, `Map`,
+`Succeed` and `Fail`; `InputPath`, `Parameters`, `ResultSelector`, `ResultPath`, `OutputPath`;
+every intrinsic function (`States.Format`, `StringToJson`, `JsonToString`, `Array`,
+`ArrayPartition`, `ArrayContains`, `ArrayRange`, `ArrayGetItem`, `ArrayLength`, `ArrayUnique`,
+`Base64Encode`, `Base64Decode`, `Hash`, `JsonMerge`, `MathRandom`, `MathAdd`, `StringSplit`,
+`UUID`) with AWS's argument limits; JSONata (`QueryLanguage` on the machine or a state,
+`Arguments`, `Output`, `Condition`, `Items`, `{% %}` anywhere a value is taken) and variables
+(`Assign` with JSONPath or JSONata, `$name` in paths and expressions, `$states.input`, `.result`,
+`.errorOutput`, `.context`); `Retry` and `Catch`; timeouts and heartbeats; task tokens
+(`.waitForTaskToken`); activities and their workers; tags on state machines and activities;
+`StartSyncExecution` for `EXPRESS` machines. Every execution event is recorded, including
+`ParallelState*`, `MapState*`, `MapIteration*`, `Activity*` and the assigned variables of
+`*StateExited`. `CreateStateMachine` refuses an invalid definition with `InvalidDefinition`, and
+`ValidateStateMachineDefinition` reports the same problem as its one diagnostic.
 
-**Not emulated:** `Parallel`, `Map`, `.sync` integrations, integrations other than SQS, JSONata,
-activities, versions and aliases.
+**Integrations** with the services of the same emulator:
+
+| Resource | Calls |
+|---|---|
+| `arn:aws:states:::sqs:sendMessage` | SQS `SendMessage` |
+| `arn:aws:states:::dynamodb:getItem`, `putItem`, `updateItem`, `deleteItem` | DynamoDB; errors are named `DynamoDB.<Exception>` |
+| `arn:aws:states:::states:startExecution` (`.sync`, `.sync:2`) | a nested execution; `.sync` waits and returns its description, `.sync:2` with `Input` and `Output` as JSON |
+| `arn:aws:states:::aws-sdk:sqs:<action>` | any SQS operation |
+| `arn:aws:states:::aws-sdk:dynamodb:<action>` | any DynamoDB operation |
+| `arn:aws:states:::aws-sdk:kinesis:<action>` | any Kinesis operation |
+| `arn:aws:states:::aws-sdk:sfn:<action>` | any Step Functions operation |
+| `arn:aws:states:::aws-sdk:s3:<action>` | `listBuckets`, `createBucket`, `deleteBucket`, `headBucket`, `listObjects`, `listObjectsV2`, `getObject`, `headObject`, `putObject`, `deleteObject`, `copyObject`, `getObjectTagging` |
+
+An `aws-sdk:` task takes the action's request in `Parameters` (or `Arguments`) with PascalCase
+fields and returns its response the same way. A service error fails the task as
+`<Service>.<Code>Exception` (`Sqs.QueueDoesNotExistException`,
+`DynamoDb.ConditionalCheckFailedException`, `S3.NoSuchKeyException`,
+`Kinesis.ResourceNotFoundException`, `Sfn.ExecutionDoesNotExistException`); a code that already
+ends in `Exception` is not extended.
+
+JSONata is evaluated by [gnata](https://github.com/recolabs/gnata) (JSONata 2.x, MIT), with Step
+Functions' own functions `$partition`, `$range`, `$hash`, `$random`, `$uuid` and `$parse`; `$eval`
+is refused, as in Step Functions.
+
+**Not emulated:** versions and aliases (`PublishStateMachineVersion`, `*StateMachineAlias`,
+`ListStateMachineVersions`), `ItemReader` and `ResultWriter` (a definition with either is
+refused), map runs (`DescribeMapRun`, `ListMapRuns`, `UpdateMapRun`), `RedriveExecution`,
+`TestState`, `DescribeStateMachineForExecution`, `Credentials` on a Task, integrations with
+services stratus does not emulate, and `aws-sdk:s3` actions not listed above.
+
+**Differences from Step Functions:**
+
+- A `DISTRIBUTED` `Map` runs its items like an inline one, from its input, with no map run;
+  `ToleratedFailureCount` and `ToleratedFailurePercentage` also apply to inline maps.
+- State names must be unique across the whole definition, branches and item processors included.
+- A `Parallel` branch or `Map` item processor takes the query language of its state unless it
+  names its own.
+- A restored execution that was inside a `Parallel` or `Map` state runs that state again from its
+  start; one waiting on a `startExecution.sync` task starts a new child execution.
+- `StartSyncExecution` executions are not listed and cannot be described afterwards. The AWS SDKs
+  send `StartSyncExecution` to the host `sync-<endpoint>`, so turn the host prefix off when the
+  endpoint is an IP address or `localhost` (in Go, `smithyhttp.DisableEndpointHostPrefix` set in
+  an `Initialize` middleware).
+- `GetActivityTask` waits up to 60 seconds of real time, whatever the fake clock says.
+- `States.Hash` hashes a non-string value as its JSON text; the size limits of variables and of
+  an `Assign` are not enforced.
+- `aws-sdk:` results have no `SdkHttpMetadata` or `SdkResponseMetadata`; an unknown action fails
+  when the task runs, not when the machine is created.
+- A task on an activity that does not exist fails with `States.ActivityDoesNotExist`.

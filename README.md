@@ -42,7 +42,7 @@ all other state in memory.
 | **Kinesis** | streams and shards, `PutRecord`/`PutRecords`, every shard iterator type with expiry (a checkpoint of an earlier stream of the name, deleted or from before a restart, is refused as `InvalidArgumentException`), `GetRecords` with `MillisBehindLatest`, retention, tags, server-side encryption settings | enhanced fan-out (`SubscribeToShard`), shard split and merge |
 | **S3** | objects, multipart uploads, versioning, range and conditional requests, all checksum algorithms, `aws-chunked` bodies, presigned URLs, lifecycle expiry, bucket and object tagging, event notifications to queues | ACLs, policies, object lock, replication |
 | **DynamoDB** | tables, items, `Query`/`Scan`, the full expression language, local and global secondary indexes, batches, transactions, TTL | streams, `UpdateTable` |
-| **Step Functions** | Amazon States Language with `Pass`, `Task`, `Wait`, `Choice`, `Succeed`, `Fail`, `Retry`/`Catch`, task tokens; the `sqs:sendMessage` integration | `Parallel`, `Map`, `.sync` integrations, JSONata, activities |
+| **Step Functions** | every Amazon States Language state including `Parallel` and inline `Map`, `Retry`/`Catch`, every intrinsic function, JSONata and variables, task tokens, activities, tags, `StartSyncExecution`; integrations with SQS, DynamoDB, nested executions (`.sync`) and `aws-sdk:` calls to SQS, DynamoDB, S3, Kinesis and Step Functions | versions and aliases, distributed `Map` item readers and result writers, other services' integrations |
 
 An operation that is not emulated answers with an error that names it. Some optional request
 settings are accepted and have no effect: server-side encryption, and DynamoDB stream and tag settings
