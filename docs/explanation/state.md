@@ -12,6 +12,8 @@ state/
 ├── dynamodb.json       tables and items (DynamoDB's own JSON for attribute values)
 ├── s3.json             buckets and object metadata, naming the files below
 ├── stepfunctions.json  state machines and executions
+├── secretsmanager.json secrets, with every version and staging label
+├── ssm.json            parameters, with every version, label and tag
 └── s3/                 object bytes, one file per version or upload part
 ```
 
