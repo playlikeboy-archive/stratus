@@ -127,7 +127,7 @@ func TestTemplateErrors(t *testing.T) {
 	for name, tmpl := range map[string]string{
 		"not a string":     `{"a.$":1}`,
 		"not a path":       `{"a.$":"nope"}`,
-		"unknown function": `{"a.$":"States.MathAdd(1,2)"}`,
+		"unknown function": `{"a.$":"States.MathSubtract(1,2)"}`,
 		"wildcard path":    `{"a.$":"$.x[*]"}`,
 		"arity":            `{"a.$":"States.UUID(1)"}`,
 		"unclosed":         `{"a.$":"States.Array(1"}`,
