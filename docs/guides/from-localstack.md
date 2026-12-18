@@ -86,7 +86,7 @@ LocalStack Community with `PERSISTENCE=1` kept DynamoDB and Kinesis data across 
 files of its external engines. S3, SQS and Step Functions data was lost.
 
 - **For tests**, run stratus without a state directory: every start is clean.
-- **For a long-lived local stack**, add `-state-dir` on a volume: all five services keep their
+- **For a long-lived local stack**, add `-state-dir` on a volume: the services keep their
   data, and the manifest is applied over it.
 
 !!! warning "Kinesis checkpoints"

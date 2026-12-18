@@ -22,6 +22,7 @@ import (
 	"github.com/stratus-emulator/stratus/internal/events"
 	"github.com/stratus-emulator/stratus/internal/iam"
 	"github.com/stratus-emulator/stratus/internal/kinesis"
+	"github.com/stratus-emulator/stratus/internal/lambda"
 	"github.com/stratus-emulator/stratus/internal/s3"
 	"github.com/stratus-emulator/stratus/internal/secretsmanager"
 	"github.com/stratus-emulator/stratus/internal/sfn"
@@ -44,6 +45,7 @@ type Targets struct {
 	IAM            *iam.Service
 	SNS            *sns.Service
 	EventBridge    *events.Service
+	Lambda         *lambda.Service
 }
 
 // Manifest is the resources to create; the zero value creates nothing.
@@ -62,6 +64,9 @@ type Manifest struct {
 	SSM            SSM            `yaml:"ssm"`
 
 	SNS SNS `yaml:"sns"`
+	// Lambda is applied after the queues, streams and tables its event
+	// sources read, and before the state machines that call its functions.
+	Lambda Lambda `yaml:"lambda"`
 	// StepFunctions is applied last: a state machine may refer to the other resources.
 	StepFunctions StepFunctions `yaml:"stepFunctions"`
 	// IAM is applied first: the other resources may name its roles.
@@ -107,6 +112,8 @@ type BucketNotification struct {
 	Queue string `yaml:"queue"`
 	// Topic sends them to a topic of this manifest instead.
 	Topic string `yaml:"topic"`
+	// Function sends them to a Lambda function of this manifest instead.
+	Function string `yaml:"function"`
 	// Events defaults to "s3:ObjectCreated:*".
 	Events []string `yaml:"events"`
 	Prefix string   `yaml:"prefix"`
@@ -198,6 +205,9 @@ func Load(path string) (Manifest, error) {
 	if err := m.IAM.readFiles(filepath.Dir(path)); err != nil {
 		return Manifest{}, fmt.Errorf("manifest %s: %w", path, err)
 	}
+	if err := m.Lambda.setDir(filepath.Dir(path)); err != nil {
+		return Manifest{}, fmt.Errorf("manifest %s: %w", path, err)
+	}
 	return m, nil
 }
 
@@ -283,6 +293,12 @@ func (m Manifest) validate() error {
 			}
 		}
 		for _, n := range b.Notifications {
+			if n.Function != "" {
+				if err := m.Lambda.checkBucketFunction(b.Name, n); err != nil {
+					return err
+				}
+				continue
+			}
 			if n.Topic != "" {
 				if err := m.SNS.checkBucketTopic(b.Name, n); err != nil {
 					return err
@@ -330,6 +346,9 @@ func (m Manifest) validate() error {
 	if err := m.EventBridge.validate(m); err != nil {
 		return err
 	}
+	if err := m.Lambda.validate(m); err != nil {
+		return err
+	}
 	return nil
 }
 
@@ -371,6 +390,11 @@ func (m Manifest) Apply(t Targets) error {
 	}
 	if err := m.SSM.apply(t.SSM); err != nil {
 		return err
+	}
+	if t.Lambda != nil {
+		if err := m.Lambda.apply(t); err != nil {
+			return err
+		}
 	}
 	for _, sm := range m.StepFunctions.StateMachines {
 		definition := sm.Definition
@@ -474,6 +498,12 @@ func (b Bucket) options(identity awsapi.Identity) s3.BucketOptions {
 		opts.Lifecycle = append(opts.Lifecycle, s3.LifecycleRule{Prefix: rule.Prefix, ExpirationDays: rule.ExpirationDays})
 	}
 	for _, n := range b.Notifications {
+		if n.Function != "" {
+			opts.FunctionNotifications = append(opts.FunctionNotifications, s3.FunctionNotification{
+				FunctionARN: identity.ARN("lambda", "function:"+n.Function), Events: n.Events, Prefix: n.Prefix, Suffix: n.Suffix,
+			})
+			continue
+		}
 		if n.Topic != "" {
 			opts.TopicNotifications = append(opts.TopicNotifications, s3.TopicNotification{
 				TopicARN: identity.ARN("sns", n.Topic), Events: n.Events, Prefix: n.Prefix, Suffix: n.Suffix,

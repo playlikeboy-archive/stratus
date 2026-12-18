@@ -11,6 +11,7 @@ require (
 	github.com/aws/aws-sdk-go-v2/service/eventbridge v1.57.2
 	github.com/aws/aws-sdk-go-v2/service/iam v1.72.2
 	github.com/aws/aws-sdk-go-v2/service/kinesis v1.60.0
+	github.com/aws/aws-sdk-go-v2/service/lambda v1.122.1
 	github.com/aws/aws-sdk-go-v2/service/s3 v1.119.0
 	github.com/aws/aws-sdk-go-v2/service/scheduler v1.29.2
 	github.com/aws/aws-sdk-go-v2/service/secretsmanager v1.53.2
@@ -25,7 +26,7 @@ require (
 )
 
 require (
-	github.com/aws/aws-sdk-go-v2/aws/protocol/eventstream v1.7.31 // indirect
+	github.com/aws/aws-sdk-go-v2/aws/protocol/eventstream v1.8.1 // indirect
 	github.com/aws/aws-sdk-go-v2/internal/configsources v1.5.19 // indirect
 	github.com/aws/aws-sdk-go-v2/internal/endpoints/v2 v2.8.19 // indirect
 	github.com/aws/aws-sdk-go-v2/internal/v4a v1.5.19 // indirect

@@ -154,6 +154,7 @@ type delivery struct {
 func (s *Service) eventsLocked(b *bucket, o *object, eventName string, src eventSource) []delivery {
 	out := s.topicEventsLocked(b, o, eventName, src)
 	out = append(out, s.eventBridgeEventsLocked(b, o, eventName, src)...)
+	out = append(out, s.functionEventsLocked(b, o, eventName, src)...)
 	if s.notifier == nil {
 		return out
 	}

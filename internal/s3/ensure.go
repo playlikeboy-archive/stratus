@@ -13,7 +13,7 @@ func (s *Service) EnsureBucket(name string, opts BucketOptions) error {
 	if err := validateBucketConfig(opts); err != nil {
 		return err
 	}
-	notifications, err := notificationsFromOptions(opts)
+	notifications, err := notificationsWithFunctions(opts)
 	if err != nil {
 		return err
 	}

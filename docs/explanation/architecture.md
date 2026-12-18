@@ -1,7 +1,7 @@
 # How stratus works
 
-stratus is one Go process. It emulates five AWS services behind one HTTP port, keeps their state in
-memory, and keeps S3 object bytes in files.
+stratus is one Go process. It emulates over a dozen AWS services behind one HTTP port, keeps their
+state in memory, and keeps S3 object bytes in files.
 
 ```mermaid
 flowchart LR

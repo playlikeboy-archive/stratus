@@ -29,6 +29,8 @@ sns:
   topics: [...]
 eventBridge:
   buses: [...]
+lambda:
+  functions: [...]
 ```
 
 Every section is optional. Resources may be listed in any order: a queue may name a dead-letter
@@ -60,6 +62,10 @@ The start fails, naming the key, when the manifest has:
   name or a document, a `managedPolicies` entry that is neither an ARN nor a policy of
   `iam.policies`, or a user in a group that is not declared. IAM names are compared regardless of
   case.
+- a Lambda function without an `endpoint` or a `zipFile`, a `zipFile` without a `runtime` or that
+  cannot be read, an event source that is not declared or names more than one of `queue`, `stream`
+  and `table`, a table without a `stream`, or a bucket notification to a function that is not
+  declared.
 
 The AWS services' own rules apply on top, for example to queue and bucket names, or to an
 invalid state machine definition.
@@ -130,6 +136,7 @@ The queue URL is `http://<host>:4566/<account>/<name>`, with account `0000000000
 | `lifecycle[].expirationDays` | int | required | days after creation an object expires |
 | `notifications[].queue` | string | | a standard queue of the manifest |
 | `notifications[].topic` | string | | a standard topic of the manifest, instead of a queue |
+| `notifications[].function` | string | | a Lambda function of the manifest, instead of a queue |
 | `notifications[].events` | list | `[s3:ObjectCreated:*]` | S3 event types |
 | `notifications[].prefix`, `.suffix` | string | none | filter on the object key |
 | `cors[].allowedOrigins`, `.allowedMethods` | list | required | origins (one `*` wildcard each) and methods (`GET`, `PUT`, `POST`, `DELETE`, `HEAD`) a rule allows |
@@ -419,6 +426,58 @@ eventBridge:
 The buses and rules are created after every other resource. Over a bus kept from an earlier run,
 the manifest's rules take its pattern, schedule, state and description, and its targets are put
 by id; rules and targets added through the API stay.
+## `lambda.functions[]`
+
+| `name` | string | required | the function name |
+| `endpoint` | URL | | an HTTP endpoint speaking the Runtime Interface Emulator protocol, such as an AWS base image on port 8080; stored as the tag `stratus:endpoint` |
+| `zipFile` | path | | the deployment package, relative to the manifest; with a `provided.al2` or `provided.al2023` runtime, its `bootstrap` runs in stratus |
+| `runtime` | string | none | the runtime; required with `zipFile` |
+| `handler` | string | none | `Handler`, given to the runtime as `_HANDLER` |
+| `image` | string | `stratus/endpoint:latest` | the `ImageUri` of an endpoint function without `zipFile` |
+| `role` | ARN | `arn:aws:iam::<account>:role/stratus-lambda` | the execution role, stored |
+| `description` | string | `""` | `Description` |
+| `environment` | map | none | environment variables |
+| `timeoutSeconds` | int | `3` | `Timeout`, 1 to 900, applied |
+| `memorySize` | int | `128` | `MemorySize` in MB, stored |
+| `tags` | map | none | tags |
+| `eventSources[]` | list | none | event source mappings, below |
+| `persistence` | bool | the service's | see above; it covers the function's versions, aliases and mappings |
+
+A function needs an `endpoint`, a `zipFile`, or both (then the endpoint is used). Each
+`eventSources[]` entry names exactly one source of the manifest:
+
+| `queue` | string | | a queue |
+| `stream` | string | | a Kinesis stream |
+| `table` | string | | a table with a `stream`; its current stream is read |
+| `batchSize` | int | 10 for a queue, 100 for a stream | records per invocation |
+| `batchingWindowSeconds` | int | `0` | how long to gather records before invoking |
+| `startingPosition` | `TRIM_HORIZON` or `LATEST` | `TRIM_HORIZON` | streams and tables only |
+| `enabled` | bool | `true` | whether the mapping reads |
+| `reportBatchItemFailures` | bool | `false` | the function reports the records that failed (`batchItemFailures`) |
+| `maximumRetryAttempts` | int | retry until success | streams and tables only |
+| `bisectBatchOnFunctionError` | bool | `false` | streams and tables only |
+
+lambda:
+  persistence: true
+  functions:
+    - name: resize
+      endpoint: http://resize:8080
+      timeoutSeconds: 10
+      environment: {BUCKET: images}
+      eventSources:
+        - {queue: resize-jobs, batchSize: 5, reportBatchItemFailures: true}
+      runtime: provided.al2023
+      handler: bootstrap
+      zipFile: build/orders.zip
+      eventSources:
+        - {table: orders, startingPosition: LATEST}
+        - {stream: clicks, maximumRetryAttempts: 3}
+
+The functions are created after the queues, streams, tables and topics, and before the state
+machines, so a definition can name a function's ARN,
+`arn:aws:lambda:<region>:<account>:function:<name>`. Over saved data, a function takes the
+manifest's code and settings, and a mapping between the same function and source keeps its
+position. See [Lambda functions](../guides/lambda.md).
 
 ## Applied over saved data
 

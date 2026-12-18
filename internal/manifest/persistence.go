@@ -13,6 +13,7 @@ const (
 	ServiceSNS            = "sns"
 	ServiceEventBridge    = "eventBridge"
 	ServiceScheduler      = "scheduler"
+	ServiceLambda         = "lambda"
 )
 
 // Persistence says which resources keep their data across a restart.
@@ -40,6 +41,7 @@ func (m Manifest) PersistenceFor(stateDir bool) Persistence {
 		},
 		resources: map[string]map[string]bool{},
 	}
+	p.services[ServiceLambda] = m.Lambda.Persistence
 	set := func(service, name string, v *bool) {
 		if v == nil {
 			return
@@ -76,6 +78,9 @@ func (m Manifest) PersistenceFor(stateDir bool) Persistence {
 	}
 	for _, b := range m.EventBridge.Buses {
 		set(ServiceEventBridge, b.Name, b.Persistence)
+	}
+	for _, f := range m.Lambda.Functions {
+		set(ServiceLambda, f.Name, f.Persistence)
 	}
 	return p
 }

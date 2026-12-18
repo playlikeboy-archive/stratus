@@ -43,6 +43,7 @@ func (s *Server) stateFiles() []stateFile {
 		{manifest.ServiceSNS, "sns.json", s.targets.SNS},
 		{manifest.ServiceEventBridge, "events.json", s.targets.EventBridge},
 		{manifest.ServiceScheduler, "scheduler.json", s.schedules},
+		{manifest.ServiceLambda, "lambda.json", s.targets.Lambda},
 		{manifest.ServiceStepFunctions, "stepfunctions.json", s.targets.SFN},
 	}
 }

@@ -79,7 +79,7 @@ without saved data cannot disagree about what the manifest means.
 LocalStack Community with `PERSISTENCE=1` kept what its external engines write to disk: DynamoDB
 Local's SQLite files and kinesis-mock's JSON. Queues, buckets and executions held in its own
 process were lost. Its init scripts also ran only against empty state, so the saved state drifted
-away from the scripts over time. stratus keeps all five services, and applies the manifest at
+away from the scripts over time. stratus keeps every service, and applies the manifest at
 every start, so the manifest stays the definition of what exists.
 
 ## Limits

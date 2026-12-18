@@ -10,7 +10,7 @@ directory, and you can [run it yourself](#run-it-yourself).
     it the same way: see [Services and operations](reference/services.md) for what stratus leaves
     out. The three are built for different things. LocalStack emulates over a hundred services.
     moto mocks AWS for unit tests, mostly inside the test process, and its server mode is a side use.
-    stratus emulates five services for development and end-to-end tests.
+    stratus emulates over a dozen services for development and end-to-end tests.
 
 ## Setup
 

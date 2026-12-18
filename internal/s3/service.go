@@ -35,6 +35,8 @@ type Service struct {
 	topicNotifier func(topicARN, messageBody string) error
 	// eventBridgeNotifier puts an event on the default EventBridge bus.
 	eventBridgeNotifier func(detailType, bucketARN, detail string) error
+	// functionNotifier invokes a Lambda function with an event message.
+	functionNotifier func(functionARN, messageBody string) error
 }
 
 // BucketOptions configures a bucket created through the Go API.
@@ -59,6 +61,8 @@ type BucketOptions struct {
 	// EventBridge sends the bucket's object events to the default
 	// EventBridge bus, as an EventBridgeConfiguration does.
 	EventBridge bool
+	// FunctionNotifications are the Lambda functions told about object events.
+	FunctionNotifications []FunctionNotification
 }
 
 // LifecycleRule is one lifecycle rule. A rule applies to the keys under
@@ -140,7 +144,7 @@ func (s *Service) CreateBucket(name string, opts BucketOptions) error {
 	if err := validateBucketConfig(opts); err != nil {
 		return err
 	}
-	notifications, err := notificationsFromOptions(opts)
+	notifications, err := notificationsWithFunctions(opts)
 	if err != nil {
 		return err
 	}
