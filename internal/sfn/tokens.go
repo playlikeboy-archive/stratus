@@ -44,7 +44,7 @@ func (s *Service) releaseTask(tk *taskWait) {
 }
 
 // awaitToken waits for the task's result, its timeout, or a missed heartbeat.
-func (e *execution) awaitToken(st *state, tk *taskWait, timeout, heartbeat time.Duration) (any, error) {
+func (e *thread) awaitToken(st *state, tk *taskWait, timeout, heartbeat time.Duration) (any, error) {
 	var timeoutAt time.Time
 	if timeout > 0 {
 		timeoutAt = e.s.clock.Now().Add(timeout)

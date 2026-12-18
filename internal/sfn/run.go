@@ -23,29 +23,37 @@ func (e *execution) run() { e.runFrom(e.m.def.startAt, e.input, time.Time{}) }
 // ends when it would have, not a full wait after the restore.
 func (e *execution) runFrom(name string, input any, resumed time.Time) {
 	defer close(e.done)
+	th := &thread{execution: e, ctx: e.ctx, top: true}
+	out, err := th.runStates(e.m.def, name, input, resumed)
+	if err != nil {
+		e.fail(err)
+		return
+	}
+	e.finish(statusSucceeded, encodeJSON(out), "", "")
+}
+
+// runStates walks def from the state name until a terminal state and
+// returns its output, or the error that ended the walk.
+func (e *thread) runStates(def *Definition, name string, input any, resumed time.Time) (any, error) {
 	for {
 		if e.ctx.Err() != nil {
-			return
+			return nil, errCancelled
 		}
 		// Checked between states too: a loop that never waits would otherwise
 		// outrun its timeout and grow its history without end.
 		if !e.deadline.IsZero() && !e.s.clock.Now().Before(e.deadline) {
-			e.finish(statusTimedOut, "", "", "")
-			return
+			return nil, errExecTimeout
 		}
 		if e.historyLen() >= maxHistoryEvents {
-			e.finish(statusFailed, "", errRuntime, "The execution reached the maximum number of history events (25000).")
-			return
+			return nil, errHistoryFull
 		}
-		out, err := e.runState(e.m.def.states[name], input, resumed)
+		out, err := e.runState(def.states[name], input, resumed)
 		resumed = time.Time{}
 		if err != nil {
-			e.fail(err)
-			return
+			return nil, err
 		}
 		if out.end {
-			e.finish(statusSucceeded, encodeJSON(out.output), "", "")
-			return
+			return out.output, nil
 		}
 		name, input = out.next, out.output
 	}
@@ -59,6 +67,8 @@ func (e *execution) fail(err error) {
 	case errors.Is(err, errCancelled):
 	case errors.Is(err, errExecTimeout):
 		e.finish(statusTimedOut, "", "", "")
+	case errors.Is(err, errHistoryFull):
+		e.finish(statusFailed, "", errRuntime, "The execution reached the maximum number of history events (25000).")
 	case errors.As(err, &ie):
 		e.finish(statusFailed, "", ie.Name, ie.Cause)
 	default:
@@ -66,7 +76,7 @@ func (e *execution) fail(err error) {
 	}
 }
 
-func (e *execution) runState(st *state, input any, resumed time.Time) (outcome, error) {
+func (e *thread) runState(st *state, input any, resumed time.Time) (outcome, error) {
 	entered := resumed
 	if entered.IsZero() {
 		entered = e.s.clock.Now()
@@ -89,6 +99,10 @@ func (e *execution) runState(st *state, input any, resumed time.Time) (outcome, 
 		err = e.runFail(st, input, entered)
 	case "Task":
 		out, err = e.runTask(st, input, entered)
+	case "Parallel":
+		out, err = e.runParallel(st, input, entered)
+	case "Map":
+		out, err = e.runMap(st, input, entered)
 	}
 	if err != nil {
 		return outcome{}, err
@@ -100,21 +114,22 @@ func (e *execution) runState(st *state, input any, resumed time.Time) (outcome, 
 func iso(t time.Time) string { return t.UTC().Format("2006-01-02T15:04:05.000Z") }
 
 // newEnv builds what paths read: the state input and the context object.
-func (e *execution) newEnv(st *state, input any, entered time.Time, retries int) *env {
-	return &env{input: input, ctx: map[string]any{
+func (e *thread) newEnv(st *state, input any, entered time.Time, retries int) *env {
+	ev := &env{input: input, ctx: map[string]any{
 		"Execution": map[string]any{
 			"Id": e.arn, "Name": e.name, "StartTime": iso(e.started), "Input": e.input, "RoleArn": e.m.roleARN,
 		},
 		"StateMachine": map[string]any{"Id": e.m.arn, "Name": e.m.name},
 		"State":        map[string]any{"Name": st.name, "EnteredTime": iso(entered), "RetryCount": retries},
 	}}
+	return ev
 }
 
 func (st *state) outcome(output any) outcome {
 	return outcome{output: output, next: st.next, end: st.end}
 }
 
-func (e *execution) runPass(st *state, input any, entered time.Time) (outcome, error) {
+func (e *thread) runPass(st *state, input any, entered time.Time) (outcome, error) {
 	ev := e.newEnv(st, input, entered, 0)
 	eff, err := applyInputPath(st.inputPath, input, ev)
 	if err != nil {
@@ -134,7 +149,7 @@ func (e *execution) runPass(st *state, input any, entered time.Time) (outcome, e
 	return st.outcome(out), err
 }
 
-func (e *execution) runWait(st *state, input any, entered time.Time) (outcome, error) {
+func (e *thread) runWait(st *state, input any, entered time.Time) (outcome, error) {
 	ev := e.newEnv(st, input, entered, 0)
 	eff, err := applyInputPath(st.inputPath, input, ev)
 	if err != nil {
@@ -178,7 +193,7 @@ func waitUntil(st *state, entered time.Time, ev *env) (time.Time, error) {
 
 func secondsToDuration(s float64) time.Duration { return time.Duration(s * float64(time.Second)) }
 
-func (e *execution) runChoice(st *state, input any, entered time.Time) (outcome, error) {
+func (e *thread) runChoice(st *state, input any, entered time.Time) (outcome, error) {
 	ev := e.newEnv(st, input, entered, 0)
 	eff, err := applyInputPath(st.inputPath, input, ev)
 	if err != nil {
@@ -203,7 +218,7 @@ func (e *execution) runChoice(st *state, input any, entered time.Time) (outcome,
 	return outcome{output: out, next: next}, err
 }
 
-func (e *execution) runSucceed(st *state, input any, entered time.Time) (outcome, error) {
+func (e *thread) runSucceed(st *state, input any, entered time.Time) (outcome, error) {
 	ev := e.newEnv(st, input, entered, 0)
 	eff, err := applyInputPath(st.inputPath, input, ev)
 	if err != nil {
@@ -213,7 +228,7 @@ func (e *execution) runSucceed(st *state, input any, entered time.Time) (outcome
 	return outcome{output: out, end: true}, err
 }
 
-func (e *execution) runFail(st *state, input any, entered time.Time) error {
+func (e *thread) runFail(st *state, input any, entered time.Time) error {
 	ev := e.newEnv(st, input, entered, 0)
 	name, cause := st.errName, st.cause
 	for _, f := range []struct {

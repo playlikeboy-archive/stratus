@@ -6,7 +6,8 @@ import (
 	"time"
 )
 
-// Definition is a compiled state machine definition.
+// Definition is a compiled state machine definition, or one branch of a
+// Parallel state or the item processor of a Map state.
 type Definition struct {
 	startAt string
 	states  map[string]*state
@@ -14,6 +15,15 @@ type Definition struct {
 }
 
 var topLevelFields = []string{"Comment", "StartAt", "States", "TimeoutSeconds", "Version", "QueryLanguage"}
+
+// branchFields are the fields of a Parallel branch or a Map item processor.
+var branchFields = []string{"Comment", "StartAt", "States", "ProcessorConfig"}
+
+// defParser carries what the compilation of one document shares: the state
+// names seen so far, which must be unique in the whole machine.
+type defParser struct {
+	names map[string]bool
+}
 
 // parseDefinition compiles and validates an Amazon States Language document.
 // hasIntegration tells whether a Task resource has a registered integration.
@@ -34,9 +44,10 @@ func parseDefinition(text string, hasIntegration func(string) bool) (*Definition
 			return nil, fmt.Errorf("the definition has an unsupported or unknown field %s", k)
 		}
 	}
-	d := &Definition{states: map[string]*state{}}
-	if d.startAt, ok = m["StartAt"].(string); !ok || d.startAt == "" {
-		return nil, fmt.Errorf("the definition needs a StartAt")
+	p := &defParser{names: map[string]bool{}}
+	d, err := p.parseStates(m)
+	if err != nil {
+		return nil, err
 	}
 	if t, has := m["TimeoutSeconds"]; has {
 		n, isNum := toFloat(t)
@@ -45,12 +56,42 @@ func parseDefinition(text string, hasIntegration func(string) bool) (*Definition
 		}
 		d.timeout = time.Duration(n * float64(time.Second))
 	}
+	return d, d.checkIntegrations(hasIntegration)
+}
+
+// parseBranch compiles a Parallel branch or a Map item processor.
+func (p *defParser) parseBranch(v any, what string) (*Definition, error) {
+	m, ok := v.(map[string]any)
+	if !ok {
+		return nil, fmt.Errorf("%s must be an object", what)
+	}
+	if err := onlyFields(m, what, branchFields...); err != nil {
+		return nil, err
+	}
+	d, err := p.parseStates(m)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", what, err)
+	}
+	return d, nil
+}
+
+// parseStates compiles the StartAt and States of a machine or a branch.
+func (p *defParser) parseStates(m map[string]any) (*Definition, error) {
+	d := &Definition{states: map[string]*state{}}
+	var ok bool
+	if d.startAt, ok = m["StartAt"].(string); !ok || d.startAt == "" {
+		return nil, fmt.Errorf("the definition needs a StartAt")
+	}
 	raw, ok := m["States"].(map[string]any)
 	if !ok || len(raw) == 0 {
 		return nil, fmt.Errorf("the definition needs a non-empty States object")
 	}
 	for _, name := range sortedKeys(raw) {
-		st, err := parseState(name, raw[name])
+		if p.names[name] {
+			return nil, fmt.Errorf("state names must be unique in the whole state machine, and %q is used twice", name)
+		}
+		p.names[name] = true
+		st, err := p.parseState(name, raw[name])
 		if err != nil {
 			return nil, fmt.Errorf("state %q: %w", name, err)
 		}
@@ -59,7 +100,28 @@ func parseDefinition(text string, hasIntegration func(string) bool) (*Definition
 	if err := d.validateGraph(); err != nil {
 		return nil, err
 	}
-	return d, d.checkIntegrations(hasIntegration)
+	return d, nil
+}
+
+// walk calls fn for every state of d and of the branches inside it.
+func (d *Definition) walk(fn func(*state) error) error {
+	for _, name := range sortedKeys(d.states) {
+		st := d.states[name]
+		if err := fn(st); err != nil {
+			return err
+		}
+		for _, b := range st.branches {
+			if err := b.walk(fn); err != nil {
+				return err
+			}
+		}
+		if st.processor != nil {
+			if err := st.processor.walk(fn); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 func sortedKeys[V any](m map[string]V) []string {
@@ -106,11 +168,10 @@ func (d *Definition) validateGraph() error {
 
 // checkIntegrations names the first Task resource nothing is registered for.
 func (d *Definition) checkIntegrations(has func(string) bool) error {
-	for _, name := range sortedKeys(d.states) {
-		st := d.states[name]
+	return d.walk(func(st *state) error {
 		if st.typ == "Task" && !has(st.baseResource) {
-			return fmt.Errorf("state %q: no integration is registered for the Task resource %q", name, st.baseResource)
+			return fmt.Errorf("state %q: no integration is registered for the Task resource %q", st.name, st.baseResource)
 		}
-	}
-	return nil
+		return nil
+	})
 }

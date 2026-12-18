@@ -38,6 +38,7 @@ type Service struct {
 	executions   map[string]*execution
 	tasks        map[string]*taskWait
 	integrations map[string]Integration
+	resolvers    []namedResolver
 	seq          int64 // orders executions that start in the same millisecond
 
 	wakeMu sync.Mutex
@@ -182,13 +183,7 @@ func (s *Service) CreateStateMachine(name, definition string, opts ...CreateOpti
 
 // compile validates a definition against the integrations registered now.
 func (s *Service) compile(definition string) (*Definition, error) {
-	s.mu.Lock()
-	known := make(map[string]bool, len(s.integrations))
-	for r := range s.integrations {
-		known[r] = true
-	}
-	s.mu.Unlock()
-	def, err := parseDefinition(definition, func(r string) bool { return known[r] })
+	def, err := parseDefinition(definition, s.hasIntegration)
 	if err != nil {
 		return nil, errInvalidDefinition(err.Error())
 	}

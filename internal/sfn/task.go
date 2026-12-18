@@ -11,11 +11,20 @@ import (
 )
 
 // runTask runs a Task state with its Retry and Catch policies.
-func (e *execution) runTask(st *state, input any, entered time.Time) (outcome, error) {
+func (e *thread) runTask(st *state, input any, entered time.Time) (outcome, error) {
+	return e.withRetry(st, input, func(retries int) (any, error) {
+		return e.attemptTask(st, input, entered, retries)
+	})
+}
+
+// withRetry makes attempts of a Task, Parallel or Map state until one
+// succeeds, its Retry policy gives up, or an error is not one a state can
+// handle; a Catch then picks the next state.
+func (e *thread) withRetry(st *state, input any, attempt func(retries int) (any, error)) (outcome, error) {
 	counts := make([]int, len(st.retry))
 	retries := 0
 	for {
-		out, err := e.attemptTask(st, input, entered, retries)
+		out, err := attempt(retries)
 		if err == nil {
 			return st.outcome(out), nil
 		}
@@ -40,7 +49,7 @@ func (e *execution) runTask(st *state, input any, entered time.Time) (outcome, e
 
 // attemptTask makes one try of the Task: parameters, the call, and the
 // ResultSelector / ResultPath / OutputPath tail.
-func (e *execution) attemptTask(st *state, input any, entered time.Time, retries int) (any, error) {
+func (e *thread) attemptTask(st *state, input any, entered time.Time, retries int) (any, error) {
 	ev := e.newEnv(st, input, entered, retries)
 	eff, err := applyInputPath(st.inputPath, input, ev)
 	if err != nil {
@@ -53,7 +62,7 @@ func (e *execution) attemptTask(st *state, input any, entered time.Time, retries
 	}
 	var tk *taskWait
 	if st.waitToken {
-		tk = e.s.newTask(e)
+		tk = e.s.newTask(e.execution)
 		defer e.s.releaseTask(tk)
 		ev.ctx["Task"] = map[string]any{"Token": tk.token}
 	}
@@ -99,7 +108,7 @@ func taskTimers(st *state, ev *env) (timeout, heartbeat time.Duration, err error
 
 // callTask calls the integration and, for .waitForTaskToken, waits for the
 // task to be completed through SendTask*.
-func (e *execution) callTask(st *state, fn Integration, params any, tk *taskWait, timeout, heartbeat time.Duration) (any, error) {
+func (e *thread) callTask(st *state, fn Integration, params any, tk *taskWait, timeout, heartbeat time.Duration) (any, error) {
 	body := json.RawMessage(encodeJSON(params))
 	scheduled := map[string]any{
 		"resource": st.baseResource, "resourceType": resourceType(st.baseResource),
@@ -174,7 +183,7 @@ func (e *execution) taskFailed(st *state, err error) error {
 
 // invoke calls fn. With a timeout it runs the call beside the clock and
 // cancels it when the clock gets there first.
-func (e *execution) invoke(fn Integration, body json.RawMessage, timeout time.Duration) (json.RawMessage, error) {
+func (e *thread) invoke(fn Integration, body json.RawMessage, timeout time.Duration) (json.RawMessage, error) {
 	if timeout == 0 {
 		return fn(e.ctx, body)
 	}

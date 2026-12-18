@@ -89,11 +89,8 @@ func (s *Service) StartExecution(machineARN, name, input string) (string, error)
 func newName() string { return awsapi.NewID() }
 
 func (s *Service) checkIntegrationsLocked(m *machine) error {
-	for _, name := range sortedKeys(m.def.states) {
-		st := m.def.states[name]
-		if _, ok := s.integrations[st.baseResource]; st.typ == "Task" && !ok {
-			return errInvalidDefinition("state \"" + name + "\": no integration is registered for the Task resource \"" + st.baseResource + "\"")
-		}
+	if err := m.def.checkIntegrations(s.hasIntegrationLocked); err != nil {
+		return errInvalidDefinition(err.Error())
 	}
 	return nil
 }

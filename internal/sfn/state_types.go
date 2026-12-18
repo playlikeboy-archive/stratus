@@ -128,16 +128,6 @@ func (s *state) parseTask(m map[string]any) error {
 	if s.baseResource, s.waitToken, err = splitResource(resource); err != nil {
 		return err
 	}
-	if v, has := m["Retry"]; has {
-		if s.retry, err = parseRetry(v); err != nil {
-			return err
-		}
-	}
-	if v, has := m["Catch"]; has {
-		if s.catch, err = parseCatch(v); err != nil {
-			return err
-		}
-	}
 	return s.parseTaskTimers(m)
 }
 

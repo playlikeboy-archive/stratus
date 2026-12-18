@@ -56,6 +56,13 @@ type state struct {
 	catch                  []*catcher
 	timeout, heartbeat     *float64
 	timeoutPath, hbPath    *ref
+
+	// Parallel
+	branches []*Definition
+
+	// Map
+	processor *Definition
+	mapCfg    *mapConfig
 }
 
 // targets lists every state this state can move to, for graph validation.
@@ -88,6 +95,12 @@ var fieldsByType = map[string][]string{
 	"Fail":    {"Error", "Cause", "ErrorPath", "CausePath"},
 	"Task": {"Resource", "Next", "End", "InputPath", "OutputPath", "ResultPath", "Parameters", "ResultSelector",
 		"Retry", "Catch", "TimeoutSeconds", "TimeoutSecondsPath", "HeartbeatSeconds", "HeartbeatSecondsPath"},
+	"Parallel": {"Branches", "Next", "End", "InputPath", "OutputPath", "ResultPath", "Parameters", "ResultSelector",
+		"Retry", "Catch"},
+	"Map": {"ItemProcessor", "Iterator", "ItemsPath", "ItemSelector", "Parameters", "MaxConcurrency",
+		"MaxConcurrencyPath", "ToleratedFailureCount", "ToleratedFailureCountPath", "ToleratedFailurePercentage",
+		"ToleratedFailurePercentagePath", "ItemReader", "ItemBatcher", "ResultWriter", "Label", "Next", "End",
+		"InputPath", "OutputPath", "ResultPath", "ResultSelector", "Retry", "Catch"},
 }
 
 // onlyFields rejects any key of m that is not allowed, sorted so the error is
@@ -118,7 +131,7 @@ func contains(list []string, s string) bool {
 // unsupportedStateFields are JSONata and variable features.
 var unsupportedStateFields = []string{"Assign", "Output", "Arguments", "Credentials"}
 
-func parseState(name string, v any) (*state, error) {
+func (p *defParser) parseState(name string, v any) (*state, error) {
 	m, ok := v.(map[string]any)
 	if !ok {
 		return nil, fmt.Errorf("must be an object")
@@ -127,8 +140,6 @@ func parseState(name string, v any) (*state, error) {
 	switch typ {
 	case "":
 		return nil, fmt.Errorf("has no Type")
-	case "Parallel", "Map":
-		return nil, fmt.Errorf("the %s state type is not supported by stratus", typ)
 	}
 	allowed, known := fieldsByType[typ]
 	if !known {
@@ -161,6 +172,10 @@ func parseState(name string, v any) (*state, error) {
 		err = s.parseFail(m)
 	case "Task":
 		err = s.parseTask(m)
+	case "Parallel":
+		err = s.parseParallel(m, p)
+	case "Map":
+		err = s.parseMap(m, p)
 	}
 	if err != nil {
 		return nil, err
@@ -220,6 +235,16 @@ func (s *state) parseCommon(m map[string]any) error {
 	if v, has := m["ResultSelector"]; has {
 		if s.resultSelector, err = compileTemplate(v); err != nil {
 			return fmt.Errorf("ResultSelector: %w", err)
+		}
+	}
+	if v, has := m["Retry"]; has {
+		if s.retry, err = parseRetry(v); err != nil {
+			return err
+		}
+	}
+	if v, has := m["Catch"]; has {
+		if s.catch, err = parseCatch(v); err != nil {
+			return err
 		}
 	}
 	return nil

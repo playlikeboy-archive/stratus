@@ -178,7 +178,7 @@ func TestPipeline(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			e := &execution{m: &machine{def: d, name: "m"}, name: "e"}
+			e := &thread{execution: &execution{m: &machine{def: d, name: "m"}, name: "e"}}
 			out, err := e.runPass(d.states["S"], mustJSON(t, tt.input), time.Unix(0, 0))
 			if err != nil {
 				t.Fatal(err)
