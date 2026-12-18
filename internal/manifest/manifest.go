@@ -19,6 +19,7 @@ import (
 
 	"github.com/stratus-emulator/stratus/internal/awsapi"
 	"github.com/stratus-emulator/stratus/internal/dynamodb"
+	"github.com/stratus-emulator/stratus/internal/iam"
 	"github.com/stratus-emulator/stratus/internal/kinesis"
 	"github.com/stratus-emulator/stratus/internal/s3"
 	"github.com/stratus-emulator/stratus/internal/sfn"
@@ -33,6 +34,7 @@ type Targets struct {
 	S3       *s3.Service
 	DynamoDB *dynamodb.Service
 	SFN      *sfn.Service
+	IAM      *iam.Service
 }
 
 // Manifest is the resources to create; the zero value creates nothing.
@@ -48,6 +50,8 @@ type Manifest struct {
 	DynamoDB DynamoDB `yaml:"dynamodb"`
 	// StepFunctions is applied last: a state machine may refer to the other resources.
 	StepFunctions StepFunctions `yaml:"stepFunctions"`
+	// IAM is applied first: the other resources may name its roles.
+	IAM IAM `yaml:"iam"`
 }
 
 type S3 struct {
@@ -158,6 +162,9 @@ func Load(path string) (Manifest, error) {
 	if err := m.readDefinitionFiles(filepath.Dir(path)); err != nil {
 		return Manifest{}, fmt.Errorf("manifest %s: %w", path, err)
 	}
+	if err := m.IAM.readFiles(filepath.Dir(path)); err != nil {
+		return Manifest{}, fmt.Errorf("manifest %s: %w", path, err)
+	}
 	return m, nil
 }
 
@@ -266,11 +273,19 @@ func (m Manifest) validate() error {
 		}
 		machines[sm.Name] = true
 	}
+	if err := m.IAM.validate(); err != nil {
+		return err
+	}
 	return nil
 }
 
 // Apply creates the manifest's resources.
 func (m Manifest) Apply(t Targets) error {
+	if t.IAM != nil {
+		if err := m.IAM.apply(t.IAM); err != nil {
+			return err
+		}
+	}
 	if err := m.applyQueues(t.Identity, t.SQS); err != nil {
 		return err
 	}

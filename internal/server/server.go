@@ -15,11 +15,13 @@ import (
 	"github.com/stratus-emulator/stratus/internal/clock"
 	"github.com/stratus-emulator/stratus/internal/dynamodb"
 	"github.com/stratus-emulator/stratus/internal/gateway"
+	"github.com/stratus-emulator/stratus/internal/iam"
 	"github.com/stratus-emulator/stratus/internal/kinesis"
 	"github.com/stratus-emulator/stratus/internal/manifest"
 	"github.com/stratus-emulator/stratus/internal/s3"
 	"github.com/stratus-emulator/stratus/internal/sfn"
 	"github.com/stratus-emulator/stratus/internal/sqs"
+	"github.com/stratus-emulator/stratus/internal/sts"
 )
 
 // Config is what an emulator is built from. Zero fields take the defaults.
@@ -84,6 +86,8 @@ func New(cfg Config) (*Server, error) {
 	tables := dynamodb.New(cfg.Identity, cfg.Clock)
 	machines := sfn.New(cfg.Identity, cfg.Clock)
 	machines.RegisterIntegration(sqsSendMessageResource, sqsSendMessage(queues))
+	identities := iam.New(cfg.Identity, cfg.Clock)
+	tokens := sts.New(cfg.Identity, cfg.Clock, identities)
 	s := &Server{
 		identity: cfg.Identity,
 		manifest: cfg.Manifest,
@@ -96,6 +100,8 @@ func New(cfg Config) (*Server, error) {
 		stateDir:    cfg.StateDir,
 		persistence: cfg.Manifest.PersistenceFor(cfg.StateDir != ""),
 	}
+	s.targets.IAM = identities
+	s.gateway.Add(identities, tokens)
 	s.control.HandleFunc("GET /_stratus/ready", s.handleReady)
 	s.control.HandleFunc("POST /_stratus/reset", s.handleReset)
 	s.control.HandleFunc("POST /_stratus/save", s.handleSave)

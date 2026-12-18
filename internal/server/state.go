@@ -37,6 +37,7 @@ func (s *Server) stateFiles() []stateFile {
 		{manifest.ServiceKinesis, "kinesis.json", s.targets.Kinesis},
 		{manifest.ServiceS3, "s3.json", s.targets.S3},
 		{manifest.ServiceDynamoDB, "dynamodb.json", s.targets.DynamoDB},
+		{manifest.ServiceIAM, "iam.json", s.targets.IAM},
 		{manifest.ServiceStepFunctions, "stepfunctions.json", s.targets.SFN},
 	}
 }

@@ -7,6 +7,7 @@ const (
 	ServiceS3            = "s3"
 	ServiceDynamoDB      = "dynamodb"
 	ServiceStepFunctions = "stepFunctions"
+	ServiceIAM           = "iam"
 )
 
 // Persistence says which resources keep their data across a restart.
@@ -28,6 +29,7 @@ func (m Manifest) PersistenceFor(stateDir bool) Persistence {
 		services: map[string]*bool{
 			ServiceSQS: m.SQS.Persistence, ServiceKinesis: m.Kinesis.Persistence, ServiceS3: m.S3.Persistence,
 			ServiceDynamoDB: m.DynamoDB.Persistence, ServiceStepFunctions: m.StepFunctions.Persistence,
+			ServiceIAM: m.IAM.Persistence,
 		},
 		resources: map[string]map[string]bool{},
 	}
@@ -55,6 +57,7 @@ func (m Manifest) PersistenceFor(stateDir bool) Persistence {
 	for _, sm := range m.StepFunctions.StateMachines {
 		set(ServiceStepFunctions, sm.Name, sm.Persistence)
 	}
+	m.IAM.persistence(set)
 	return p
 }
 
