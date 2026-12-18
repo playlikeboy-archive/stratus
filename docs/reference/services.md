@@ -114,8 +114,9 @@ settings, account settings, and the newer channel and queue operations of the AP
 **Verified with:** the AWS SDK for Go v2 over HTTP/1.1, h2c and HTTP/2 over TLS (in the test
 suite), the AWS SDK for Java v2 async client (2.33, Netty, HTTP/2) over h2c and over TLS with and
 without ALPN, and a KCL 2.7.4 consumer with enhanced fan-out that read on through an
-`UpdateShardCount`, by hand. The KCL's lease table needs DynamoDB's legacy `Expected` parameter,
-which stratus's DynamoDB refuses: that run kept its leases in DynamoDB Local.
+`UpdateShardCount`, by hand; that run kept its leases in DynamoDB Local. stratus's DynamoDB now
+takes the legacy `Expected` and `AttributeUpdates` parameters the KCL's lease table uses, and the
+test suite makes the lease calls the KCL makes, but a KCL run against it has not been made by hand.
 
 ## S3
 
@@ -233,7 +234,7 @@ DynamoDB Streams (`X-Amz-Target: DynamoDBStreams_20120810.*`, signed for `dynamo
 `DescribeStream` · `GetRecords` · `GetShardIterator` · `ListStreams`
 
 **Covers:** the full expression language (conditions, filters, projections, updates), the legacy
-parameters (`Expected`, `QueryFilter`, `ConditionalOperator`), local and global secondary indexes
+parameters (see below), local and global secondary indexes
 with every projection, pagination, batches, transactions, TTL; `UpdateTable` creating and deleting
 global indexes, changing the billing mode and the table's and indexes' provisioned throughput,
 enabling and disabling the stream and deletion protection, which `DeleteTable` honours; tags on
@@ -247,6 +248,26 @@ Kinesis streaming destinations, imports and exports, resource policies.
 
 TTL deletes expired items every `-ttl-interval`, or on `POST /_stratus/expire-ttl`. Like DynamoDB,
 it ignores a TTL attribute that is not a number, and one more than five years in the past.
+
+**Legacy parameters.** The parameters from before expressions work as in DynamoDB: `Expected`
+(both the `Value`/`Exists` form and the `ComparisonOperator`/`AttributeValueList` form) on
+`PutItem`, `UpdateItem` and `DeleteItem`; `AttributeUpdates` (`PUT`, `ADD`, `DELETE`) on
+`UpdateItem`; `AttributesToGet` on `GetItem`, `BatchGetItem`, `Query` and `Scan`; `KeyConditions`
+and `QueryFilter` on `Query`; `ScanFilter` on `Scan`; `ConditionalOperator` (`AND`, `OR`) for
+`Expected` and the filters. Every comparison operator (`EQ`, `NE`, `LE`, `LT`, `GE`, `GT`,
+`NOT_NULL`, `NULL`, `CONTAINS`, `NOT_CONTAINS`, `BEGINS_WITH`, `IN`, `BETWEEN`) is checked for its
+number and types of arguments. stratus translates them into the expressions they stand for, so
+indexes, stream records, consumed capacity, `ReturnValues` and
+`ReturnValuesOnConditionCheckFailure` behave as with expressions, and a request that has both
+legacy and expression parameters is a `ValidationException`. Known differences:
+
+- `NE` and `NOT_CONTAINS` are evaluated as `<>` and `NOT contains()`, so both hold when the
+  attribute is missing.
+- `TransactWriteItems` and `TransactGetItems` take no legacy parameters, as in DynamoDB; legacy
+  parameters an operation does not have are ignored.
+- The wording of some validation errors of the legacy parameters (invalid `Expected` combinations,
+  `ConditionalOperator` without conditions, `AttributesToGet` with another `Select`) may differ
+  from DynamoDB's.
 
 **`UpdateTable`** differs from DynamoDB in a few ways:
 

@@ -194,8 +194,9 @@ func TestRawHTTP(t *testing.T) {
 	if status != http.StatusBadRequest || !strings.Contains(body, "SerializationException") {
 		t.Fatalf("malformed JSON = %d %s", status, body)
 	}
-	status, body = send("Query", `{"TableName":"orders","KeyConditions":{}}`)
-	if status != http.StatusBadRequest || !strings.Contains(body, "legacy parameter KeyConditions") {
-		t.Fatalf("legacy parameter = %d %s", status, body)
+	status, body = send("Query", `{"TableName":"orders","KeyConditions":{},"KeyConditionExpression":"customer = :c"}`)
+	if status != http.StatusBadRequest || !strings.Contains(body, "Non-expression parameters: {KeyConditions} "+
+		"Expression parameters: {KeyConditionExpression}") {
+		t.Fatalf("legacy and expression parameters = %d %s", status, body)
 	}
 }
