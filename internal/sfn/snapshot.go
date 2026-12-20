@@ -182,7 +182,9 @@ func (s *Service) Restore(data []byte, keep func(name string) bool) error {
 	executions := make(map[string]*execution, len(snap.Executions))
 	var resume []resumption
 	for _, es := range snap.Executions {
-		if !kept(es.Machine.Name) {
+		if !kept(es.Machine.Name) || es.Machine.Type == typeExpress {
+			// An older stratus kept the executions of EXPRESS machines, which
+			// Step Functions does not record.
 			continue
 		}
 		e, r, err := s.restoreExecution(es, machines)

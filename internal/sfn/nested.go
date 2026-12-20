@@ -51,37 +51,29 @@ func (s *Service) startExecutionTask(mode syncMode) Integration {
 				input = trimmed
 			}
 		}
-		arn, err := s.StartExecution(p.StateMachineArn, p.Name, input)
+		e, err := s.startExecution(p.StateMachineArn, p.Name, input)
 		if err != nil {
 			return nil, stepFunctionsError(err)
 		}
-		v, err := s.describeExecution(arn)
-		if err != nil {
-			return nil, stepFunctionsError(err)
-		}
-		started, err := json.Marshal(map[string]any{"ExecutionArn": arn, "StartDate": v.started.UnixMilli()})
+		started, err := json.Marshal(map[string]any{"ExecutionArn": e.arn, "StartDate": e.started.UnixMilli()})
 		if err != nil || mode == syncNone {
 			return started, err
 		}
 		TaskSubmitted(ctx, started)
-		return s.awaitExecution(ctx, arn, mode)
+		return s.awaitExecution(ctx, e, mode)
 	}
 }
 
 // awaitExecution waits for the execution to end. If the waiting task is
 // stopped first, the execution is stopped too, as Step Functions does for a
 // .sync task.
-func (s *Service) awaitExecution(ctx context.Context, arn string, mode syncMode) (json.RawMessage, error) {
-	s.mu.Lock()
-	e, ok := s.executions[arn]
-	s.mu.Unlock()
-	if !ok {
-		return nil, &IntegrationError{Name: errTaskFailed, Cause: "the execution " + arn + " is gone"}
-	}
+func (s *Service) awaitExecution(ctx context.Context, e *execution, mode syncMode) (json.RawMessage, error) {
 	select {
 	case <-e.done:
 	case <-ctx.Done():
-		_, _ = s.stopExecution(arn, "States.Aborted", "The execution that started it was stopped.")
+		s.mu.Lock()
+		e.abortLocked("States.Aborted", "The execution that started it was stopped.")
+		s.mu.Unlock()
 		return nil, ctx.Err()
 	}
 	s.mu.Lock()
