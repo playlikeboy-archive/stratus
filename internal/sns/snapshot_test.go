@@ -14,7 +14,10 @@ import (
 func TestSnapshotRoundTrip(t *testing.T) {
 	e := newEnv(t)
 	ctx := t.Context()
-	fifo := e.createTopic(t, "ledger.fifo", map[string]string{"FifoTopic": "true", "DisplayName": "Ledger"})
+	fifo := e.createTopic(t, "ledger.fifo", map[string]string{
+		"FifoTopic": "true", "DisplayName": "Ledger", "MaximumMessageSize": "524288",
+		"SQSFailureFeedbackRoleArn": "arn:aws:iam::000000000000:role/Feedback", "SQSSuccessFeedbackSampleRate": "10",
+	})
 	scratch := e.createTopic(t, "scratch", nil)
 	_, queueARN := e.createQueue(t, "ledger.fifo")
 	subARN := e.subscribe(t, fifo, "sqs", queueARN, map[string]string{
@@ -46,7 +49,8 @@ func TestSnapshotRoundTrip(t *testing.T) {
 		t.Fatalf("subscription attributes = %v", attrs)
 	}
 	topicAttrs, _ := other.svc.TopicAttributes(fifo)
-	if topicAttrs["DisplayName"] != "Ledger" {
+	if topicAttrs["DisplayName"] != "Ledger" || topicAttrs["MaximumMessageSize"] != "524288" ||
+		topicAttrs["SQSFailureFeedbackRoleArn"] != "arn:aws:iam::000000000000:role/Feedback" || topicAttrs["SQSSuccessFeedbackSampleRate"] != "10" {
 		t.Fatalf("topic attributes = %v", topicAttrs)
 	}
 	// The deduplication window and the sequence go on.

@@ -22,6 +22,10 @@ const fifoSuffix = ".fifo"
 type Service struct {
 	identity awsapi.Identity
 	clock    clock.Clock
+	// authz is set when IAM enforcement is on; nil checks nothing.
+	authz awsapi.Authorizer
+	// faults is set when faults can be injected; nil injects none.
+	faults awsapi.FaultInjector
 
 	mu     sync.Mutex
 	queues map[string]*queue
@@ -89,6 +93,9 @@ type SendInput struct {
 	// DeduplicationID is required on a FIFO queue without content-based
 	// deduplication and rejected on a standard queue.
 	DeduplicationID string
+	// FromTopic marks a message SNS delivers: the queue's MaximumMessageSize
+	// does not apply to it, only the most SQS takes.
+	FromTopic bool
 }
 
 // SendOutput describes a sent message.

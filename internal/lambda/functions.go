@@ -86,7 +86,7 @@ func isVariableName(k string) bool {
 func checkTimeoutMemory(timeout, memory *int) error {
 	if timeout != nil && (*timeout < 1 || *timeout > maxTimeout) {
 		return errInvalidParameter("1 validation error detected: Value '" + strconv.Itoa(*timeout) +
-			"' at 'timeout' failed to satisfy constraint: Member must have value less than or equal to 900")
+			"' at 'timeout' failed to satisfy constraint: Member must have value less than or equal to 1800")
 	}
 	if memory != nil && (*memory < minMemory || *memory > maxMemory) {
 		return errInvalidParameter("'MemorySize' value failed to satisfy constraint: Member must have value between 128 and 10240")
@@ -355,7 +355,7 @@ func (s *Service) getFunction(ref, qualifierParam, baseURL string) (getFunctionO
 	if v.Code.ImageURI != "" {
 		out.Code = codeLocation{RepositoryType: "ECR", ImageUri: v.Code.ImageURI, ResolvedImageUri: v.Code.ImageURI}
 	} else {
-		out.Code = codeLocation{RepositoryType: "S3", Location: baseURL + ControlPath + "code/" + f.name + "/" + v.Code.File + ".zip"}
+		out.Code = codeLocation{RepositoryType: "S3", Location: baseURL + s.controlPath() + "code/" + f.name + "/" + v.Code.File + ".zip"}
 	}
 	if qualifier == "" {
 		out.Tags = maps.Clone(f.tags)

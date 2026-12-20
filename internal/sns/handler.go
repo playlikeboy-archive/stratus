@@ -79,6 +79,18 @@ func (s *Service) serve(w http.ResponseWriter, r *http.Request, control bool) {
 	if r.TLS != nil {
 		scheme = "https"
 	}
+	if s.authz != nil && !control {
+		if err := s.authorize(r, action, params(r.Form)); err != nil {
+			writeError(w, requestID, err)
+			return
+		}
+	}
+	if s.faults != nil && !control {
+		if err := s.fault(r, action, params(r.Form)); err != nil {
+			writeError(w, requestID, err)
+			return
+		}
+	}
 	signed := r.Header.Get("Authorization") != "" || r.URL.Query().Has("X-Amz-Signature")
 	result, err := handle(s, call{params: params(r.Form), baseURL: scheme + "://" + r.Host, signed: signed && !control})
 	if err != nil {

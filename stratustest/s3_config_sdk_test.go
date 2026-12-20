@@ -145,3 +145,75 @@ func TestQueuePermissionsEndToEnd(t *testing.T) {
 		t.Fatalf("RemovePermission: %v", err)
 	}
 }
+
+// PutBucketNotificationConfiguration validates its destinations: it sends an
+// s3:TestEvent to each queue and topic, and fails, storing nothing, when one
+// of them or a Lambda function does not exist; x-amz-skip-destination-validation
+// skips both.
+func TestBucketNotificationDestinationValidation(t *testing.T) {
+	srv := stratustest.Start(t, stratustest.WithManifest(topicManifest))
+	ctx := t.Context()
+	objects := s3Client(srv)
+	queues := newClient(srv)
+	const region, account = "eu-central-1", "000000000000"
+	queueARN := func(name string) *string { return aws.String("arn:aws:sqs:" + region + ":" + account + ":" + name) }
+	if _, err := objects.CreateBucket(ctx, &s3.CreateBucketInput{Bucket: aws.String("checked")}); err != nil {
+		t.Fatal(err)
+	}
+	put := func(cfg *types.NotificationConfiguration, skip bool) error {
+		in := &s3.PutBucketNotificationConfigurationInput{Bucket: aws.String("checked"), NotificationConfiguration: cfg}
+		if skip {
+			in.SkipDestinationValidation = aws.Bool(true)
+		}
+		_, err := objects.PutBucketNotificationConfiguration(ctx, in)
+		return err
+	}
+	stored := func() *s3.GetBucketNotificationConfigurationOutput {
+		out, err := objects.GetBucketNotificationConfiguration(ctx, &s3.GetBucketNotificationConfigurationInput{Bucket: aws.String("checked")})
+		if err != nil {
+			t.Fatalf("GetBucketNotificationConfiguration: %v", err)
+		}
+		return out
+	}
+
+	good := types.QueueConfiguration{QueueArn: queueARN("uploads"), Events: []types.Event{"s3:ObjectCreated:*"}}
+	for name, cfg := range map[string]*types.NotificationConfiguration{
+		"queue": {QueueConfigurations: []types.QueueConfiguration{good,
+			{QueueArn: queueARN("missing"), Events: []types.Event{"s3:ObjectCreated:*"}}}},
+		"topic": {TopicConfigurations: []types.TopicConfiguration{{
+			TopicArn: aws.String("arn:aws:sns:" + region + ":" + account + ":missing"), Events: []types.Event{"s3:ObjectCreated:*"}}}},
+		"function": {LambdaFunctionConfigurations: []types.LambdaFunctionConfiguration{{
+			LambdaFunctionArn: aws.String("arn:aws:lambda:" + region + ":" + account + ":function:missing"), Events: []types.Event{"s3:ObjectCreated:*"}}}},
+	} {
+		err := put(cfg, false)
+		if apiCode(err) != "InvalidArgument" || !strings.Contains(err.Error(), "Unable to validate the following destination configurations") {
+			t.Fatalf("missing %s: %v, want InvalidArgument", name, err)
+		}
+	}
+	if out := stored(); len(out.QueueConfigurations)+len(out.TopicConfigurations)+len(out.LambdaFunctionConfigurations) != 0 {
+		t.Fatalf("a failed PUT stored %+v", out)
+	}
+	// The queue that exists got a test event from the failed attempt, as
+	// in S3, which sends it while validating.
+	receiveAll(t, queues, "uploads")
+
+	if err := put(&types.NotificationConfiguration{QueueConfigurations: []types.QueueConfiguration{good}}, false); err != nil {
+		t.Fatalf("PutBucketNotificationConfiguration: %v", err)
+	}
+	got := receiveAll(t, queues, "uploads")
+	if len(got) != 1 || !strings.Contains(got[0], `"Event":"s3:TestEvent"`) || !strings.Contains(got[0], `"Bucket":"checked"`) {
+		t.Fatalf("test events = %v", got)
+	}
+
+	// Skipping validation stores a missing destination, and sends nothing.
+	missing := types.QueueConfiguration{QueueArn: queueARN("missing"), Events: []types.Event{"s3:ObjectCreated:*"}}
+	if err := put(&types.NotificationConfiguration{QueueConfigurations: []types.QueueConfiguration{good, missing}}, true); err != nil {
+		t.Fatalf("with x-amz-skip-destination-validation: %v", err)
+	}
+	if out := stored(); len(out.QueueConfigurations) != 2 {
+		t.Fatalf("stored %+v", out.QueueConfigurations)
+	}
+	if got := receiveAll(t, queues, "uploads"); len(got) != 0 {
+		t.Fatalf("messages after a skipped validation: %v", got)
+	}
+}

@@ -52,7 +52,7 @@ func indentedJSON(v any) string {
 	return string(b)
 }
 
-func (s *Server) loadTableExtra(p *detailPage) {
+func (s *account) loadTableExtra(p *detailPage) {
 	x := &tableExtra{}
 	if streams := s.targets.DynamoDB.Streams(p.Name); len(streams) > 0 {
 		latest := streams[len(streams)-1]
@@ -95,7 +95,7 @@ type consumerRow struct {
 // Created is when the consumer was registered.
 func (c consumerRow) Created() time.Time { return fromEpoch(c.ConsumerCreationTimestamp) }
 
-func (s *Server) loadStreamExtra(p *detailPage) {
+func (s *account) loadStreamExtra(p *detailPage) {
 	if p.Stream == nil {
 		return
 	}
@@ -129,11 +129,11 @@ type aliasRoute struct {
 	Weight  int
 }
 
-func (s *Server) sfnCall(action string, in, out any) error {
+func (s *account) sfnCall(action string, in, out any) error {
 	return s.callJSONOut("AWSStepFunctions."+action, sfnJSON, in, out)
 }
 
-func (s *Server) loadMachineExtra(p *detailPage) {
+func (s *account) loadMachineExtra(p *detailPage) {
 	arn := s.targets.SFN.StateMachineARN(p.Name)
 	x := &machineExtra{}
 	var versions struct {
@@ -180,7 +180,7 @@ func (s *Server) loadMachineExtra(p *detailPage) {
 
 // ---------- S3: the stored configuration ----------
 
-func (s *Server) loadBucketExtra(p *detailPage) {
+func (s *account) loadBucketExtra(p *detailPage) {
 	if c, err := s.targets.S3.BucketConfig(p.Name); err == nil {
 		p.BucketConfig = &c
 	}
@@ -196,7 +196,7 @@ func storedNames(c *s3.BucketConfigView) []string {
 	return out
 }
 
-func (s *Server) registerUIExtras() {
+func (s *account) registerUIExtras() {
 	k := func(op string, do operation) { s.operation("kinesis", "stream", "Kinesis", s.loadStream, op, do) }
 	k("register-consumer", func(p *detailPage, r *http.Request) (string, error) {
 		name := formValue(r, "consumer")
@@ -260,7 +260,7 @@ func (s *Server) registerUIExtras() {
 	})
 }
 
-func (s *Server) streamARN(name string) string {
+func (s *account) streamARN(name string) string {
 	if info, err := s.targets.Kinesis.Stream(name); err == nil {
 		return info.ARN
 	}

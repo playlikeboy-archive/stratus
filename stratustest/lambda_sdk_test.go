@@ -440,3 +440,57 @@ func writeZip(t *testing.T, path, bootstrap string) {
 		t.Fatal(err)
 	}
 }
+
+// A state machine may name a Lambda function that does not exist yet:
+// CreateStateMachine, UpdateStateMachine and ValidateStateMachineDefinition
+// check the definition only, and the Task fails when it runs, with the
+// error of Lambda's Invoke.
+func TestStepFunctionsTaskOfAMissingFunction(t *testing.T) {
+	srv := stratustest.Start(t)
+	ctx := t.Context()
+	machines := sfn.New(sfn.Options{Region: stratustest.Region, BaseEndpoint: aws.String(srv.URL), Credentials: credentials()})
+	definition := func(catch string) *string {
+		return aws.String(`{"StartAt":"Call","States":{
+		  "Call":{"Type":"Task","Resource":"arn:aws:lambda:eu-central-1:000000000000:function:not-yet"` + catch + `,"End":true},
+		  "Caught":{"Type":"Pass","End":true}}}`)
+	}
+	uncaught := strings.Replace(*definition(""), `,
+		  "Caught":{"Type":"Pass","End":true}`, "", 1)
+
+	valid, err := machines.ValidateStateMachineDefinition(ctx, &sfn.ValidateStateMachineDefinitionInput{Definition: aws.String(uncaught)})
+	if err != nil || valid.Result != sfntypes.ValidateStateMachineDefinitionResultCodeOk {
+		t.Fatalf("ValidateStateMachineDefinition = %+v, %v", valid, err)
+	}
+	created, err := machines.CreateStateMachine(ctx, &sfn.CreateStateMachineInput{
+		Name: aws.String("early"), Definition: aws.String(uncaught), RoleArn: aws.String("arn:aws:iam::000000000000:role/r"),
+	})
+	if err != nil {
+		t.Fatalf("CreateStateMachine with a function that does not exist yet: %v", err)
+	}
+	run := func() *sfn.DescribeExecutionOutput {
+		t.Helper()
+		started, err := machines.StartExecution(ctx, &sfn.StartExecutionInput{StateMachineArn: created.StateMachineArn})
+		if err != nil {
+			t.Fatalf("StartExecution: %v", err)
+		}
+		var out *sfn.DescribeExecutionOutput
+		waitFor(t, "the execution", func() bool {
+			out, err = machines.DescribeExecution(ctx, &sfn.DescribeExecutionInput{ExecutionArn: started.ExecutionArn})
+			return err == nil && out.Status != sfntypes.ExecutionStatusRunning
+		})
+		return out
+	}
+	if out := run(); out.Status != sfntypes.ExecutionStatusFailed || aws.ToString(out.Error) != "Lambda.ResourceNotFoundException" {
+		t.Errorf("execution ended %s with %s: %s", out.Status, aws.ToString(out.Error), aws.ToString(out.Cause))
+	}
+
+	if _, err := machines.UpdateStateMachine(ctx, &sfn.UpdateStateMachineInput{
+		StateMachineArn: created.StateMachineArn,
+		Definition:      definition(`,"Catch":[{"ErrorEquals":["Lambda.ResourceNotFoundException"],"Next":"Caught"}]`),
+	}); err != nil {
+		t.Fatalf("UpdateStateMachine: %v", err)
+	}
+	if out := run(); out.Status != sfntypes.ExecutionStatusSucceeded || !strings.Contains(aws.ToString(out.Output), `"Error":"Lambda.ResourceNotFoundException"`) {
+		t.Errorf("caught execution ended %s with %s", out.Status, aws.ToString(out.Output))
+	}
+}

@@ -47,8 +47,9 @@ func TestPathGet(t *testing.T) {
 	}
 }
 
-func TestPathRejectsRichSyntax(t *testing.T) {
-	for _, raw := range []string{"a.b", "$..a", "$.*", "$.a[*]", "$.a[1:2]", "$.a[?(@.x)]", "$.a[1,2]", "$.a[", "$.", "$['a'"} {
+func TestPathRejectsBadSyntax(t *testing.T) {
+	for _, raw := range []string{"a.b", "$.a[", "$.", "$['a'", "$..", "$.a[]", "$.a[x]", "$.a[1:2:3]", "$.a[?@.x]",
+		"$.a[?(@.x ==)]", "$.a[?(@.x =~ 'b')]", "$.a.length()", "$.a b"} {
 		t.Run(raw, func(t *testing.T) {
 			if _, err := parsePath(raw); err == nil {
 				t.Errorf("parsePath(%q) succeeded", raw)
@@ -128,7 +129,7 @@ func TestTemplateErrors(t *testing.T) {
 		"not a string":     `{"a.$":1}`,
 		"not a path":       `{"a.$":"nope"}`,
 		"unknown function": `{"a.$":"States.MathSubtract(1,2)"}`,
-		"wildcard path":    `{"a.$":"$.x[*]"}`,
+		"bad path":         `{"a.$":"$.x[*"}`,
 		"arity":            `{"a.$":"States.UUID(1)"}`,
 		"unclosed":         `{"a.$":"States.Array(1"}`,
 	} {

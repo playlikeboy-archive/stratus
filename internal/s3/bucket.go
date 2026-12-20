@@ -21,6 +21,7 @@ type tagTarget struct {
 
 type bucket struct {
 	name          string
+	owner         string // the account that created it
 	region        string
 	createdAt     time.Time
 	versioning    string

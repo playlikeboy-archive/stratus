@@ -24,6 +24,9 @@ func (s *Service) EnsureBucket(name string, opts BucketOptions) error {
 		return s.CreateBucket(name, opts)
 	}
 	defer s.mu.Unlock()
+	if b.owner != s.identity.Account {
+		return errBucketTaken()
+	}
 	switch {
 	case opts.Versioning:
 		b.versioning = versioningEnabled

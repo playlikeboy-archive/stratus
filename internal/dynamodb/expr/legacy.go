@@ -136,7 +136,7 @@ func LegacyConditions(param string, conds map[string]LegacyCondition, or bool) (
 
 // LegacyKeyCondition builds the key condition of a Query's KeyConditions,
 // against the key schema queried.
-func LegacyKeyCondition(conds map[string]LegacyCondition, partitionKey, sortKey string) (KeyCondition, error) {
+func LegacyKeyCondition(conds map[string]LegacyCondition, partitionKey, sortKey []string) (KeyCondition, error) {
 	ops := map[string]string{
 		"EQ": "=", "LT": "<", "LE": "<=", "GT": ">", "GE": ">=", "BETWEEN": "BETWEEN", "BEGINS_WITH": "begins_with",
 	}

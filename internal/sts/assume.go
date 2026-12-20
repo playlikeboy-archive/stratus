@@ -48,6 +48,7 @@ type assumption struct {
 	session                            string
 	duration                           int
 	packed                             *int
+	with                               session // the session policies and tags
 }
 
 // readAssumption reads the parameters every AssumeRole* operation shares.
@@ -75,8 +76,10 @@ func (s *Service) readAssumption(q *awsquery.Request, needSessionName bool) (ass
 	}
 	maxDuration := roleMaxDuration
 	a.roleID = stableID("AROA", a.roleARN)
-	if role, ok := s.iam.Role(a.roleARN); ok {
-		a.roleID, a.roleName, maxDuration = role.ID, role.Name, role.MaxSessionDuration
+	if identities := s.identities(a.account); identities != nil {
+		if role, ok := identities.Role(a.roleARN); ok {
+			a.roleID, a.roleName, maxDuration = role.ID, role.Name, role.MaxSessionDuration
+		}
 	}
 	var err error
 	if a.duration, err = durationParam(q, defaultDuration, minDuration, roleMaxDuration); err != nil {
@@ -88,6 +91,8 @@ func (s *Service) readAssumption(q *awsquery.Request, needSessionName bool) (ass
 	if a.packed, err = packedPolicySize(q); err != nil {
 		return a, err
 	}
+	a.with = sessionPolicies(q)
+	a.with.source = a.roleARN
 	return a, nil
 }
 
@@ -119,6 +124,24 @@ func packedPolicySize(q *awsquery.Request) (*int, error) {
 	return &percent, nil
 }
 
+// sessionPolicies reads the session policies and tags of a request.
+func sessionPolicies(q *awsquery.Request) session {
+	var with session
+	with.policy = q.String("Policy")
+	for _, t := range q.Structs("PolicyArns", "arn") {
+		if t["arn"] != "" {
+			with.policyARNs = append(with.policyARNs, t["arn"])
+		}
+	}
+	for _, t := range q.Structs("Tags", "Key", "Value") {
+		if with.tags == nil {
+			with.tags = map[string]string{}
+		}
+		with.tags[t["Key"]] = t["Value"]
+	}
+	return with
+}
+
 type assumedRoleUser struct {
 	AssumedRoleID string `xml:"AssumedRoleId"`
 	Arn           string `xml:"Arn"`
@@ -130,7 +153,7 @@ func (s *Service) grant(a assumption) (credentials, assumedRoleUser) {
 		AssumedRoleID: a.roleID + ":" + a.session,
 		Arn:           "arn:aws:sts::" + a.account + ":assumed-role/" + a.roleName + "/" + a.session,
 	}
-	return s.issue(user.AssumedRoleID, user.Arn, "role", time.Duration(a.duration)*time.Second), user
+	return s.issue(a.account, user.AssumedRoleID, user.Arn, "role", time.Duration(a.duration)*time.Second, a.with), user
 }
 
 type assumeRoleResult struct {
@@ -269,7 +292,7 @@ func (s *Service) getSessionToken(q *awsquery.Request) (any, error) {
 		return nil, err
 	}
 	d = min(d, maxDuration)
-	return sessionTokenResult{s.issue(c.userID, c.arn, "session", time.Duration(d)*time.Second)}, nil
+	return sessionTokenResult{s.issue(c.account, c.userID, c.arn, "session", time.Duration(d)*time.Second, session{source: c.arn})}, nil
 }
 
 type federatedUser struct {
@@ -312,8 +335,10 @@ func (s *Service) getFederationToken(q *awsquery.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	user := federatedUser{FederatedUserID: s.identity.Account + ":" + name,
-		Arn: "arn:aws:sts::" + s.identity.Account + ":federated-user/" + name}
-	creds := s.issue(user.FederatedUserID, user.Arn, "federated", time.Duration(d)*time.Second)
+	user := federatedUser{FederatedUserID: c.account + ":" + name,
+		Arn: "arn:aws:sts::" + c.account + ":federated-user/" + name}
+	with := sessionPolicies(q)
+	with.source = c.arn
+	creds := s.issue(c.account, user.FederatedUserID, user.Arn, "federated", time.Duration(d)*time.Second, with)
 	return federationTokenResult{Credentials: creds, FederatedUser: user, PackedPolicySize: packed}, nil
 }

@@ -61,24 +61,40 @@ manifest's resources again, without a restart.
 | `WithManifest(yaml)` | the resources of a manifest written in the test |
 | `WithManifestFile(path)` | the resources of a manifest file |
 | `WithTTLInterval(d)` | deletes expired DynamoDB items in the background every `d` |
+| `WithScheduleInterval(d)` | fires the EventBridge scheduled rules and Scheduler schedules whose time has come every `d` |
 | `WithTLS()` | serves HTTPS; give the AWS client `srv.Client()` as its `HTTPClient` |
+| `WithIAMEnforcement()` | [enforces IAM policies](iam-enforcement.md): a request its caller's policies do not allow is denied |
+| `WithIAMLog()` | evaluates IAM policies and denies nothing; `srv.IAMDenials()` lists what would be denied |
+| `WithCapacityEnforcement()` | [throttles](throttling-and-failures.md#capacity-enforcement) what exceeds a DynamoDB table's provisioned throughput or a Kinesis shard's limits. *Newer than 0.4.0* |
 
 | Method | Effect |
 |---|---|
 | `srv.URL` | the endpoint for the AWS SDK (`BaseEndpoint`) |
 | `srv.Reset()` | back to the manifest's state |
 | `srv.ExpireTTL()` | deletes expired DynamoDB items now, returning how many |
+| `srv.FireSchedules()` | fires every enabled EventBridge scheduled rule and Scheduler schedule now, returning how many |
 | `srv.Client()` | an HTTP client that trusts the emulator's certificate (with `WithTLS`) |
+| `srv.Accounts()` | the accounts the emulator holds, the default one first |
+| `srv.IAMDenials()` | the requests IAM enforcement denied or would have denied |
+| `srv.InjectFault(f)` | makes the calls the [fault](throttling-and-failures.md#fault-injection) `f` matches fail, with throttling or any other error, or answer late; returns its id. *Newer than 0.4.0* |
+| `srv.Faults()`, `srv.RemoveFault(id)`, `srv.ClearFaults()` | the faults there are; removes one; removes all |
+
+`stratustest.Credentials("111111111111")` returns credentials that act in that account, for tests
+of code that spans [several accounts](accounts.md).
 
 ## Deterministic time
 
 Nothing time-driven happens on its own unless you ask for it:
 
 - DynamoDB TTL deletes items only on `srv.ExpireTTL()` or with `WithTTLInterval`.
+- EventBridge scheduled rules and Scheduler schedules fire only on `srv.FireSchedules()` or with
+  `WithScheduleInterval`.
 - S3 lifecycle rules and Kinesis retention trimming do not run by themselves.
 - SQS drops a message past its retention when its queue is next used, as SQS does.
 
-A test therefore sees exactly the data it wrote.
+A test therefore sees exactly the data it wrote. Nothing fails on its own either: no call is
+throttled or answers an internal error unless the test
+[asks for it](throttling-and-failures.md).
 
 ## When to use Testcontainers instead
 

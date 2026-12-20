@@ -4,8 +4,9 @@
 // StreamsAPI, DynamoDB Streams.
 //
 // Every operation, and every transaction as a whole, runs under one lock, so
-// each is atomic. Tables are ACTIVE as soon as they are created and are never
-// throttled.
+// each is atomic. Tables are ACTIVE as soon as they are created. They are
+// throttled only with EnforceCapacity, and then at their provisioned
+// throughput.
 package dynamodb
 
 import (
@@ -21,6 +22,12 @@ import (
 type Service struct {
 	identity awsapi.Identity
 	clock    clock.Clock
+	// authz is set when IAM enforcement is on; nil checks nothing.
+	authz awsapi.Authorizer
+	// faults is set when faults can be injected; nil injects none.
+	faults awsapi.FaultInjector
+	// capacity is set when provisioned throughput is enforced.
+	capacity bool
 
 	mu     sync.Mutex
 	tables map[string]*table
@@ -28,10 +35,16 @@ type Service struct {
 	// disabled ones included; seq is the latest sequence number given.
 	streams map[string]*stream
 	seq     uint64
+	// tokens are the ClientRequestTokens of the TransactWriteItems requests
+	// that succeeded in the last ten minutes.
+	tokens map[string]usedToken
 }
 
 func New(identity awsapi.Identity, c clock.Clock) *Service {
-	return &Service{identity: identity, clock: c, tables: map[string]*table{}, streams: map[string]*stream{}}
+	return &Service{
+		identity: identity, clock: c, tables: map[string]*table{}, streams: map[string]*stream{},
+		tokens: map[string]usedToken{},
+	}
 }
 
 func (s *Service) Name() string         { return "dynamodb" }
@@ -46,6 +59,7 @@ func (s *Service) Reset() {
 		st.wake()
 	}
 	s.streams = map[string]*stream{}
+	s.tokens = map[string]usedToken{}
 }
 
 // CreateTable creates a table, ACTIVE at once. It fails with a
@@ -74,11 +88,16 @@ func (s *Service) createTable(spec TableSpec) (*table, error) {
 	return t, nil
 }
 
-// table returns the named table; the caller holds the lock.
-func (s *Service) table(name string) (*table, error) {
-	if name == "" {
+// table returns the table a request names, by its name or its ARN; the
+// caller holds the lock.
+func (s *Service) table(ref string) (*table, error) {
+	if ref == "" {
 		return nil, errValidation("1 validation error detected: Value null at 'tableName' failed to satisfy " +
 			"constraint: Member must not be null")
+	}
+	name, err := s.tableName(ref)
+	if err != nil {
+		return nil, err
 	}
 	t, ok := s.tables[name]
 	if !ok {

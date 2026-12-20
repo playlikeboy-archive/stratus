@@ -13,20 +13,12 @@ import (
 
 	"github.com/stratus-emulator/stratus/internal/awsapi"
 	"github.com/stratus-emulator/stratus/internal/clock"
-	"github.com/stratus-emulator/stratus/internal/dynamodb"
-	"github.com/stratus-emulator/stratus/internal/events"
+	"github.com/stratus-emulator/stratus/internal/fault"
 	"github.com/stratus-emulator/stratus/internal/gateway"
-	"github.com/stratus-emulator/stratus/internal/iam"
-	"github.com/stratus-emulator/stratus/internal/kinesis"
 	"github.com/stratus-emulator/stratus/internal/lambda"
 	"github.com/stratus-emulator/stratus/internal/manifest"
 	"github.com/stratus-emulator/stratus/internal/s3"
-	"github.com/stratus-emulator/stratus/internal/scheduler"
-	"github.com/stratus-emulator/stratus/internal/secretsmanager"
-	"github.com/stratus-emulator/stratus/internal/sfn"
 	"github.com/stratus-emulator/stratus/internal/sns"
-	"github.com/stratus-emulator/stratus/internal/sqs"
-	"github.com/stratus-emulator/stratus/internal/ssm"
 	"github.com/stratus-emulator/stratus/internal/sts"
 )
 
@@ -49,34 +41,70 @@ type Config struct {
 	// StateInterval is how often the state is saved, besides on Close.
 	// Zero: DefaultStateInterval.
 	StateInterval time.Duration
-	// ScheduleInterval is how often the EventBridge scheduled rules whose
-	// time has come are fired in the background. Zero: never by themselves,
+	// ScheduleInterval is how often the EventBridge scheduled rules and the
+	// Scheduler schedules whose time has come are fired in the background. Zero: never by themselves,
 	// only through FireSchedules or POST /_stratus/fire-schedules, so tests
 	// stay deterministic.
 	ScheduleInterval time.Duration
+	// IAM says what the emulator does with IAM policies: nothing (IAMOff,
+	// the default), deny what they do not allow (IAMEnforce), or allow
+	// everything and keep what would have been denied (IAMLog).
+	IAM IAMMode
+	// EnforceCapacity makes the services refuse what exceeds the capacity
+	// of a resource, as AWS does: DynamoDB the reads and writes beyond the
+	// provisioned throughput of a table or a global secondary index,
+	// Kinesis those beyond the limits of a shard of a stream in the
+	// provisioned mode. Off, the default, nothing is ever throttled.
+	EnforceCapacity bool
 }
 
 // Server is one emulator. It is ready as soon as New returns: the manifest's
-// resources already exist.
+// resources already exist, in every account it declares.
+//
+// The emulator holds several AWS accounts, each a full set of services of
+// its own (see account). The embedded account is the default one, that of
+// Config.Identity: every request whose credentials name no other account
+// acts in it, so an emulator used with one account is that account.
 type Server struct {
+	*account // the default account
+
 	// resetMu makes a reset one step: two interleaved resets would each find
 	// the other's resources in the way.
 	resetMu  sync.Mutex
-	identity awsapi.Identity
+	clock    clock.Clock
 	manifest manifest.Manifest
-	targets  manifest.Targets
 	gateway  *gateway.Gateway
 	control  *http.ServeMux
 	dataDir  string // this emulator's own directory of object bytes, removed by Close unless it is under stateDir
 
-	stateDir    string // empty: nothing is kept
-	persistence manifest.Persistence
+	stateDir string // empty: nothing is kept
 
 	closeOnce sync.Once
 	closed    chan struct{} // closed by Close; stops the background TTL expiry
 
-	schedules *scheduler.Service
-	lambdaDir string // where Lambda keeps function code; removed by Close unless it is under stateDir
+	lambdaDir string // where Lambda keeps the default account's function code; removed by Close unless it is under stateDir
+
+	// buckets is S3 as the default account sees it. The buckets themselves
+	// are shared by every account: bucket names are one namespace.
+	buckets *s3.Service
+	// tokens is STS, one for every account: a role is assumed in the
+	// account its ARN names.
+	tokens *sts.Service
+	// accessKeys maps the access keys the manifest names to their accounts.
+	accessKeys map[string]string
+
+	// enforcer authorizes the requests when IAM is not off; nil when it is,
+	// and then no service checks anything.
+	enforcer *enforcer
+	// faults holds the fault rules; every service asks it before it runs
+	// an operation.
+	faults *fault.Injector
+	// capacity reports whether the services enforce capacity limits.
+	capacity bool
+
+	// mu guards accounts.
+	mu       sync.RWMutex
+	accounts map[string]*account // by account id, the default one included
 }
 
 func New(cfg Config) (*Server, error) {
@@ -89,26 +117,13 @@ func New(cfg Config) (*Server, error) {
 	if cfg.Clock == nil {
 		cfg.Clock = clock.System{}
 	}
+	if err := checkAccounts(cfg); err != nil {
+		return nil, err
+	}
 	dataDir, err := objectDir(cfg)
 	if err != nil {
 		return nil, err
 	}
-	queues := sqs.New(cfg.Identity, cfg.Clock)
-	streams := kinesis.New(cfg.Identity, cfg.Clock)
-	buckets := s3.New(cfg.Identity, cfg.Clock, dataDir)
-	buckets.SetQueueNotifier(notifyQueue(queues))
-	tables := dynamodb.New(cfg.Identity, cfg.Clock)
-	secrets := secretsmanager.New(cfg.Identity, cfg.Clock)
-	parameters := ssm.New(cfg.Identity, cfg.Clock)
-	machines := sfn.New(cfg.Identity, cfg.Clock)
-	machines.RegisterIntegration(sqsSendMessageResource, sqsSendMessage(queues))
-	identities := iam.New(cfg.Identity, cfg.Clock)
-	tokens := sts.New(cfg.Identity, cfg.Clock, identities)
-	topics := sns.New(cfg.Identity, cfg.Clock)
-	wireSNS(topics, queues, buckets, machines)
-	registerServiceIntegrations(machines, queues, streams, tables, buckets)
-	bus := events.New(cfg.Identity, cfg.Clock)
-	wireEvents(bus, queues, topics, streams, machines, buckets)
 	fnDir, err := lambdaDirOf(cfg)
 	if err != nil {
 		if cfg.StateDir == "" {
@@ -116,39 +131,51 @@ func New(cfg Config) (*Server, error) {
 		}
 		return nil, err
 	}
-	functions := lambda.New(lambda.Config{Identity: cfg.Identity, Clock: cfg.Clock, Dir: fnDir,
-		SQS: queues, Kinesis: streams, DynamoDB: tables, SNS: topics, S3: buckets})
-	wireLambda(functions, topics, buckets, machines)
-	wireEventsToLambda(bus, functions)
 	s := &Server{
-		identity: cfg.Identity,
+		clock:    cfg.Clock,
 		manifest: cfg.Manifest,
-		targets:  manifest.Targets{Identity: cfg.Identity, SQS: queues, Kinesis: streams, S3: buckets, DynamoDB: tables, SFN: machines, SecretsManager: secrets, SSM: parameters},
-		gateway:  gateway.New(queues, streams, buckets, tables, machines, secrets, parameters, topics).WithFallback(buckets),
 		control:  http.NewServeMux(),
 		dataDir:  dataDir,
 		closed:   make(chan struct{}),
 
-		stateDir:    cfg.StateDir,
-		persistence: cfg.Manifest.PersistenceFor(cfg.StateDir != ""),
+		stateDir:   cfg.StateDir,
+		lambdaDir:  fnDir,
+		buckets:    s3.New(cfg.Identity, cfg.Clock, dataDir),
+		accessKeys: cfg.Manifest.AccessKeys,
+		accounts:   map[string]*account{},
+		faults:     fault.NewInjector(),
+		capacity:   cfg.EnforceCapacity,
 	}
-	s.gateway.Register(tables.StreamsAPI())
-	s.targets.IAM = identities
-	s.gateway.Add(identities, tokens)
-	s.targets.SNS = topics
-	s.control.Handle(sns.ControlPath, topics.ControlHandler())
-	s.gateway.Add(bus)
-	s.targets.EventBridge = bus
-	s.addScheduler(bus, cfg.Clock)
+	s.buckets.SetFaultInjector(s.faults)
+	if cfg.IAM != IAMOff {
+		s.enforcer = newEnforcer(s, cfg.IAM)
+		s.buckets.SetAuthorizer(s.enforcer)
+	}
+	s.account = s.newAccount(cfg.Identity)
+	s.accounts[cfg.Identity.Account] = s.account
+	s.tokens = sts.New(cfg.Identity, cfg.Clock, s.targets.IAM)
+	if s.enforcer != nil {
+		s.tokens.SetAuthorizer(s.enforcer)
+	}
+	s.tokens.SetFaultInjector(s.faults)
+	s.tokens.SetAccounts(s.iamOf, func(key string) string { return s.callerOfKey(key).Account })
+	s.wireBuckets()
+	s.gateway = s.newGateway()
+
+	s.control.HandleFunc(sns.ControlPath, s.handleSNSControl)
+	s.control.Handle(lambda.ControlPath, s.targets.Lambda.ControlHandler())
+	s.control.HandleFunc(accountsPath+"{account}/lambda/", s.handleAccountLambda)
 	s.control.HandleFunc("POST /_stratus/fire-schedules", s.handleFireSchedules)
-	s.targets.Lambda, s.lambdaDir = functions, fnDir
-	s.gateway.Add(functions)
-	s.control.Handle(lambda.ControlPath, functions.ControlHandler())
 	s.control.HandleFunc("GET /_stratus/ready", s.handleReady)
 	s.control.HandleFunc("POST /_stratus/reset", s.handleReset)
 	s.control.HandleFunc("POST /_stratus/save", s.handleSave)
 	s.control.HandleFunc("POST /_stratus/expire-ttl", s.handleExpireTTL)
-	s.registerUI()
+	s.control.HandleFunc("GET /_stratus/iam/denials", s.handleIAMDenials)
+	s.control.HandleFunc("DELETE /_stratus/iam/denials", s.handleIAMDenials)
+	s.control.HandleFunc("GET /_stratus/faults", s.handleFaults)
+	s.control.HandleFunc("POST /_stratus/faults", s.handleFaults)
+	s.control.HandleFunc("DELETE /_stratus/faults", s.handleFaults)
+	s.control.HandleFunc("DELETE /_stratus/faults/{id}", s.handleFault)
 	// Kept so that health checks written for LocalStack keep working.
 	s.control.HandleFunc("GET /_localstack/health", s.handleLocalStackHealth)
 
@@ -213,14 +240,20 @@ func (s *Server) expireTTLEvery(interval time.Duration) {
 		case <-s.closed:
 			return
 		case <-ticker.C:
-			s.targets.DynamoDB.ExpireTTL()
+			s.ExpireTTL()
 		}
 	}
 }
 
-// ExpireTTL deletes the DynamoDB items whose TTL has passed and returns how
-// many it deleted.
-func (s *Server) ExpireTTL() int { return s.targets.DynamoDB.ExpireTTL() }
+// ExpireTTL deletes the DynamoDB items whose TTL has passed, in every
+// account, and returns how many it deleted.
+func (s *Server) ExpireTTL() int {
+	n := 0
+	for _, a := range s.allAccounts() {
+		n += a.targets.DynamoDB.ExpireTTL()
+	}
+	return n
+}
 
 // DefaultDataDir is where object bytes go when Config.DataDir is empty: a
 // directory on disk, never /tmp, which is a tmpfs held in memory on many
@@ -246,7 +279,7 @@ func (s *Server) Close() error {
 	first := false
 	s.closeOnce.Do(func() { close(s.closed); first = true })
 	if first {
-		s.closeLambda()
+		s.closeLambdas()
 	}
 	if s.stateDir != "" {
 		if !first {
@@ -254,7 +287,7 @@ func (s *Server) Close() error {
 		}
 		// The saved state names the object files: they outlive this
 		// emulator's objects, for the next emulator on the directory.
-		s.targets.S3.KeepFiles()
+		s.buckets.KeepFiles()
 		return s.Save()
 	}
 	return os.RemoveAll(s.dataDir)
@@ -264,31 +297,73 @@ func (s *Server) Close() error {
 // state directory, object files included, as it found it.
 func (s *Server) closeWithoutSaving() {
 	s.closeOnce.Do(func() { close(s.closed) })
-	s.closeLambda()
+	s.closeLambdas()
 	if s.stateDir != "" {
-		s.targets.S3.KeepFiles()
+		s.buckets.KeepFiles()
 		return
 	}
 	_ = os.RemoveAll(s.dataDir)
 }
 
 // Reset returns the emulator to the state it started in: everything is
-// dropped and the manifest's resources are created again.
+// dropped, in every account, and the manifest's resources are created again.
+// An account the manifest does not declare is gone, with what it held.
 func (s *Server) Reset() error {
 	s.resetMu.Lock()
 	defer s.resetMu.Unlock()
-	s.gateway.Reset()
+	s.mu.Lock()
+	var gone []*account
+	for id, a := range s.accounts {
+		if !a.declared {
+			delete(s.accounts, id)
+			gone = append(gone, a)
+		}
+	}
+	s.mu.Unlock()
+	for _, a := range gone {
+		a.close()
+		if s.stateDir != "" {
+			_ = os.RemoveAll(s.accountStateDir(a.identity.Account))
+		}
+	}
+	for _, a := range s.allAccounts() {
+		for _, svc := range a.services {
+			svc.Reset()
+		}
+	}
+	// S3 and STS are shared: the accounts above reset them too, but an
+	// account that is gone had buckets of its own.
+	s.buckets.Reset()
+	s.tokens.Reset()
+	s.ClearIAMDenials()
+	s.ClearFaults()
 	return s.applyManifest()
 }
 
+// applyManifest creates the manifest's resources: the default account's,
+// then those of each account it declares.
 func (s *Server) applyManifest() error {
-	return s.manifest.Apply(s.targets)
+	if err := s.manifest.Apply(s.targets); err != nil {
+		return err
+	}
+	for _, id := range s.manifest.AccountIDs() {
+		a := s.ensureAccount(id)
+		if err := s.manifest.Accounts[id].Apply(a.targets); err != nil {
+			return fmt.Errorf("account %s: %w", id, err)
+		}
+	}
+	return s.applyManifestFaults()
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// Control paths are matched by hand: a ServeMux in front of the services
 	// would clean and redirect paths that are valid object keys.
 	if strings.HasPrefix(r.URL.Path, "/_stratus/") || strings.HasPrefix(r.URL.Path, "/_localstack/") {
+		if r.URL.Path == "/_stratus/" || r.URL.Path == "/_stratus/ui" || strings.HasPrefix(r.URL.Path, "/_stratus/ui/") {
+			// The panel shows one account at a time: the one chosen in it.
+			s.uiAccount(r).control.ServeHTTP(w, r)
+			return
+		}
 		s.control.ServeHTTP(w, r)
 		return
 	}
@@ -296,10 +371,18 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleReady(w http.ResponseWriter, _ *http.Request) {
-	awsapi.WriteJSON(w, "application/json", http.StatusOK, map[string]any{
+	ready := map[string]any{
 		"ready":    true,
 		"services": s.gateway.Services(),
-	})
+		"accounts": s.accountIDs(),
+	}
+	if mode := s.IAMMode(); mode != IAMOff {
+		ready["iam"] = mode.String()
+	}
+	if s.capacity {
+		ready["capacity"] = "enforce"
+	}
+	awsapi.WriteJSON(w, "application/json", http.StatusOK, ready)
 }
 
 func (s *Server) handleReset(w http.ResponseWriter, _ *http.Request) {

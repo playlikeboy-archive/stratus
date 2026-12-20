@@ -114,7 +114,7 @@ func parseComparison(m map[string]any) (*comparison, error) {
 	if !ok {
 		return nil, fmt.Errorf("Variable must be a path string")
 	}
-	v, err := parseRef(s)
+	v, err := parseReferenceRef(s)
 	if err != nil {
 		return nil, err
 	}
@@ -173,7 +173,7 @@ func (c *comparison) setOperand(key string, operand any, viaPath bool) error {
 		if !ok {
 			return fmt.Errorf("%s needs a path string", key)
 		}
-		r, err := parseRef(s)
+		r, err := parseReferenceRef(s)
 		if err != nil {
 			return err
 		}

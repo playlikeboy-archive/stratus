@@ -614,7 +614,7 @@ func (s *Service) createURLConfig(ref, qualifier, baseURL string, in urlConfigIn
 	}
 	now := s.now()
 	c := &urlConfig{AuthType: in.AuthType, InvokeMode: in.InvokeMode, Cors: in.Cors, Created: now, LastModified: now,
-		URL: baseURL + ControlPath + "url/" + path + "/"}
+		URL: baseURL + s.controlPath() + "url/" + path + "/"}
 	f.urls[q] = c
 	return f.urlOut(q, c, false), nil
 }

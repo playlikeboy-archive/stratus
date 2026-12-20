@@ -12,6 +12,7 @@
 package lambda
 
 import (
+	"cmp"
 	"context"
 	"net/http"
 	"os"
@@ -44,14 +45,14 @@ const (
 
 	defaultTimeout = 3
 	defaultMemory  = 128
-	maxTimeout     = 900
+	maxTimeout     = 1800
 	minMemory      = 128
 	maxMemory      = 10240
 
 	// maxPayload is the largest synchronous request or response payload.
 	maxPayload = 6 * 1024 * 1024
 	// maxAsyncPayload is the largest asynchronous request payload.
-	maxAsyncPayload = 256 * 1024
+	maxAsyncPayload = 1024 * 1024
 	// maxZipped is the largest zip accepted in a request.
 	maxZipped = 50 * 1024 * 1024
 	// maxUnzipped is the largest the files of a zip may add up to.
@@ -66,7 +67,7 @@ const (
 
 var (
 	validFunctionName = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,64}$`)
-	validAliasName    = regexp.MustCompile(`^(?:[a-zA-Z_-][a-zA-Z0-9_-]{0,127})$`)
+	validAliasName    = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,128}$`)
 	validRole         = regexp.MustCompile(`^arn:(aws[a-zA-Z-]*)?:iam::\d{12}:role/?[a-zA-Z_0-9+=,.@\-_/]+$`)
 	validVersion      = regexp.MustCompile(`^[0-9]+$`)
 )
@@ -80,6 +81,14 @@ type Config struct {
 	// Dir is an existing directory the service owns: function code is kept
 	// in it, and native functions are unpacked under it.
 	Dir string
+	// AccessKeyID is the access key a function's process gets as
+	// AWS_ACCESS_KEY_ID, so that its calls back to the emulator act in the
+	// function's account. Empty: "stratus", which is the default account.
+	AccessKeyID string
+	// ControlPath is the path the service's ControlHandler is served at,
+	// which the function URLs and code locations it hands out start with.
+	// Empty: ControlPath, the default account's.
+	ControlPath string
 
 	SQS      *sqs.Service
 	Kinesis  *kinesis.Service
@@ -92,9 +101,13 @@ type Config struct {
 type Service struct {
 	identity awsapi.Identity
 	clock    clock.Clock
-	dir      string
-	cfg      Config
-	client   *http.Client
+	// authz is set when IAM enforcement is on; nil checks nothing.
+	authz awsapi.Authorizer
+	// faults is set when faults can be injected; nil injects none.
+	faults awsapi.FaultInjector
+	dir    string
+	cfg    Config
+	client *http.Client
 
 	mu        sync.Mutex
 	functions map[string]*function // by name
@@ -115,6 +128,9 @@ type Service struct {
 	maxStreamRetryDelay time.Duration
 	// idlePoll is how long a stream poller waits when it found nothing.
 	idlePoll time.Duration
+	// batchPayload is the largest event an event source mapping sends:
+	// the payload limit of a synchronous invocation.
+	batchPayload int
 }
 
 // workGroup is background work that ends together.
@@ -254,11 +270,15 @@ func New(cfg Config) *Service {
 		streamRetryDelay:    500 * time.Millisecond,
 		maxStreamRetryDelay: 5 * time.Second,
 		idlePoll:            250 * time.Millisecond,
+		batchPayload:        maxPayload,
 	}
 	// Unpacked code of an earlier run is unpacked again when needed.
 	_ = os.RemoveAll(filepath.Join(s.dir, "run"))
 	return s
 }
+
+// controlPath is the path ControlHandler is served at.
+func (s *Service) controlPath() string { return cmp.Or(s.cfg.ControlPath, ControlPath) }
 
 func (s *Service) Name() string         { return "lambda" }
 func (s *Service) TargetPrefix() string { return "" }

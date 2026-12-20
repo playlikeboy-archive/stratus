@@ -164,7 +164,9 @@ func TestSDKBucketNotifiesATopic(t *testing.T) {
 	if _, err := objects.DeleteObject(ctx, &s3.DeleteObjectInput{Bucket: aws.String("docs"), Key: aws.String("notes.txt")}); err != nil {
 		t.Fatalf("DeleteObject: %v", err)
 	}
-	if got := receiveAll(t, newClient(srv), "uploads"); len(got) != 1 || !strings.Contains(got[0], "ObjectRemoved:Delete") {
+	// The topic got the s3:TestEvent of PutBucketNotificationConfiguration first.
+	if got := receiveAll(t, newClient(srv), "uploads"); len(got) != 2 || !strings.Contains(got[0], `s3:TestEvent`) ||
+		!strings.Contains(got[1], "ObjectRemoved:Delete") {
 		t.Fatalf("uploads after a delete = %v", got)
 	}
 }

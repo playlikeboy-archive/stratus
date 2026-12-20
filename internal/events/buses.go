@@ -104,7 +104,8 @@ func (s *Service) ListEventBuses(prefix string) []BusInfo {
 }
 
 // policy is a bus's resource policy, which PutPermission and
-// RemovePermission edit. It is stored and returned, never enforced.
+// RemovePermission edit. It is stored and returned, and
+// evaluated only with IAM enforcement on.
 type policy struct {
 	Version   string      `json:"Version"`
 	Statement []statement `json:"Statement"`

@@ -1,9 +1,12 @@
 package secretsmanager
 
 import (
+	"encoding/base64"
 	"errors"
+	"fmt"
 	"maps"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/stratus-emulator/stratus/internal/awsapi"
@@ -357,7 +360,29 @@ type listSecretsInput struct {
 	IncludePlannedDeletion bool
 	MaxResults             *int
 	NextToken              string
+	SortBy                 string
 	SortOrder              string
+}
+
+// listSortKey is the key ListSecrets orders by: the SortBy attribute, then
+// the name, so that keys are unique and a NextToken names one position.
+func listSortKey(sortBy string) func(*secret) string {
+	stamp := func(t time.Time) string {
+		if t.IsZero() {
+			return fmt.Sprintf("%020d", 0)
+		}
+		return fmt.Sprintf("%020d", t.UnixNano())
+	}
+	switch sortBy {
+	case "name":
+		return func(x *secret) string { return x.name }
+	case "last-accessed-date":
+		return func(x *secret) string { return stamp(x.accessed) + "\x00" + x.name }
+	case "last-changed-date":
+		return func(x *secret) string { return stamp(x.changed) + "\x00" + x.name }
+	default: // created-date, the default
+		return func(x *secret) string { return stamp(x.created) + "\x00" + x.name }
+	}
 }
 
 func (s *Service) listSecrets(in listSecretsInput) (any, error) {
@@ -370,6 +395,11 @@ func (s *Service) listSecrets(in listSecretsInput) (any, error) {
 	}
 	if in.SortOrder != "" && in.SortOrder != "asc" && in.SortOrder != "desc" {
 		return nil, errConstraint("sortOrder", "Member must satisfy enum value set: [asc, desc]")
+	}
+	switch in.SortBy {
+	case "", "created-date", "last-accessed-date", "last-changed-date", "name":
+	default:
+		return nil, errConstraint("sortBy", "Member must satisfy enum value set: [created-date, last-accessed-date, last-changed-date, name]")
 	}
 	if err := validateFilters(in.Filters); err != nil {
 		return nil, err
@@ -386,9 +416,32 @@ func (s *Service) listSecrets(in listSecretsInput) (any, error) {
 			secs = append(secs, sec)
 		}
 	}
-	page, next, err := pageBy(secs, func(x *secret) string { return x.name }, in.SortOrder == "desc", max, in.NextToken)
+	// The token carries the ordering it was made for, so that one handed back
+	// with another SortBy or SortOrder is refused rather than misread.
+	order := in.SortBy
+	if order == "" {
+		order = "created-date"
+	}
+	order += "/" + in.SortOrder
+	token := ""
+	if in.NextToken != "" {
+		raw, err := base64.RawURLEncoding.DecodeString(in.NextToken)
+		if err != nil {
+			return nil, errInvalidToken()
+		}
+		var ok bool
+		if token, ok = strings.CutPrefix(string(raw), order+"\x00"); !ok {
+			return nil, errInvalidToken()
+		}
+		token = base64.RawURLEncoding.EncodeToString([]byte(token))
+	}
+	page, next, err := pageBy(secs, listSortKey(in.SortBy), in.SortOrder == "desc", max, token)
 	if err != nil {
 		return nil, err
+	}
+	if next != "" {
+		raw, _ := base64.RawURLEncoding.DecodeString(next)
+		next = base64.RawURLEncoding.EncodeToString(append([]byte(order+"\x00"), raw...))
 	}
 	list := make([]secretInfo, len(page))
 	for i, sec := range page {
@@ -421,10 +474,18 @@ func (s *Service) deleteSecret(in deleteSecretInput) (any, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	sec, err := s.find(in.SecretId)
+	now := s.clock.Now().Truncate(time.Millisecond)
 	if err != nil {
+		// A forced delete of a secret that is not there succeeds: "If you
+		// forcibly delete an already deleted or nonexistent secret, the
+		// operation does not return ResourceNotFoundException."
+		var ae *awsapi.Error
+		if in.ForceDeleteWithoutRecovery && errors.As(err, &ae) && ae.Code == "ResourceNotFoundException" {
+			arn, name := s.missingRef(in.SecretId)
+			return map[string]any{"ARN": arn, "Name": name, "DeletionDate": epoch(now)}, nil
+		}
 		return nil, err
 	}
-	now := s.clock.Now().Truncate(time.Millisecond)
 	if in.ForceDeleteWithoutRecovery {
 		delete(s.secrets, sec.name)
 		return map[string]any{"ARN": sec.arn, "Name": sec.name, "DeletionDate": epoch(now)}, nil
@@ -433,6 +494,23 @@ func (s *Service) deleteSecret(in deleteSecretInput) (any, error) {
 		sec.deleted = now.Add(time.Duration(days) * 24 * time.Hour)
 	}
 	return map[string]any{"ARN": sec.arn, "Name": sec.name, "DeletionDate": epoch(sec.deleted)}, nil
+}
+
+// missingRef is the ARN and name a forced DeleteSecret reports for a secret
+// that does not exist: an ARN is echoed and its name taken from it, a name
+// gets an ARN of the form a new secret of that name would have.
+func (s *Service) missingRef(id string) (arn, name string) {
+	if !strings.HasPrefix(id, "arn:") {
+		return s.newARN(id), id
+	}
+	name = id
+	if i := strings.Index(id, ":secret:"); i >= 0 {
+		name = id[i+len(":secret:"):]
+	}
+	if arnSuffix.MatchString(name) {
+		name = name[:len(name)-7]
+	}
+	return id, name
 }
 
 func (s *Service) restoreSecret(in secretRef) (any, error) {

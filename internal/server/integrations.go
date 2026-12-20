@@ -6,7 +6,6 @@ import (
 	"errors"
 	"net/url"
 	"path"
-	"strings"
 	"time"
 
 	"github.com/stratus-emulator/stratus/internal/awsapi"
@@ -17,8 +16,9 @@ import (
 const sqsSendMessageResource = "arn:aws:states:::sqs:sendMessage"
 
 // sqsSendMessage is the Step Functions integration that sends a message to a
-// queue of this emulator.
-func sqsSendMessage(queues *sqs.Service) sfn.Integration {
+// queue of this emulator: one of the state machine's account, or of the
+// account the queue URL names.
+func sqsSendMessage(a *account) sfn.Integration {
 	return func(_ context.Context, parameters json.RawMessage) (json.RawMessage, error) {
 		var in struct {
 			QueueUrl               string //nolint:revive // the wire name
@@ -41,7 +41,7 @@ func sqsSendMessage(queues *sqs.Service) sfn.Integration {
 			delay := time.Duration(*in.DelaySeconds) * time.Second
 			send.Delay = &delay
 		}
-		out, err := queues.Send(queueNameOf(in.QueueUrl), send)
+		out, err := a.peer(in.QueueUrl).targets.SQS.Send(queueNameOf(in.QueueUrl), send)
 		if err != nil {
 			var apiErr *awsapi.Error
 			if errors.As(err, &apiErr) {
@@ -72,13 +72,4 @@ func queueNameOf(queueURL string) string {
 		return ""
 	}
 	return path.Base(u.Path)
-}
-
-// notifyQueue delivers an S3 event notification to the queue with the ARN.
-func notifyQueue(queues *sqs.Service) func(queueARN, messageBody string) error {
-	return func(queueARN, messageBody string) error {
-		name := queueARN[strings.LastIndex(queueARN, ":")+1:]
-		_, err := queues.Send(name, sqs.SendInput{Body: messageBody})
-		return err
-	}
 }

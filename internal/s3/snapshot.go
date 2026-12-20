@@ -1,6 +1,7 @@
 package s3
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"log/slog"
@@ -23,7 +24,10 @@ type snapshot struct {
 }
 
 type bucketSnapshot struct {
-	Name          string                    `json:"name"`
+	Name string `json:"name"`
+	// Owner is the account the bucket belongs to; empty for the account the
+	// emulator starts with, as in a state written before there were accounts.
+	Owner         string                    `json:"owner,omitempty"`
 	Region        string                    `json:"region"`
 	CreatedAt     time.Time                 `json:"createdAt"`
 	Versioning    string                    `json:"versioning,omitempty"`
@@ -102,7 +106,11 @@ func (s *Service) Snapshot(keep func(name string) bool) ([]byte, error) {
 		if keep != nil && !keep(name) {
 			continue
 		}
-		snap.Buckets = append(snap.Buckets, snapshotBucket(b))
+		bs := snapshotBucket(b)
+		if b.owner != s.home {
+			bs.Owner = b.owner
+		}
+		snap.Buckets = append(snap.Buckets, bs)
 	}
 	sort.Slice(snap.Buckets, func(i, j int) bool { return snap.Buckets[i].Name < snap.Buckets[j].Name })
 	return json.Marshal(snap)
@@ -205,6 +213,7 @@ func (s *Service) Restore(data []byte, keep func(name string) bool) error {
 
 func (s *Service) restoreBucket(bs bucketSnapshot, keep map[string]bool) *bucket {
 	b := newBucket(bs.Name, bs.Region, bs.CreatedAt)
+	b.owner = cmp.Or(bs.Owner, s.home)
 	b.versioning, b.lifecycle, b.notifications, b.tags = bs.Versioning, bs.Lifecycle, bs.Notifications, maps.Clone(bs.Tags)
 	if bs.Config != nil {
 		b.cfg = *bs.Config

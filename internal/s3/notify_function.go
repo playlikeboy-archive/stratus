@@ -24,6 +24,15 @@ func (s *Service) SetFunctionNotifier(fn func(functionARN, messageBody string) e
 	s.functionNotifier = fn
 }
 
+// SetFunctionValidator sets the function that tells whether a Lambda
+// function exists, which PutBucketNotificationConfiguration checks for each
+// function destination.
+func (s *Service) SetFunctionValidator(exists func(functionARN string) bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.functionExists = exists
+}
+
 // notificationsWithFunctions turns the Go API's queue, topic and function
 // notifications into the wire form.
 func notificationsWithFunctions(opts BucketOptions) (notificationConfiguration, error) {

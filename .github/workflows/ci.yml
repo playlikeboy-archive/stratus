@@ -48,6 +48,10 @@ jobs:
         with:
           go-version-file: testcontainers/go.mod
           cache-dependency-path: testcontainers/go.sum
+      - name: DefaultImage is what the release script writes
+        run: |
+          .github/scripts/default-image.sh stratusemulator/stratus:edge
+          git diff --exit-code -- testcontainers/image.go
       - run: docker build -t stratus:ci .
       - name: go test
         working-directory: testcontainers

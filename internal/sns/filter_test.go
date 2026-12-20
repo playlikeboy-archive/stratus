@@ -1,6 +1,9 @@
 package sns
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func str(s string) *string { return &s }
 
@@ -117,5 +120,105 @@ func TestFilterPolicyIsChecked(t *testing.T) {
 		if _, err := parseFilterPolicy(policy, false); err == nil {
 			t.Errorf("%s was accepted", policy)
 		}
+	}
+}
+
+func TestFilterPolicyWildcard(t *testing.T) {
+	cases := []struct {
+		policy, value string
+		want          bool
+	}{
+		{`{"k":[{"wildcard":"*ball"}]}`, "baseball", true},
+		{`{"k":[{"wildcard":"*ball"}]}`, "rugby", false},
+		{`{"k":[{"wildcard":"bas*ball"}]}`, "basketball", true},
+		{`{"k":[{"wildcard":"bas*ball"}]}`, "baseballs", false},
+		{`{"k":[{"wildcard":"a*b*c"}]}`, "a-b-b-c", true},
+		{`{"k":[{"wildcard":"ab*ba"}]}`, "aba", false},
+		{`{"k":[{"wildcard":"lit\\*"}]}`, "lit*", true},
+		{`{"k":[{"wildcard":"lit\\*"}]}`, "lit-x", false},
+		{`{"k":[{"wildcard":"exact"}]}`, "exact", true},
+		{`{"k":[{"anything-but":{"wildcard":"*ball"}}]}`, "hockey", true},
+		{`{"k":[{"anything-but":{"wildcard":"*ball"}}]}`, "baseball", false},
+	}
+	for _, c := range cases {
+		for _, body := range []bool{false, true} {
+			p, err := parseFilterPolicy(c.policy, body)
+			if err != nil {
+				t.Fatalf("parse %s: %v", c.policy, err)
+			}
+			var got bool
+			if body {
+				got = p.matchBody(`{"k":"` + strings.ReplaceAll(c.value, `"`, `\"`) + `"}`)
+			} else {
+				got = p.matchAttributes(map[string]MessageAttribute{"k": {DataType: "String", StringValue: str(c.value)}})
+			}
+			if got != c.want {
+				t.Errorf("%s (body scope %v) on %q = %v, want %v", c.policy, body, c.value, got, c.want)
+			}
+		}
+	}
+	// A String.Array matches when one of its items does.
+	p, _ := parseFilterPolicy(`{"k":[{"wildcard":"*ball"}]}`, false)
+	if !p.matchAttributes(map[string]MessageAttribute{"k": {DataType: "String.Array", StringValue: str(`["rugby","baseball"]`)}}) {
+		t.Error("wildcard did not match an item of a String.Array")
+	}
+
+	for _, policy := range []string{
+		`{"k":[{"wildcard":5}]}`,
+		`{"k":[{"wildcard":"a**b"}]}`,    // consecutive wildcards
+		`{"k":[{"wildcard":"a\\b"}]}`,    // an escape of neither * nor \
+		`{"k":[{"wildcard":"*a*b*c*"}]}`, // four wildcards in a pattern
+		`{"k":[{"anything-but":{"wildcard":"a**"}}]}`,
+		// 4 patterns of 3 wildcards: (9+9+9+9) x 4 = 144 points, over 100.
+		`{"k":[{"wildcard":"*a*b*c"},{"wildcard":"*d*e*f"},{"wildcard":"*g*h*i"},{"wildcard":"*j*k*l"}]}`,
+	} {
+		for _, body := range []bool{false, true} {
+			if _, err := parseFilterPolicy(policy, body); err == nil {
+				t.Errorf("%s (body scope %v) was accepted", policy, body)
+			}
+		}
+	}
+	// 3 patterns of 3 wildcards: 27 x 3 = 81 points; the documented example is 4.
+	for _, policy := range []string{
+		`{"k":[{"wildcard":"*a*b*c"},{"wildcard":"*d*e*f"},{"wildcard":"*g*h*i"}]}`,
+		`{"filename":[{"wildcard":"*.txt"},{"wildcard":"log*"}]}`,
+		`{"greeting":[{"anything-but":{"prefix":"Hello"}},{"wildcard":"H*"}]}`,
+	} {
+		if _, err := parseFilterPolicy(policy, false); err != nil {
+			t.Errorf("%s: %v", policy, err)
+		}
+	}
+	// The complexity adds up over the keys, nested ones and those of $or included.
+	if _, err := parseFilterPolicy(`{"a":{"x":[{"wildcard":"*a*b*c"},{"wildcard":"*d*e*f"},{"wildcard":"*g*h*i"}]},`+
+		`"$or":[{"b":[{"wildcard":"*a*b"},{"wildcard":"*c*d"}]},{"c":["x"]}]}`, true); err == nil {
+		t.Error("81 + 24 points were accepted")
+	}
+}
+
+func TestFilterPolicyExistsFalseNeedsAnAttribute(t *testing.T) {
+	p, _ := parseFilterPolicy(`{"store":[{"exists":false}]}`, false)
+	if p.matchAttributes(nil) || p.matchAttributes(map[string]MessageAttribute{}) {
+		t.Error(`"exists": false matched a message without attributes`)
+	}
+	if !p.matchAttributes(map[string]MessageAttribute{"other": {DataType: "String", StringValue: str("x")}}) {
+		t.Error(`"exists": false did not match a message with other attributes`)
+	}
+	or, _ := parseFilterPolicy(`{"$or":[{"store":[{"exists":false}]},{"x":["y"]}]}`, false)
+	if or.matchAttributes(nil) {
+		t.Error(`"exists": false under $or matched a message without attributes`)
+	}
+
+	body, _ := parseFilterPolicy(`{"store":[{"exists":false}]}`, true)
+	for _, message := range []string{`{}`, `not json`, `[]`} {
+		if body.matchBody(message) {
+			t.Errorf(`"exists": false matched the body %s`, message)
+		}
+	}
+	if !body.matchBody(`{"customer_interests":["baseball"]}`) {
+		t.Error(`"exists": false did not match a body with other properties`)
+	}
+	nested, _ := parseFilterPolicy(`{"order":{"coupon":[{"exists":false}]}}`, true)
+	if !nested.matchBody(`{"order":{"total":1}}`) || nested.matchBody(`{}`) {
+		t.Error(`nested "exists": false`)
 	}
 }

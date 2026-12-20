@@ -18,12 +18,15 @@ type BucketSummary struct {
 	Versioning string
 }
 
-// Buckets summarises every bucket, by name.
+// Buckets summarises every bucket of this Service's account, by name.
 func (s *Service) Buckets() []BucketSummary {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	out := make([]BucketSummary, 0, len(s.buckets))
 	for _, b := range s.buckets {
+		if b.owner != s.identity.Account {
+			continue
+		}
 		sum := BucketSummary{Name: b.name, Uploads: len(b.uploads), Versioning: b.versioning}
 		for key, versions := range b.objects {
 			sum.Versions += len(versions)

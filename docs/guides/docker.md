@@ -11,7 +11,7 @@ Both are built for `linux/amd64` and `linux/arm64` and carry an SBOM and provena
 
 | Tag | Points at |
 |---|---|
-| `0.2.0`, `0.2`, `0` | a release |
+| `0.4.0`, `0.4`, `0` | a release |
 | `latest` | the newest release |
 | `edge` | the head of `main` |
 
@@ -25,7 +25,7 @@ an unprivileged user (uid 65532), and its working directory is `/data`, where S3
 ```yaml
 services:
   stratus:
-    image: stratusemulator/stratus:0.2.0
+    image: stratusemulator/stratus:0.4.0
     command: ["-manifest", "/manifest/manifest.yaml"]
     ports:
       - "4566:4566"
@@ -55,6 +55,19 @@ streams and buckets are there". Nothing needs to poll for them.
 
 A manifest can name a Step Functions definition file relative to itself (`definitionFile`), so mount
 the directory that holds both.
+
+### Enforcing IAM policies
+
+stratus is configured by flags alone: add `-enforce-iam`, or `-enforce-iam=log`, to the command.
+The flag is newer than 0.4.0: until a release has it, use the `edge` image.
+
+```yaml
+    command: ["-manifest", "/manifest/manifest.yaml", "-enforce-iam=log"]
+```
+
+The `app` service above signs with `test`, a key stratus did not issue: it acts as the root user
+and is allowed everything. Give it the access key of an IAM user, or let it assume a role, to
+have its requests checked: [Enforcing IAM policies](iam-enforcement.md).
 
 ### Keeping an existing endpoint name
 

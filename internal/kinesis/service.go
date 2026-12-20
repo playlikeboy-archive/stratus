@@ -4,6 +4,7 @@
 package kinesis
 
 import (
+	"maps"
 	"math/big"
 	"regexp"
 	"sort"
@@ -38,6 +39,14 @@ var streamNamePattern = regexp.MustCompile(`^[a-zA-Z0-9_.-]{1,128}$`)
 type Service struct {
 	identity awsapi.Identity
 	clock    clock.Clock
+	// authz is set when IAM enforcement is on; nil checks nothing.
+	authz awsapi.Authorizer
+	// faults is set when faults can be injected; nil injects none.
+	faults awsapi.FaultInjector
+	// capacity is set when the limits of a shard are enforced; limitsMu
+	// guards every shard's limits.
+	capacity bool
+	limitsMu sync.Mutex
 
 	mu      sync.RWMutex
 	streams map[string]*stream
@@ -142,10 +151,10 @@ func (st *stream) openCount() int { return len(st.open) }
 // 10000) that splits the hash key space evenly. It fails with
 // ResourceInUseException when the name is taken.
 func (s *Service) CreateStream(name string, shards int) error {
-	return s.createStream(name, shards, modeProvisioned)
+	return s.createStream(name, shards, modeProvisioned, nil)
 }
 
-func (s *Service) createStream(name string, shards int, mode string) error {
+func (s *Service) createStream(name string, shards int, mode string, tags map[string]string) error {
 	if !streamNamePattern.MatchString(name) {
 		return errConstraint("streamName", "Member must satisfy regular expression pattern: [a-zA-Z0-9_.-]+ and have length between 1 and 128")
 	}
@@ -181,6 +190,9 @@ func (s *Service) createStream(name string, shards int, mode string) error {
 		firstSeq:       first,
 		lastSeq:        first,
 		changed:        make(chan struct{}),
+	}
+	if len(tags) > 0 {
+		st.tags = maps.Clone(tags)
 	}
 	st.reindex()
 	s.streams[name] = st
@@ -290,10 +302,15 @@ type entry struct {
 type placement struct {
 	shard string
 	seq   uint64
+	// throttled is a record its shard had no capacity left for: it was
+	// not stored.
+	throttled bool
 }
 
-// put appends the entries to st, in order, under one write lock.
-func (s *Service) put(st *stream, entries []entry) ([]placement, error) {
+// put appends the entries to st, in order, under one write lock. With
+// limited, a record beyond the limits of its shard is not stored but
+// marked throttled; the others are.
+func (s *Service) put(st *stream, entries []entry, limited bool) ([]placement, error) {
 	now := s.clock.Now().Truncate(time.Millisecond)
 	out := make([]placement, len(entries))
 	st.mu.Lock()
@@ -309,6 +326,10 @@ func (s *Service) put(st *stream, entries []entry) ([]placement, error) {
 		sh := st.route(h)
 		if sh == nil {
 			return nil, errInternal("No open shard holds the hash key " + h.String() + ".")
+		}
+		if limited && s.throttles(st) && !s.admitWrite(sh, len(e.data)+len(e.pk), now) {
+			out[i] = placement{shard: sh.id, throttled: true}
+			continue
 		}
 		st.lastSeq++
 		sh.append(record{seq: st.lastSeq, arrival: now, data: e.data, pk: e.pk})

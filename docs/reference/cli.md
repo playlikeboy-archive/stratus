@@ -9,9 +9,11 @@ stratus [flags]
 | `-listen` | `:4566` | address to listen on |
 | `-manifest` | none | YAML file with the resources to create at start ([Manifest](manifest.md)) |
 | `-region` | `eu-central-1` | region of every resource |
-| `-account` | `000000000000` | account id of every resource |
+| `-account` | `000000000000` | id of the default account: the account of every request whose access key names no other [account](../guides/accounts.md) |
 | `-ttl-interval` | `0` (off) | how often to delete expired DynamoDB items in the background, for example `1m` |
 | `-schedule-interval` | `0` (off) | how often to fire the EventBridge scheduled rules and EventBridge Scheduler schedules whose time has come, for example `10s`; off, they fire only on `POST /_stratus/fire-schedules` |
+| `-enforce-iam` | off | evaluate IAM policies on every request: `-enforce-iam` denies what they do not allow, `-enforce-iam=log` allows it and records what would be denied ([Enforcing IAM policies](../guides/iam-enforcement.md)) |
+| `-enforce-capacity` | off | throttle what exceeds the capacity of a resource: the provisioned throughput of a DynamoDB table or global secondary index, the limits of a shard of a provisioned Kinesis stream ([Simulating throttling and failures](../guides/throttling-and-failures.md#capacity-enforcement)). *Newer than 0.4.0* |
 | `-data-dir` | user cache dir, else `/var/tmp` | existing directory under which S3 object bytes are kept, in a directory removed on exit |
 | `-state-dir` | none | directory to keep data in across restarts, S3 object bytes included; the manifest's `persistence` says which resources. *Since 0.2.0* |
 | `-state-interval` | `10s` | how often to save the state to `-state-dir`, besides on exit. *Since 0.2.0* |
@@ -28,7 +30,7 @@ stratus [flags]
 |---|---|---|
 | neither | a new directory under the user's cache directory, else `/var/tmp`, removed on exit | memory |
 | `-data-dir D` | a new directory under `D`, removed on exit | memory |
-| `-state-dir S` | `S/s3`, kept | memory, saved to `S/*.json` |
+| `-state-dir S` | `S/s3`, kept | memory, saved to `S/*.json`, and to `S/accounts/<id>/*.json` for an account other than the default one |
 
 stratus never puts data under `/tmp`, which is a tmpfs held in memory on many systems.
 

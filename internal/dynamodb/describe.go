@@ -78,10 +78,15 @@ type streamSpecification struct {
 	StreamViewType string `json:",omitempty"`
 }
 
-func keySchemaOf(pk KeyAttribute, sk *KeyAttribute) []keySchemaElement {
-	ks := []keySchemaElement{{AttributeName: pk.Name, KeyType: "HASH"}}
-	if sk != nil {
-		ks = append(ks, keySchemaElement{AttributeName: sk.Name, KeyType: "RANGE"})
+// keySchemaOf is the wire form of a key: its partition key attributes, then
+// its sort key attributes.
+func keySchemaOf(pks, sks []string) []keySchemaElement {
+	ks := make([]keySchemaElement, 0, len(pks)+len(sks))
+	for _, name := range pks {
+		ks = append(ks, keySchemaElement{AttributeName: name, KeyType: "HASH"})
+	}
+	for _, name := range sks {
+		ks = append(ks, keySchemaElement{AttributeName: name, KeyType: "RANGE"})
 	}
 	return ks
 }
@@ -96,7 +101,7 @@ func (t *table) describe(status string, now time.Time) tableDescription {
 		TableArn:           t.arn,
 		TableId:            t.id,
 		CreationDateTime:   created,
-		KeySchema:          keySchemaOf(t.spec.PartitionKey, t.spec.SortKey),
+		KeySchema:          keySchemaOf(t.base().pks, t.base().sks),
 		ItemCount:          int64(t.count),
 		TableSizeBytes:     t.sizeBytes(),
 		BillingModeSummary: billingModeSummary{BillingMode: t.spec.BillingMode},
@@ -151,7 +156,7 @@ func (t *table) describeIndex(spec *IndexSpec) indexDescription {
 	desc := indexDescription{
 		IndexName: spec.Name,
 		IndexArn:  t.arn + "/index/" + spec.Name,
-		KeySchema: keySchemaOf(spec.PartitionKey, spec.SortKey),
+		KeySchema: keySchemaOf(ix.pks, ix.sks),
 		Projection: projectionWire{
 			ProjectionType: spec.Projection.Type, NonKeyAttributes: spec.Projection.NonKeyAttributes,
 		},

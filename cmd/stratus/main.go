@@ -40,13 +40,16 @@ func run(args []string) error {
 	listen := flags.String("listen", ":4566", "address to listen on")
 	manifestPath := flags.String("manifest", "", "YAML file with the resources to create at start")
 	region := flags.String("region", awsapi.DefaultRegion, "region of every resource")
-	account := flags.String("account", awsapi.DefaultAccount, "account id of every resource")
+	account := flags.String("account", awsapi.DefaultAccount, "id of the default account, 12 digits: the account of every request whose access key names no other account")
 	healthcheck := flags.Bool("healthcheck", false, "check that a running stratus on -listen is ready, then exit")
 	ttlInterval := flags.Duration("ttl-interval", 0, "how often to delete expired DynamoDB items in the background, for example 1m; 0 only on POST /_stratus/expire-ttl")
 	dataDir := flags.String("data-dir", "", "existing directory to keep S3 object bytes in, under a directory removed on exit; when empty the user's cache directory, else /var/tmp (never /tmp, often a tmpfs held in memory)")
 	stateDir := flags.String("state-dir", "", "directory to keep the data of the manifest's resources in across restarts, S3 object bytes included; which resources, the manifest's persistence says (all, when it says nothing); empty keeps nothing")
 	stateInterval := flags.Duration("state-interval", server.DefaultStateInterval, "how often to save the state to -state-dir, besides on exit")
-	scheduleInterval := flags.Duration("schedule-interval", 0, "how often to fire the EventBridge scheduled rules whose time has come, for example 10s; 0 only on POST /_stratus/fire-schedules")
+	scheduleInterval := flags.Duration("schedule-interval", 0, "how often to fire the EventBridge scheduled rules and the Scheduler schedules whose time has come, for example 10s; 0 only on POST /_stratus/fire-schedules")
+	var iam iamFlag
+	flags.Var(&iam, "enforce-iam", "evaluate IAM policies on every request: -enforce-iam denies what they do not allow, -enforce-iam=log allows it and logs what would be denied; off by default")
+	enforceCapacity := flags.Bool("enforce-capacity", false, "throttle what exceeds a resource's capacity, as AWS does: the provisioned throughput of a DynamoDB table or global secondary index, the limits of a shard of a provisioned Kinesis stream; off by default, when nothing is throttled")
 	var https tlsOptions
 	tlsListen := flags.String("tls-listen", "", "address to also serve HTTPS on, for example :4567")
 	flags.StringVar(&https.certFile, "tls-cert", "", "certificate file for -tls-listen; a self-signed one is generated when empty")
@@ -84,6 +87,8 @@ func run(args []string) error {
 		StateInterval: *stateInterval,
 
 		ScheduleInterval: *scheduleInterval,
+		IAM:              iam.mode,
+		EnforceCapacity:  *enforceCapacity,
 	})
 	if err != nil {
 		return fmt.Errorf("creating the manifest's resources: %w", err)
@@ -179,3 +184,21 @@ func checkReady(listen string) error {
 	}
 	return nil
 }
+
+// iamFlag is the value of -enforce-iam: a boolean flag that also takes the
+// mode "log", so that -enforce-iam alone turns enforcement on.
+type iamFlag struct{ mode server.IAMMode }
+
+func (f *iamFlag) String() string { return f.mode.String() }
+
+func (f *iamFlag) Set(value string) error {
+	mode, err := server.ParseIAMMode(value)
+	if err != nil {
+		return err
+	}
+	f.mode = mode
+	return nil
+}
+
+// IsBoolFlag lets the flag stand without a value.
+func (f *iamFlag) IsBoolFlag() bool { return true }

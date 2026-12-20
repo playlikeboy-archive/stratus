@@ -29,6 +29,21 @@ all other state in memory.
   its `X-Amz-Target` header or, failing that, by the service in its SigV4 credential scope. The
   signature itself is never verified, so any credentials work, including a placeholder written by
   hand in a test tool.
+- **Several accounts in one emulator.** A request acts in the account its access key names: a
+  key of 12 digits is the account id, any other key the default account. Two accounts can each
+  have a queue called `orders`, and a queue URL or an ARN of another account reaches it. See
+  [Several accounts](https://stratus-emulator.github.io/stratus/guides/accounts/).
+- **IAM policies, when you want them.** By default every request is allowed. With `-enforce-iam`
+  a request that the caller's policies, permissions boundary, session policy or the resource's
+  policy do not allow is denied with the service's own `AccessDenied` error; `-enforce-iam=log`
+  denies nothing and lists the missing permissions. See
+  [Enforcing IAM policies](https://stratus-emulator.github.io/stratus/guides/iam-enforcement/).
+- **Throttling and failures, when you want them.** By default nothing is throttled and nothing
+  fails on its own. With `-enforce-capacity` DynamoDB and Kinesis refuse what exceeds a table's
+  provisioned throughput or a shard's limits, as AWS does; and a fault, added by a test, over
+  `/_stratus/faults` or in the manifest, makes the calls it matches fail with the service's own
+  throttling or server error, or answer late. See
+  [Simulating throttling and failures](https://stratus-emulator.github.io/stratus/guides/throttling-and-failures/).
 - **Resources are declared, not scripted.** A YAML manifest lists what exists at start. The
   emulator is ready only once all of it exists, and a key it does not understand stops the start.
 - **Built for tests.** `POST /_stratus/reset` returns to the manifest's state between suites, and
@@ -38,19 +53,19 @@ all other state in memory.
 
 | Service | Covers | Not emulated |
 |---|---|---|
-| **SQS** | standard and FIFO queues, delays, visibility timeouts, long polling, message attributes, dead-letter queues, message move tasks, batch operations, retention, tags, permissions (`AddPermission`, `RemovePermission`, stored not enforced); JSON and query protocols | — |
+| **SQS** | standard and FIFO queues, delays, visibility timeouts, long polling, message attributes, dead-letter queues, message move tasks, batch operations, retention, tags, permissions (`AddPermission`, `RemovePermission`; enforced only with `-enforce-iam`); JSON and query protocols | — |
 | **Kinesis** | streams and shards, `PutRecord`/`PutRecords`, every shard iterator type with expiry (a checkpoint of an earlier stream of the name, deleted or from before a restart, is refused as `InvalidArgumentException`), `GetRecords` with `MillisBehindLatest`, retention, tags, server-side encryption settings, shard split and merge and `UpdateShardCount` with shard lineage, enhanced fan-out consumers and `SubscribeToShard` over HTTP/1.1 and HTTP/2 | throughput limits, CloudWatch metrics, KMS |
-| **S3** | objects, multipart uploads, versioning, range and conditional requests, all checksum algorithms, `aws-chunked` bodies, presigned URLs, lifecycle expiry, bucket and object tagging, event notifications to queues and SNS topics, CORS (enforced), `GetObjectAttributes`, object lock (retention and legal hold enforced on deleting a version), policies, ACLs, encryption, public access block, ownership controls, website, logging, replication and other bucket configuration (stored and returned, not enforced) | `SelectObjectContent`, website endpoint, actual replication |
-| **DynamoDB** | tables, items, `Query`/`Scan`, the full expression language and the legacy parameters, local and global secondary indexes, batches, transactions, TTL, `UpdateTable` (indexes, billing, streams, deletion protection), tags, DynamoDB Streams with every view type | backups, global tables, Kinesis streaming destinations |
-| **Step Functions** | every Amazon States Language state including `Parallel` and inline `Map`, `Retry`/`Catch`, every intrinsic function, JSONata and variables, task tokens, activities, tags, `StartSyncExecution`, versions and aliases (weighted routing); integrations with SQS, SNS, DynamoDB, nested executions (`.sync`) and `aws-sdk:` calls to SQS, DynamoDB, S3, Kinesis and Step Functions | distributed `Map` item readers and result writers, other services' integrations |
-| **Secrets Manager** | secrets by name, ARN or partial ARN, versions with `AWSCURRENT`/`AWSPREVIOUS` staging labels and `ClientRequestToken` idempotency, string and binary values, scheduled deletion and restore, filtered and paged listing, batch reads, random passwords, tags, resource policies (stored, not enforced) | rotation (the configuration is stored, nothing rotates), replication, KMS encryption |
-| **SSM Parameter Store** | `String`, `StringList` and `SecureString` (kept as plain text) parameters, versions and labels, hierarchies with `GetParametersByPath`, `GetParameter` by name, `name:version`, `name:label` or ARN, history, filters and paging, tags, tiers and `AllowedPattern` | every other Systems Manager operation, policies other than stored text |
-| **STS** | `AssumeRole`, `AssumeRoleWithWebIdentity` (unsigned), `AssumeRoleWithSAML`, `GetSessionToken`, `GetFederationToken`, `GetAccessKeyInfo`; temporary credentials that `GetCallerIdentity` answers as the assumed role | policy enforcement: any role can be assumed; token and assertion signatures |
-| **IAM** | users, groups, roles, managed policies with versions, inline policies, attachments, access keys, instance profiles, permissions boundaries, tags, pagination, IAM's typed errors | policy enforcement (every request is allowed), login profiles, MFA, OIDC and SAML providers |
-| **SNS** | standard and FIFO topics, subscriptions of queues and HTTP(S) endpoints with confirmation, `Publish`/`PublishBatch`, the signed message envelope, raw delivery, filter policies on attributes and body, dead-letter queues, tags; S3 notifications to topics | email, SMS, mobile push, Firehose, delivery retries |
-| **EventBridge** | event buses, permissions (stored, not enforced), rules with complete event patterns, `PutEvents` with per-entry errors, targets delivered before `PutEvents` returns (SQS with FIFO groups, SNS, Kinesis, Step Functions, other buses), `Input`/`InputPath`/`InputTransformer`, dead-letter queues, scheduled rules (`rate`, `cron`) fired on demand or every `-schedule-interval`, `TestEventPattern`, tags; S3 and Step Functions events on the default bus, the Step Functions `events:putEvents` integration | archives and replays, API destinations and connections, global endpoints, partner event sources, schema registry, Pipes, delivery retries; CloudWatch Logs and other targets are accepted, not delivered |
-| **EventBridge Scheduler** | schedule groups, schedules with `at`, `rate` and `cron` in any time zone, start and end dates, `ActionAfterCompletion`, templated targets (SQS, SNS, Kinesis, Step Functions), event bus targets, the `sqs:sendMessage`, `sns:publish` and `sfn:startExecution` universal targets, context attributes, dead-letter queues, tags of groups; schedules fire on demand or every `-schedule-interval` | flexible time windows (fire at the scheduled time), retries, KMS keys, other universal targets (accepted, not run) |
-| **Lambda** | functions run behind an HTTP endpoint speaking the Runtime Interface Emulator protocol (any AWS base image) or, for `provided.al2`/`provided.al2023`, as a `bootstrap` process served the Runtime API; versions, aliases, synchronous and asynchronous invocations with retries, destinations and dead-letter queues, event source mappings for SQS, Kinesis and DynamoDB streams, SNS, S3 and Step Functions triggers, function URLs; permissions, concurrency and other configuration stored | built-in language runtimes (see [Lambda functions](docs/guides/lambda.md)), layers, response streaming, code signing |
+| **S3** | objects, multipart uploads, versioning, range and conditional requests (conditional deletes included), every checksum algorithm, `aws-chunked` bodies, presigned URLs, lifecycle rules (expiry applied on request; transitions stored, not applied), bucket and object tagging, event notifications to queues, SNS topics, Lambda functions and EventBridge, with destination validation and `s3:TestEvent`, CORS (enforced), `GetObjectAttributes`, object lock (retention and legal hold enforced on deleting a version), bucket policies (evaluated only with `-enforce-iam`), ACLs, encryption, public access block, ownership controls, website, logging, replication and other bucket configuration (stored and returned, not enforced) | `SelectObjectContent`, website endpoint, actual replication, storage classes |
+| **DynamoDB** | tables by name or ARN, items, `Query`/`Scan`, the full expression language and the legacy parameters, local and global secondary indexes (multi-attribute keys on global ones), batches, transactions with `ClientRequestToken` idempotency, TTL, `UpdateTable` (indexes, billing, streams, deletion protection), tags, DynamoDB Streams with every view type | backups, global tables, Kinesis streaming destinations |
+| **Step Functions** | every Amazon States Language state including `Parallel` and `Map` (over an array or an object; a distributed `Map` runs inline), JsonPath and JSONata, `Retry`/`Catch`, every intrinsic function, variables, task tokens, heartbeats and timeouts, activities, tags, `EXPRESS` machines, `StartSyncExecution`, versions and aliases (weighted routing); integrations with SQS, SNS, DynamoDB, Lambda, EventBridge, nested executions (`.sync`) and `aws-sdk:` calls to SQS, DynamoDB, S3, Kinesis and Step Functions | distributed `Map` item readers and result writers, map runs, the history of an `EXPRESS` execution started with `StartExecution` (it is not recorded, as in AWS), other services' integrations |
+| **Secrets Manager** | secrets by name, ARN or partial ARN, versions with `AWSCURRENT`/`AWSPREVIOUS` staging labels and `ClientRequestToken` idempotency, string and binary values, scheduled deletion and restore, filtered and paged listing, batch reads, random passwords, tags, resource policies (enforced only with `-enforce-iam`) | rotation (the configuration is stored, nothing rotates), replication, KMS encryption |
+| **SSM Parameter Store** | `String`, `StringList` and `SecureString` (kept as plain text) parameters, versions and labels, hierarchies with `GetParametersByPath`, `GetParameter` by name, `name:version`, `name:label` or ARN, history, filters and paging, tags, tiers, `AllowedPattern` and every documented `DataType` | every other Systems Manager operation, policies other than stored text |
+| **STS** | `AssumeRole`, `AssumeRoleWithWebIdentity` (unsigned), `AssumeRoleWithSAML`, `GetSessionToken`, `GetFederationToken`, `GetAccessKeyInfo`; temporary credentials that `GetCallerIdentity` answers as the assumed role | trust policies unless asked for (`-enforce-iam`): any role can be assumed; token and assertion signatures |
+| **IAM** | users, groups, roles, managed policies with versions, inline policies, attachments, access keys, instance profiles, permissions boundaries, tags, pagination, IAM's typed errors | policy enforcement unless asked for (`-enforce-iam`, below), login profiles, MFA, OIDC and SAML providers |
+| **SNS** | standard and FIFO topics, subscriptions of queues, Lambda functions and HTTP(S) endpoints with confirmation, `Publish`/`PublishBatch` up to the topic's `MaximumMessageSize` (at most 1 MiB), the signed message envelope, raw delivery, filter policies on attributes and body, dead-letter queues, tags, topic policies (evaluated only with `-enforce-iam`); S3 notifications to topics | email, SMS, mobile push, Firehose, delivery retries |
+| **EventBridge** | event buses, permissions (enforced only with `-enforce-iam`), rules with complete event patterns, `PutEvents` with per-entry errors, targets delivered before `PutEvents` returns (SQS with FIFO groups, SNS, Kinesis, Step Functions, Lambda, other buses), `Input`/`InputPath`/`InputTransformer`, dead-letter queues, scheduled rules (`rate`, `cron`) fired on demand or every `-schedule-interval`, `TestEventPattern`, tags; S3 and Step Functions events on the default bus, the Step Functions `events:putEvents` integration | archives and replays, API destinations and connections, global endpoints, partner event sources, schema registry, Pipes, delivery retries; CloudWatch Logs and other targets are accepted, not delivered |
+| **EventBridge Scheduler** | schedule groups, schedules with `at`, `rate` and `cron` in any time zone, start and end dates, `ActionAfterCompletion`, templated targets (SQS, SNS, Kinesis, Step Functions, Lambda), event bus targets, the `sqs:sendMessage`, `sns:publish` and `sfn:startExecution` universal targets, context attributes, dead-letter queues, tags of groups; schedules fire on demand or every `-schedule-interval` | flexible time windows (fire at the scheduled time), retries, KMS keys, other universal targets (accepted, not run) |
+| **Lambda** | functions run behind an HTTP endpoint speaking the Runtime Interface Emulator protocol (any AWS base image) or, for `provided.al2`/`provided.al2023`, as a `bootstrap` process served the Runtime API; versions, aliases, synchronous and asynchronous invocations with retries, destinations and dead-letter queues, event source mappings for SQS, Kinesis and DynamoDB streams, SNS, S3, EventBridge, Scheduler and Step Functions triggers, function URLs, reserved concurrency; permissions (evaluated only with `-enforce-iam`) and other configuration stored | built-in language runtimes (see [Lambda functions](docs/guides/lambda.md)), layers, response streaming, code signing |
 
 An operation that is not emulated answers with an error that names it. Some optional request
 settings are accepted and have no effect: server-side encryption, and a DynamoDB table class.
@@ -65,6 +80,13 @@ until a test asks for them through the Go API.
 EventBridge scheduled rules and EventBridge Scheduler schedules fire every `-schedule-interval` (`stratustest.WithScheduleInterval`)
 once their time has come, or all at once on `POST /_stratus/fire-schedules`
 (`Server.FireSchedules`); without either, they never fire.
+
+Under `-enforce-iam` (`stratustest.WithIAMEnforcement`) only IAM users and STS sessions are
+restricted: any other access key, `test` included, is the root user of its account. What was
+denied, or with `-enforce-iam=log` would have been, is listed at `GET /_stratus/iam/denials`. Only
+requests to the API are checked: what the services do themselves (an S3 notification, an SNS delivery, a rule's target, a
+Step Functions task, an event source mapping) needs no permission, and execution roles are stored,
+never evaluated. See [Enforcing IAM policies](https://stratus-emulator.github.io/stratus/guides/iam-enforcement/).
 
 S3 keeps each object's bytes in a file of a directory of its own, created at start under
 `-data-dir` and removed on exit, so large objects do not hold memory; a file goes once no version
@@ -110,9 +132,11 @@ aws --endpoint-url http://localhost:4566 sqs list-queues
 | `-version` | | print the version and exit |
 | `-manifest` | none | YAML file with the resources to create at start |
 | `-region` | `eu-central-1` | region of every resource |
-| `-account` | `000000000000` | account id of every resource |
+| `-account` | `000000000000` | id of the default account: the account of every request whose access key names no other [account](https://stratus-emulator.github.io/stratus/guides/accounts/) |
 | `-healthcheck` | | check that a running stratus on `-listen` is ready, then exit |
+| `-enforce-iam` | off | evaluate IAM policies on every request and deny what they do not allow; `-enforce-iam=log` allows it and records what would be denied |
 | `-ttl-interval` | `0` (off) | how often to delete expired DynamoDB items in the background, for example `1m` |
+| `-schedule-interval` | `0` (off) | how often to fire the EventBridge scheduled rules and Scheduler schedules whose time has come, for example `10s` |
 | `-data-dir` | user cache dir, else `/var/tmp` | existing directory under which S3 object bytes are kept, in a directory removed on exit |
 | `-state-dir` | none | directory to keep data in across restarts, S3 object bytes included; the manifest's `persistence` says which resources |
 | `-state-interval` | `10s` | how often to save the state to `-state-dir`, besides on exit |
@@ -199,7 +223,9 @@ eventBridge:
 ```
 
 Resources may be listed in any order. An unknown key, a duplicate name, or a reference to a queue
-that is not declared is an error at start. `examples/manifest.yaml` is a complete one.
+that is not declared is an error at start. `examples/manifest.yaml` is a complete one. Secrets,
+parameters, IAM, Lambda functions and the resources of other accounts (`accounts:`) have sections of
+their own: see the [manifest reference](https://stratus-emulator.github.io/stratus/reference/manifest/).
 
 ## Keeping data across restarts
 
@@ -208,21 +234,20 @@ for days next to a database with a volume needs its queues, tables, streams and 
 restart too. Give stratus a state directory, a volume in Docker:
 
 ```sh
-docker run -p 4566:4566 -v stratus-state:/data stratusemulator/stratus:0.2.0 \
+docker run -p 4566:4566 -v stratus-state:/data stratusemulator/stratus:0.4.0 \
   -manifest /work/manifest.yaml -state-dir /data/state
 ```
 
 stratus saves the data every `-state-interval` (10 s) and on exit (`docker stop` sends SIGTERM),
-one JSON file per service, each replaced at once so that a crash leaves either the last save or the
+one JSON file per service and account, each replaced at once so that a crash leaves either the last save or the
 one before. S3 object bytes stay in files under the directory. At start it brings the data back,
 then applies the manifest over it:
 
 - a resource the manifest adds is created; one it no longer lists stays;
 - a setting that can change in place is taken from the manifest: queue attributes, dead-letter
-  links, bucket versioning, lifecycle and notifications, a table's TTL attribute and stream, a state machine's
-  definition;
-  links, bucket versioning, lifecycle and notifications, a table's TTL attribute, a state machine's
-  definition, a topic's settings and its subscriptions' attributes;
+  links, bucket versioning, lifecycle and notifications, a table's TTL attribute and stream, a state
+  machine's definition, a topic's settings and its subscriptions' attributes, a function's code and
+  settings; a secret or a parameter that exists keeps its value;
 - a change that cannot be made in place, such as a table's keys or indexes, a stream's shard count
   or a state machine's type, stops the start and says which resource to delete;
 - Kinesis sequence numbers go on where they stopped, so a consumer's checkpoint stays valid;
@@ -250,11 +275,13 @@ saves at once; `POST /_stratus/reset` empties every resource, and the next save 
 
 | Endpoint | Meaning |
 |---|---|
-| `GET /_stratus/ready` | `200` once the manifest's resources exist, with the list of services |
-| `POST /_stratus/reset` | drop all state and create the manifest's resources again |
+| `GET /_stratus/ready` | `200` once the manifest's resources exist, in every account, with the list of services and of accounts |
+| `POST /_stratus/reset` | drop all state, in every account, and create the manifest's resources again |
 | `POST /_stratus/expire-ttl` | delete the DynamoDB items past their TTL now; answers `{"deleted": n}` |
 | `POST /_stratus/save` | save the state to `-state-dir` now; does nothing without one |
 | `POST /_stratus/fire-schedules` | fire every enabled EventBridge scheduled rule and EventBridge Scheduler schedule now, or only the rule `?rule=<name>`; answers `{"fired": n}` |
+| `GET /_stratus/iam/denials` | the requests `-enforce-iam` denied, or with `-enforce-iam=log` would have denied; `DELETE` empties the list |
+| `GET /_stratus/faults` | the faults that make API calls fail or answer late; `POST` adds one, `DELETE` removes them all, `DELETE /_stratus/faults/<id>` one |
 | `GET /_localstack/health` | the same answer in LocalStack's shape, for existing health checks |
 | `GET /_stratus/ui` | the web panel, below |
 
@@ -295,7 +322,8 @@ its data, refreshed every 3 seconds (not while you edit it).
 Every resource can also be deleted from its page. Changes go through the emulator's own AWS API,
 so they are validated and have their usual effects, such as S3 notifications to queues, a
 published message reaching its subscribed queues, or an event reaching a rule's targets. IAM is shown
-as it is stored: stratus never evaluates a policy.
+as it is stored, and the panel is never subject to `-enforce-iam`. With several accounts, the panel
+shows one at a time and its header switches between them.
 
 **Secret values stay hidden.** A secret's value and a SecureString parameter's value never appear
 on the overview or in a refreshed part of a page: they are fetched only when you open their
@@ -331,7 +359,9 @@ client := sqs.New(sqs.Options{
 
 The emulator stops with the test. `srv.Reset()` returns it to the manifest's state.
 `stratustest.WithTLS()` serves it over HTTPS; pass `srv.Client()` to the AWS client as its
-`HTTPClient`.
+`HTTPClient`. `stratustest.Credentials("111111111111")` acts in another account, and
+`stratustest.WithIAMEnforcement()` evaluates IAM policies. The
+[Go packages reference](https://stratus-emulator.github.io/stratus/reference/go/) lists every option.
 
 ## In a test with Testcontainers
 

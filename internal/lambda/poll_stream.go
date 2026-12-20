@@ -5,10 +5,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/stratus-emulator/stratus/internal/awsapi"
 	"maps"
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -26,6 +28,8 @@ type streamItem struct {
 	seq     string
 	arrival time.Time
 	record  any
+	// raw is the record as the event has it, set by handleStreamBatch.
+	raw json.RawMessage
 }
 
 // streamSource says where a batch of stream records came from, for the
@@ -36,23 +40,51 @@ type streamSource struct {
 	kind  string
 }
 
-// handleStreamBatch invokes the function with a batch of one shard until
+// handleStreamBatch hands the records read from one shard to the function,
+// in order. Lambda sends a batch in one call only up to the payload limit of
+// a synchronous invocation (6 MB), so records that add up to more go in
+// several calls, each handled and checkpointed as a batch of its own. A
+// record that is over the limit alone can never be invoked with: it goes to
+// the on-failure destination and is skipped, so that the shard moves on. It
+// returns false when it was stopped before the records were done.
+func (s *Service) handleStreamBatch(ctx context.Context, m *mapping, cfg mapping, src streamSource, items []streamItem) bool {
+	raws := make([]json.RawMessage, len(items))
+	for i := range items {
+		items[i].raw = marshalRecord(items[i].record)
+		raws[i] = items[i].raw
+	}
+	start := 0
+	for _, end := range payloadChunks(raws, s.batchPayload) {
+		chunk := items[start:end]
+		if recordsEventSize(raws[start:end]) > s.batchPayload {
+			s.setResult(m, "PROBLEM: A record is larger than the invocation payload limit")
+			s.streamFailed(cfg, src, chunk, 0, Result{}, errRequestTooLarge("The record "+chunk[0].seq+
+				" makes an event larger than "+strconv.Itoa(s.batchPayload)+" bytes, the limit of a synchronous invocation"))
+			s.checkpoint(m, src.shard, chunk[0].seq)
+		} else if !s.handleStreamChunk(ctx, m, cfg, src, chunk) {
+			return false
+		}
+		start = end
+	}
+	return true
+}
+
+// handleStreamChunk invokes the function with a batch of one shard until
 // it succeeds, as Lambda does by default, and checkpoints it. With
 // BisectBatchOnFunctionError a failed batch is split in two; with
 // MaximumRetryAttempts or MaximumRecordAgeInSeconds the records are given
 // up after that, sent to the on-failure destination and skipped. It returns
 // false when it was stopped before the batch was done.
-func (s *Service) handleStreamBatch(ctx context.Context, m *mapping, cfg mapping, src streamSource, items []streamItem) bool {
+func (s *Service) handleStreamChunk(ctx context.Context, m *mapping, cfg mapping, src streamSource, items []streamItem) bool {
 	attempts := 0
 	delay := s.streamRetryDelay
 	for len(items) > 0 {
-		records := make([]any, len(items))
+		records := make([]json.RawMessage, len(items))
 		ids := make([]string, len(items))
 		for i, it := range items {
-			records[i], ids[i] = it.record, it.seq
+			records[i], ids[i] = it.raw, it.seq
 		}
-		event, _ := json.Marshal(map[string]any{"Records": records}) // plain values always marshal
-		res, err := s.InvokeContext(ctx, mappingFunction(cfg), event, false, InvokeOptions{})
+		res, err := s.InvokeContext(ctx, mappingFunction(cfg), recordsEvent(records), false, InvokeOptions{})
 		if ctx.Err() != nil {
 			return false
 		}
@@ -85,7 +117,7 @@ func (s *Service) handleStreamBatch(ctx context.Context, m *mapping, cfg mapping
 		attempts++
 		if cfg.Bisect && len(items) > 1 {
 			half := len(items) / 2
-			if !s.handleStreamBatch(ctx, m, cfg, src, items[:half]) {
+			if !s.handleStreamChunk(ctx, m, cfg, src, items[:half]) {
 				return false
 			}
 			items = items[half:]
@@ -179,6 +211,9 @@ func (s *Service) kinesisCall(op string, in, out any) error {
 	}
 	req.Header.Set("X-Amz-Target", "Kinesis_20131202."+op)
 	req.Header.Set("Content-Type", "application/x-amz-json-1.1")
+	// The poller is the emulator's own caller: IAM enforcement lets it be.
+	req = req.WithContext(awsapi.WithCaller(req.Context(), awsapi.Caller{
+		Account: s.identity.Account, PrincipalARN: "arn:aws:iam::" + s.identity.Account + ":root", Internal: true}))
 	rec := httptest.NewRecorder()
 	s.cfg.Kinesis.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
@@ -193,8 +228,9 @@ func (s *Service) kinesisCall(op string, in, out any) error {
 }
 
 type kinesisShard struct {
-	ShardId       string //nolint:revive // the wire name
-	ParentShardId string //nolint:revive // the wire name
+	ShardId               string //nolint:revive // the wire name
+	ParentShardId         string //nolint:revive // the wire name
+	AdjacentParentShardId string //nolint:revive // the wire name
 }
 
 func (s *Service) listShards(stream string) ([]kinesisShard, error) {
@@ -237,7 +273,8 @@ type kinesisRecord struct {
 }
 
 // pollKinesis polls every shard of the stream; a child shard of a reshard
-// is polled once its parent is read to its end.
+// is polled once its parents are read to their ends: the one parent of a
+// split, and both parents of a merge.
 func (s *Service) pollKinesis(ctx context.Context, m *mapping, cfg mapping) {
 	stream := kinesisStreamName(cfg.EventSourceArn)
 	var (
@@ -266,7 +303,9 @@ func (s *Service) pollKinesis(ctx context.Context, m *mapping, cfg mapping) {
 			if running[sh.ShardId] || finished[sh.ShardId] {
 				continue
 			}
-			if sh.ParentShardId != "" && known[sh.ParentShardId] && !finished[sh.ParentShardId] {
+			// A parent that is no longer listed has been trimmed.
+			pending := func(parent string) bool { return parent != "" && known[parent] && !finished[parent] }
+			if pending(sh.ParentShardId) || pending(sh.AdjacentParentShardId) {
 				continue
 			}
 			running[sh.ShardId] = true

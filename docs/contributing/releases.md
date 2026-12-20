@@ -35,13 +35,36 @@ notes. A tag with a suffix, such as `v1.0.0-rc.1`, makes a pre-release and does 
 
 ## The Testcontainers module
 
-`testcontainers/` is a Go module of its own, with tags `testcontainers/vX.Y.Z`. Its `DefaultImage`
-names the emulator release it is tested with. After an emulator release that the module should
-default to, bump `DefaultImage` in a pull request, then tag the module:
+`testcontainers/` is a Go module of its own, released with the emulator and under the same
+version: the `release` workflow tags it `testcontainers/vX.Y.Z` right after it publishes the images
+of `vX.Y.Z`, for a release run by hand and for a pushed tag alike. Nothing is bumped by hand.
+
+The module's `DefaultImage` is the image the release published. The workflow hands that image to
+`.github/scripts/default-image.sh`, which writes `testcontainers/image.go`, the one file that holds
+the constant:
+
+| Module | `DefaultImage` |
+|---|---|
+| `testcontainers/v1.2.3` | `stratusemulator/stratus:1.2.3` |
+| `main`, between releases | `stratusemulator/stratus:edge` |
+
+The image is the one on Docker Hub when the release went there, else the one on GHCR, and the
+workflow first checks that the registry has it. `main` takes changes only through pull requests, so
+the workflow does not change the file there: it commits it on top of the released commit and puts
+the module's tag on that commit, which is on no branch. Go resolves a module version by its tag.
+
+Do not edit `testcontainers/image.go` by hand. CI checks that on `main` it is what the script writes
+for the edge image.
+
+If the step fails after the release was made, or a release has no module tag, tag the module by
+hand from the released commit, with the same script:
 
 ```sh
-git tag -a testcontainers/v0.2.0 -m "testcontainers module 0.2.0"
-git push origin testcontainers/v0.2.0
+git checkout --detach v1.2.3
+.github/scripts/default-image.sh stratusemulator/stratus:1.2.3
+git commit -m "chore(testcontainers): default to stratusemulator/stratus:1.2.3" -- testcontainers/image.go
+git tag -a testcontainers/v1.2.3 -m "testcontainers module 1.2.3"
+git push origin testcontainers/v1.2.3
 ```
 
 ## This site

@@ -14,7 +14,7 @@ import (
 // Creating and deleting resources from the UI. Like the other changes they
 // go through the emulator's AWS API; Reset still returns to the manifest.
 
-func (s *Server) registerUIResources() {
+func (s *account) registerUIResources() {
 	create := func(kind string, do func(*http.Request) (string, error)) {
 		s.control.HandleFunc("POST /_stratus/ui/create/"+kind, s.uiAction(do))
 	}
@@ -91,7 +91,7 @@ func (s *Server) registerUIResources() {
 
 // deleteResource registers POST /_stratus/ui/<prefix>/{name}/delete-resource:
 // it deletes the resource and has htmx go back to the overview.
-func (s *Server) deleteResource(prefix string, do func(r *http.Request, name string) error) {
+func (s *account) deleteResource(prefix string, do func(r *http.Request, name string) error) {
 	s.control.HandleFunc("POST /_stratus/ui/"+prefix+"/{name}/delete-resource", func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("HX-Request") != "true" {
 			http.Error(w, "only the stratus UI may post here", http.StatusForbidden)
@@ -108,7 +108,7 @@ func (s *Server) deleteResource(prefix string, do func(r *http.Request, name str
 
 // objectChange runs a change on the object named by the key field, then has
 // htmx reload the page, or go to the page the change names.
-func (s *Server) objectChange(do func(bucket, key string, r *http.Request) (string, error)) http.HandlerFunc {
+func (s *account) objectChange(do func(bucket, key string, r *http.Request) (string, error)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("HX-Request") != "true" {
 			http.Error(w, "only the stratus UI may post here", http.StatusForbidden)
@@ -127,7 +127,7 @@ func (s *Server) objectChange(do func(bucket, key string, r *http.Request) (stri
 	}
 }
 
-func (s *Server) createQueue(r *http.Request) (string, error) {
+func (s *account) createQueue(r *http.Request) (string, error) {
 	name := formValue(r, "name")
 	attrs := map[string]string{}
 	if strings.HasSuffix(name, ".fifo") {
@@ -147,7 +147,7 @@ func (s *Server) createQueue(r *http.Request) (string, error) {
 		map[string]any{"QueueName": name, "Attributes": attrs})
 }
 
-func (s *Server) createTable(r *http.Request) (string, error) {
+func (s *account) createTable(r *http.Request) (string, error) {
 	name := formValue(r, "name")
 	attrDefs := []map[string]string{{"AttributeName": formValue(r, "pk"), "AttributeType": formValue(r, "pk_type")}}
 	keys := []map[string]string{{"AttributeName": formValue(r, "pk"), "KeyType": "HASH"}}
@@ -172,7 +172,7 @@ func (s *Server) createTable(r *http.Request) (string, error) {
 
 // callS3Path makes an S3 REST call on a bucket-level path, such as
 // "/bucket" or "/bucket?versioning", with an XML body or none.
-func (s *Server) callS3Path(method, target, body string) error {
+func (s *account) callS3Path(method, target, body string) error {
 	req, err := http.NewRequest(method, target, strings.NewReader(body))
 	if err != nil {
 		return err

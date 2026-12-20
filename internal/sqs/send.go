@@ -3,6 +3,7 @@ package sqs
 import (
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/stratus-emulator/stratus/internal/awsapi"
 )
@@ -70,15 +71,22 @@ func validateSend(q *queue, in SendInput) error {
 	if in.Body == "" {
 		return errMissingParameter("MessageBody")
 	}
+	if !validMessageContents(in.Body) {
+		return errInvalidMessageContents()
+	}
 	if err := validateAttributes(in.Attributes); err != nil {
 		return err
 	}
 	if err := validateSystemAttributes(in.SystemAttributes); err != nil {
 		return err
 	}
-	if messageSize(in.Body, in.Attributes) > q.cfg.maxSize {
+	limit := q.cfg.maxSize
+	if in.FromTopic {
+		limit = maxMessageBytes
+	}
+	if messageSize(in.Body, in.Attributes) > limit {
 		return errInvalidParameter("One or more parameters are invalid. Reason: Message must be shorter than " +
-			strconv.Itoa(q.cfg.maxSize) + " bytes.")
+			strconv.Itoa(limit) + " bytes.")
 	}
 	if in.Delay != nil && (*in.Delay < 0 || *in.Delay > maxDelay) {
 		return errInvalidParameter("Value " + seconds(*in.Delay) + " for parameter DelaySeconds is invalid. " +
@@ -94,6 +102,24 @@ func validateSend(q *queue, in SendInput) error {
 		return errNotForQueueType("DelaySeconds", seconds(*in.Delay))
 	}
 	return nil
+}
+
+// validMessageContents tells whether a body holds only the characters SQS
+// allows: #x9, #xA, #xD, #x20 to #xD7FF, #xE000 to #xFFFD and #x10000 to
+// #x10FFFF, in valid UTF-8.
+func validMessageContents(body string) bool {
+	for i, r := range body {
+		switch {
+		case r == utf8.RuneError:
+			if _, size := utf8.DecodeRuneInString(body[i:]); size == 1 {
+				return false
+			}
+		case r == 0x9 || r == 0xA || r == 0xD:
+		case r < 0x20, r >= 0xD800 && r <= 0xDFFF, r == 0xFFFE, r == 0xFFFF:
+			return false
+		}
+	}
+	return true
 }
 
 // messageSize is what counts against MaximumMessageSize: the body and the

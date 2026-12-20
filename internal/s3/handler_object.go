@@ -222,7 +222,7 @@ func applyOverrides(h http.Header, q url.Values) {
 }
 
 func (s *Service) deleteObjectHTTP(w http.ResponseWriter, r *http.Request, bucketName, key string, q url.Values) error {
-	res, err := s.deleteObject(bucketName, key, q.Get("versionId"), sourceOf(w, r))
+	res, err := s.deleteObject(bucketName, key, q.Get("versionId"), r.Header.Get("If-Match"), sourceOf(w, r))
 	if err != nil {
 		return err
 	}

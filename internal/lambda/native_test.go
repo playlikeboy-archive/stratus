@@ -1,7 +1,10 @@
 package lambda_test
 
 import (
+	"bytes"
 	"encoding/base64"
+	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -127,5 +130,62 @@ func TestZipEntriesOutsideTheFunctionAreRefused(t *testing.T) {
 		if _, err := os.Stat(p); err == nil {
 			t.Errorf("a zip entry escaped to %s", p)
 		}
+	}
+}
+
+// The Runtime API hands ClientContext to the runtime as JSON, which is what
+// the runtime interface clients parse; Invoke takes it base64-encoded and
+// refuses what is not base64 of a JSON object.
+func TestSDKNativeClientContext(t *testing.T) {
+	e := newEnv(t)
+	ctx := t.Context()
+	e.createNativeFunction(t, "native", bootstrapZip(t), 3, nil)
+
+	const doc = `{"client": {"installation_id": "i-1", "app_title": "shop"},
+ "custom": {"k": "v"}, "env": {"locale": "pl"}}`
+	res, err := e.lambda.Invoke(ctx, &awslambda.InvokeInput{
+		FunctionName: aws.String("native"), Payload: []byte(`{}`),
+		ClientContext: aws.String(base64.StdEncoding.EncodeToString([]byte(doc))),
+	})
+	if err != nil || res.FunctionError != nil {
+		t.Fatalf("Invoke = %+v, %v", res, err)
+	}
+	header, _ := decode(t, res.Payload)["clientContext"].(string)
+	var got struct {
+		Client struct {
+			InstallationID string `json:"installation_id"`
+			AppTitle       string `json:"app_title"`
+		} `json:"client"`
+		Custom map[string]string `json:"custom"`
+		Env    map[string]string `json:"env"`
+	}
+	if err := json.Unmarshal([]byte(header), &got); err != nil {
+		t.Fatalf("Lambda-Runtime-Client-Context = %q, not JSON: %v", header, err)
+	}
+	if got.Client.InstallationID != "i-1" || got.Client.AppTitle != "shop" || got.Custom["k"] != "v" || got.Env["locale"] != "pl" {
+		t.Errorf("Lambda-Runtime-Client-Context = %q", header)
+	}
+
+	res, err = e.lambda.Invoke(ctx, &awslambda.InvokeInput{FunctionName: aws.String("native"), Payload: []byte(`{}`)})
+	if err != nil || decode(t, res.Payload)["clientContext"] != "" {
+		t.Errorf("without ClientContext the runtime saw %s, %v", res.Payload, err)
+	}
+
+	var invalid *types.InvalidRequestContentException
+	// Invoke documents ClientContext as up to 3,583 bytes of base64: what it
+	// holds is not checked.
+	for _, bad := range []string{"not base64!", base64.StdEncoding.EncodeToString(bytes.Repeat([]byte("x"), 2700))} {
+		if _, err := e.lambda.Invoke(ctx, &awslambda.InvokeInput{
+			FunctionName: aws.String("native"), Payload: []byte(`{}`), ClientContext: aws.String(bad),
+		}); !errors.As(err, &invalid) {
+			t.Errorf("ClientContext %.20q: %v, want InvalidRequestContentException", bad, err)
+		}
+	}
+	res, err = e.lambda.Invoke(ctx, &awslambda.InvokeInput{
+		FunctionName: aws.String("native"), Payload: []byte(`{}`),
+		ClientContext: aws.String(base64.StdEncoding.EncodeToString([]byte("plain text"))),
+	})
+	if err != nil || decode(t, res.Payload)["clientContext"] != "plain text" {
+		t.Errorf("a ClientContext that is not JSON: the runtime saw %s, %v", res.Payload, err)
 	}
 }

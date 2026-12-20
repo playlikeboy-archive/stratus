@@ -5,8 +5,8 @@ import (
 )
 
 const (
-	maxRecordBytes     = 1 << 20 // Data alone, and Data plus the partition key
-	maxPutRecordsBytes = 5 << 20
+	maxRecordBytes     = 1 << 20  // Data alone, and Data plus the partition key
+	maxPutRecordsBytes = 10 << 20 // the whole request, partition keys included
 	maxPutRecords      = 500
 	maxPartitionKey    = 256
 )
@@ -36,12 +36,25 @@ func newEntry(data []byte, pk, explicitHashKey, ordering string) (entry, error) 
 	return e, nil
 }
 
+// dryRun is the answer to a write that asked for DryRun and would have
+// succeeded: the request is checked, the stream must still be there, and
+// nothing is stored.
+func (s *Service) dryRun(st *stream) error {
+	st.mu.RLock()
+	defer st.mu.RUnlock()
+	if st.deleted {
+		return s.gone(st)
+	}
+	return errDryRun()
+}
+
 type putRecordInput struct {
 	streamRef
 	Data                      []byte
 	PartitionKey              string
 	ExplicitHashKey           string
 	SequenceNumberForOrdering string
+	DryRun                    bool
 }
 
 func (s *Service) putRecord(in putRecordInput) (any, error) {
@@ -53,9 +66,15 @@ func (s *Service) putRecord(in putRecordInput) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	placed, err := s.put(st, []entry{e})
+	if in.DryRun {
+		return nil, s.dryRun(st)
+	}
+	placed, err := s.put(st, []entry{e}, true)
 	if err != nil {
 		return nil, err
+	}
+	if placed[0].throttled {
+		return nil, s.errThroughputExceeded(st, placed[0].shard)
 	}
 	return map[string]string{"ShardId": placed[0].shard, "SequenceNumber": formatSeq(placed[0].seq)}, nil
 }
@@ -69,16 +88,20 @@ type putRecordsEntry struct {
 type putRecordsInput struct {
 	streamRef
 	Records []putRecordsEntry
+	DryRun  bool
 }
 
 type putRecordsResult struct {
-	SequenceNumber string
-	ShardId        string
+	SequenceNumber string `json:",omitempty"`
+	ShardId        string `json:",omitempty"`
+	ErrorCode      string `json:",omitempty"`
+	ErrorMessage   string `json:",omitempty"`
 }
 
 // putRecords validates the whole batch before it stores any of it, so a bad
-// record fails the request and no record is half-written. The emulator never
-// throttles, so FailedRecordCount is always 0.
+// record fails the request and no record is half-written. A record beyond
+// the limits of its shard, when they are enforced, fails alone: it carries
+// an ErrorCode and counts in FailedRecordCount, and the others are stored.
 func (s *Service) putRecords(in putRecordsInput) (any, error) {
 	if len(in.Records) < 1 || len(in.Records) > maxPutRecords {
 		return nil, errConstraint("records", "Member must have length between 1 and 500")
@@ -94,21 +117,30 @@ func (s *Service) putRecords(in putRecordsInput) (any, error) {
 		total += len(r.Data) + len(r.PartitionKey)
 	}
 	if total > maxPutRecordsBytes {
-		return nil, errInvalidArgument("Records size exceeds the 5 MiB limit of one PutRecords request.")
+		return nil, errInvalidArgument("Records size exceeds the 10 MiB limit of one PutRecords request.")
 	}
 	st, err := s.resolve(in.streamRef)
 	if err != nil {
 		return nil, err
 	}
-	placed, err := s.put(st, entries)
+	if in.DryRun {
+		return nil, s.dryRun(st)
+	}
+	placed, err := s.put(st, entries, true)
 	if err != nil {
 		return nil, err
 	}
 	results := make([]putRecordsResult, len(placed))
+	failed := 0
 	for i, p := range placed {
+		if p.throttled {
+			failed++
+			results[i] = putRecordsResult{ErrorCode: throughputExceeded, ErrorMessage: s.rateExceeded(st, p.shard)}
+			continue
+		}
 		results[i] = putRecordsResult{SequenceNumber: formatSeq(p.seq), ShardId: p.shard}
 	}
-	return map[string]any{"FailedRecordCount": 0, "Records": results}, nil
+	return map[string]any{"FailedRecordCount": failed, "Records": results}, nil
 }
 
 type getShardIteratorInput struct {
@@ -117,6 +149,7 @@ type getShardIteratorInput struct {
 	ShardIteratorType      string
 	StartingSequenceNumber string
 	Timestamp              *float64
+	DryRun                 bool
 }
 
 func (s *Service) getShardIterator(in getShardIteratorInput) (any, error) {
@@ -148,9 +181,12 @@ func (s *Service) getShardIterator(in getShardIteratorInput) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	token, err := s.shardIterator(st, in.ShardId, spec)
+	token, err := s.shardIterator(st, in.ShardId, spec, !in.DryRun)
 	if err != nil {
 		return nil, err
+	}
+	if in.DryRun {
+		return nil, errDryRun()
 	}
 	return map[string]string{"ShardIterator": token}, nil
 }
@@ -159,6 +195,7 @@ type getRecordsInput struct {
 	ShardIterator string
 	Limit         *int
 	StreamARN     string
+	DryRun        bool
 }
 
 type recordView struct {
@@ -179,9 +216,12 @@ func (s *Service) getRecordsOp(in getRecordsInput) (any, error) {
 	if in.ShardIterator == "" {
 		return nil, errConstraint("shardIterator", "Member must have length between 1 and 512")
 	}
-	res, err := s.getRecords(in.ShardIterator, limit)
+	res, err := s.getRecords(in.ShardIterator, limit, !in.DryRun)
 	if err != nil {
 		return nil, err
+	}
+	if in.DryRun {
+		return nil, errDryRun()
 	}
 	out := map[string]any{
 		"Records":            recordViews(res.records),

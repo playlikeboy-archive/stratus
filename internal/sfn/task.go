@@ -78,8 +78,10 @@ func (e *thread) attemptTask(st *state, input any, entered time.Time, retries in
 		ev.input = eff
 	}
 	var tk *taskWait
-	if st.waitToken {
+	if st.waitToken || st.jobRun {
+		// A .sync task has a token too, for its heartbeats.
 		tk = e.s.newTask(e.execution)
+		tk.beatsOnly = st.jobRun
 		defer e.s.releaseTask(tk)
 		ev.ctx["Task"] = map[string]any{"Token": tk.token}
 	}
@@ -107,7 +109,7 @@ func (e *thread) attemptTask(st *state, input any, entered time.Time, retries in
 	}
 	var result any
 	if e.s.isActivityARN(st.baseResource) {
-		result, err = e.runActivity(st, params, timeout, heartbeat)
+		result, err = e.runActivity(st, params, taskClocks{timeout: timeout, heartbeat: heartbeat})
 	} else {
 		fn, ok := e.s.integration(st.baseResource)
 		if !ok {
@@ -185,45 +187,125 @@ func taskTimers(st *state, ev *env) (timeout, heartbeat time.Duration, err error
 	return timeout, heartbeat, err
 }
 
-// callTask calls the integration and, for .waitForTaskToken, waits for the
-// task to be completed through SendTask*.
+// callTask runs the Task through its integration, in the pattern its
+// Resource names. The task's clocks start with its TaskStarted event.
+//
+//   - Request response: the call is the task.
+//   - .waitForTaskToken: the call submits the work, and the task then waits
+//     for SendTaskSuccess or SendTaskFailure.
+//   - .sync (run a job): the integration starts the job, reports it as
+//     submitted, and returns when the job is done; the task may send
+//     heartbeats with its token meanwhile.
+//
+// A task whose TimeoutSeconds, or whose HeartbeatSeconds without a
+// heartbeat, runs out fails with States.Timeout and a TaskTimedOut event.
 func (e *thread) callTask(st *state, fn Integration, params any, tk *taskWait, timeout, heartbeat time.Duration) (any, error) {
 	body := json.RawMessage(encodeJSON(params))
-	scheduled := map[string]any{
-		"resource": st.baseResource, "resourceType": resourceType(st.baseResource),
-		"region": e.s.identity.Region, "parameters": string(body),
-	}
+	scheduled := st.taskDetails()
+	scheduled["region"] = e.s.identity.Region
+	scheduled["parameters"] = string(body)
 	if timeout > 0 {
 		scheduled["timeoutInSeconds"] = int64(timeout / time.Second)
 	}
+	if heartbeat > 0 {
+		scheduled["heartbeatInSeconds"] = int64(heartbeat / time.Second)
+	}
 	e.add("TaskScheduled", "taskScheduledEventDetails", scheduled)
+	e.add("TaskStarted", "taskStartedEventDetails", st.taskDetails())
+	clocks := taskClocks{started: e.s.clock.Now(), timeout: timeout, heartbeat: heartbeat}
+	if tk != nil {
+		e.s.startTask(tk, clocks.started)
+	}
 
 	var (
-		out json.RawMessage
-		err error
 		res any
+		err error
 	)
-	if tk != nil {
-		out, err = fn(e.ctx, body)
-	} else {
-		out, err = e.invoke(fn, body, timeout)
-	}
 	switch {
-	case err != nil:
-		err = e.taskFailed(st, classify(err))
-	case tk != nil:
-		res, err = e.awaitToken(tk, timeout, heartbeat, func(ie *IntegrationError) error { return e.taskFailed(st, ie) })
+	case st.waitToken:
+		res, err = e.callbackTask(st, fn, body, tk, clocks)
+	case st.jobRun:
+		res, err = e.jobRunTask(st, fn, body, tk, clocks)
 	default:
-		res, err = decodeResult(out)
+		var out json.RawMessage
+		if out, err = e.invoke(fn, body, clocks, nil, nil); err == nil {
+			res, err = decodeResult(out)
+		}
+		err = e.taskFailed(st, err)
 	}
 	if err != nil {
 		return nil, err
 	}
-	e.add("TaskSucceeded", "taskSucceededEventDetails", map[string]any{
-		"resource": st.baseResource, "resourceType": resourceType(st.baseResource), "output": encodeJSON(res),
-		"outputDetails": map[string]any{"truncated": false},
-	})
+	details := st.taskDetails()
+	details["output"] = encodeJSON(res)
+	details["outputDetails"] = map[string]any{"truncated": false}
+	e.add("TaskSucceeded", "taskSucceededEventDetails", details)
 	return res, nil
+}
+
+// callbackTask is a .waitForTaskToken task: the integration's call submits
+// the work, and the result comes through SendTaskSuccess or SendTaskFailure.
+func (e *thread) callbackTask(st *state, fn Integration, body json.RawMessage, tk *taskWait, clocks taskClocks) (any, error) {
+	out, err := fn(e.ctx, body)
+	if err != nil {
+		return nil, e.taskSubmitFailed(st, classify(err))
+	}
+	e.taskSubmitted(st, out)
+	return e.awaitToken(tk, clocks, func(ie *IntegrationError) error { return e.taskFailed(st, ie) })
+}
+
+// jobRunTask is a .sync task: the integration reports the job it started
+// through TaskSubmitted and returns when the job is done.
+func (e *thread) jobRunTask(st *state, fn Integration, body json.RawMessage, tk *taskWait, clocks taskClocks) (any, error) {
+	submitted := false
+	out, err := e.invoke(fn, body, clocks, tk, func(output json.RawMessage) {
+		submitted = true
+		e.taskSubmitted(st, output)
+	})
+	if err == nil && !submitted {
+		// An integration that does not say when its job started.
+		e.taskSubmitted(st, nil)
+	}
+	var ie *IntegrationError
+	if err != nil && !submitted && errors.As(classify(err), &ie) && ie.Name != errTimeout {
+		e.s.finishTask(tk)
+		return nil, e.taskSubmitFailed(st, ie)
+	}
+	if err != nil {
+		if !errors.As(classify(err), &ie) || ie.Name != errTimeout {
+			e.s.finishTask(tk) // only a timed out task leaves its token behind
+		}
+		return nil, e.taskFailed(st, err)
+	}
+	e.s.finishTask(tk)
+	res, err := decodeResult(out)
+	return res, e.taskFailed(st, err)
+}
+
+// taskDetails are the fields every Task event carries: the service of the
+// integration and its action, with the suffix of its pattern.
+func (st *state) taskDetails() map[string]any {
+	resourceType, action := splitTaskResource(st.resource)
+	return map[string]any{"resource": action, "resourceType": resourceType}
+}
+
+func (e *execution) taskSubmitted(st *state, output json.RawMessage) {
+	details := st.taskDetails()
+	if len(output) > 0 {
+		details["output"] = string(output)
+		details["outputDetails"] = map[string]any{"truncated": false}
+	}
+	e.add("TaskSubmitted", "taskSubmittedEventDetails", details)
+}
+
+func (e *execution) taskSubmitFailed(st *state, err error) error {
+	var ie *IntegrationError
+	if errors.As(err, &ie) {
+		details := st.taskDetails()
+		details["error"], details["cause"] = ie.Name, ie.Cause
+		e.add("TaskSubmitFailed", "taskSubmitFailedEventDetails", details)
+	}
+	return err
 }
 
 func decodeResult(out json.RawMessage) (any, error) {
@@ -237,36 +319,104 @@ func decodeResult(out json.RawMessage) (any, error) {
 	return v, nil
 }
 
-// resourceType is the service part of "arn:aws:states:::sqs:sendMessage".
-func resourceType(resource string) string {
+// splitTaskResource reads the service and the action of a Task resource:
+// "arn:aws:states:::sqs:sendMessage.waitForTaskToken" is the action
+// "sendMessage.waitForTaskToken" of "sqs", and an AWS SDK integration,
+// "arn:aws:states:::aws-sdk:dynamodb:putItem", is "putItem" of
+// "aws-sdk:dynamodb". A Lambda function's ARN is that function of "lambda".
+func splitTaskResource(resource string) (resourceType, action string) {
 	rest, ok := strings.CutPrefix(resource, "arn:aws:states:::")
 	if !ok {
-		return "lambda"
+		return "lambda", resource
 	}
-	service, _, _ := strings.Cut(rest, ":")
-	return service
+	rest, version := strings.CutSuffix(rest, ".sync:2")
+	i := strings.LastIndexByte(rest, ':')
+	if i < 0 {
+		return rest, ""
+	}
+	action = rest[i+1:]
+	if version {
+		action += ".sync:2"
+	}
+	return rest[:i], action
 }
 
-// taskFailed records a failed task and passes the error on, unless it ends
-// the whole execution.
+// taskFailed records a failed task, with TaskTimedOut for a timeout and
+// TaskFailed for any other error, and passes the error on. An error that
+// ends the whole execution is not the task's to record.
 func (e *execution) taskFailed(st *state, err error) error {
+	if err == nil {
+		return nil
+	}
+	err = classify(err)
 	var ie *IntegrationError
 	if errors.As(err, &ie) {
-		e.add("TaskFailed", "taskFailedEventDetails", map[string]any{
-			"resource": st.baseResource, "resourceType": resourceType(st.baseResource),
-			"error": ie.Name, "cause": ie.Cause,
-		})
+		details := st.taskDetails()
+		details["error"], details["cause"] = ie.Name, ie.Cause
+		if ie.Name == errTimeout {
+			e.add("TaskTimedOut", "taskTimedOutEventDetails", details)
+		} else {
+			e.add("TaskFailed", "taskFailedEventDetails", details)
+		}
 	}
 	return err
 }
 
-// invoke calls fn. With a timeout it runs the call beside the clock and
-// cancels it when the clock gets there first.
-func (e *thread) invoke(fn Integration, body json.RawMessage, timeout time.Duration) (json.RawMessage, error) {
-	if timeout == 0 {
-		return fn(e.ctx, body)
+// taskClocks are the limits of a task: when it started, its TimeoutSeconds
+// and its HeartbeatSeconds (0: none).
+type taskClocks struct {
+	started            time.Time
+	timeout, heartbeat time.Duration
+}
+
+// deadline is when the task times out, given its last heartbeat; zero means
+// never.
+func (c taskClocks) deadline(lastBeat time.Time) time.Time {
+	var at time.Time
+	if c.timeout > 0 {
+		at = c.started.Add(c.timeout)
 	}
-	ctx, cancel := context.WithCancel(e.ctx)
+	if c.heartbeat > 0 {
+		if hb := lastBeat.Add(c.heartbeat); at.IsZero() || hb.Before(at) {
+			at = hb
+		}
+	}
+	return at
+}
+
+func errTaskTimeout() *IntegrationError {
+	return &IntegrationError{Name: errTimeout, Cause: "The task timed out."}
+}
+
+// submitKey carries, in the context of a .sync integration's call, the
+// function that reports the job as submitted.
+type submitKey struct{}
+
+// TaskSubmitted tells Step Functions that the job a .sync (run a job)
+// integration waits for has started; output is the response of the call that
+// started it, as JSON, or nil. The task then records TaskSubmitted. It does
+// nothing in the call of any other integration.
+func TaskSubmitted(ctx context.Context, output json.RawMessage) {
+	if fn, ok := ctx.Value(submitKey{}).(func(json.RawMessage)); ok {
+		fn(output)
+	}
+}
+
+// invoke calls fn beside the task's clocks and cancels it when one of them
+// runs out. tk, when given, is the task's token, whose heartbeats move the
+// heartbeat clock; without it no heartbeat can come. submitted, when given,
+// receives what the integration reports through TaskSubmitted.
+func (e *thread) invoke(fn Integration, body json.RawMessage, clocks taskClocks, tk *taskWait, submitted func(json.RawMessage)) (json.RawMessage, error) {
+	parent := e.ctx
+	if submitted != nil {
+		// The integration reports from the goroutine of its call, before the
+		// call returns, so the event precedes the ones of the task's end.
+		parent = context.WithValue(parent, submitKey{}, submitted)
+	}
+	if clocks.timeout == 0 && clocks.heartbeat == 0 {
+		return fn(parent, body)
+	}
+	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	var (
 		out  json.RawMessage
@@ -277,23 +427,51 @@ func (e *thread) invoke(fn Integration, body json.RawMessage, timeout time.Durat
 		defer close(done)
 		out, err = fn(ctx, body)
 	}()
-	deadline := e.s.clock.Now().Add(timeout)
+	// events fires for a heartbeat and is closed when the call returns.
+	var events <-chan struct{} = done
+	if tk != nil {
+		merged := make(chan struct{}, 1)
+		go func() {
+			for {
+				select {
+				case <-done:
+					close(merged)
+					return
+				case <-tk.notify:
+					poke1(merged)
+				}
+			}
+		}()
+		events = merged
+	}
 	for {
 		select {
 		case <-done:
 			return out, err
 		default:
 		}
-		if !e.s.clock.Now().Before(deadline) {
+		last := clocks.started
+		if tk != nil {
+			last = e.s.lastBeat(tk)
+		}
+		deadline := clocks.deadline(last)
+		if !deadline.IsZero() && !e.s.clock.Now().Before(deadline) {
 			cancel()
 			<-done
-			return nil, &IntegrationError{Name: errTimeout, Cause: "The task timed out."}
+			return nil, errTaskTimeout()
 		}
-		if berr := e.block(deadline, done); berr != nil {
+		if berr := e.block(deadline, events); berr != nil {
 			cancel()
 			<-done
 			return nil, berr
 		}
+	}
+}
+
+func poke1(c chan struct{}) {
+	select {
+	case c <- struct{}{}:
+	default:
 	}
 }
 

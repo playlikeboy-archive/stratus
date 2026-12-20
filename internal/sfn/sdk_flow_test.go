@@ -281,9 +281,9 @@ func TestSDKStartSyncExecution(t *testing.T) {
 	if err != nil || failed.Status != types.SyncExecutionStatusFailed || aws.ToString(failed.Error) != "No" {
 		t.Errorf("failed sync = %+v, %v", failed, err)
 	}
-	list, err := e.client.ListExecutions(ctx, &awssfn.ListExecutionsInput{StateMachineArn: express.StateMachineArn})
-	if err != nil || len(list.Executions) != 0 {
-		t.Errorf("sync executions are listed: %+v, %v", list, err)
+	var notListed *types.StateMachineTypeNotSupported
+	if _, err := e.client.ListExecutions(ctx, &awssfn.ListExecutionsInput{StateMachineArn: express.StateMachineArn}); !errors.As(err, &notListed) {
+		t.Errorf("ListExecutions of an EXPRESS machine = %v, want StateMachineTypeNotSupported", err)
 	}
 	standard := e.create(t, "slow", `{"StartAt":"S","States":{"S":{"Type":"Succeed"}}}`)
 	_, err = e.client.StartSyncExecution(ctx, &awssfn.StartSyncExecutionInput{StateMachineArn: aws.String(standard)}, noHostPrefix)

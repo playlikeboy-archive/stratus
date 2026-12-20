@@ -10,7 +10,8 @@ import (
 	"strings"
 )
 
-// ACLs are stored and returned, never evaluated: every request is allowed.
+// ACLs are stored and returned, never evaluated: an ACL allows nothing and
+// denies nothing, with or without IAM enforcement.
 
 const (
 	granteeUser  = "CanonicalUser"

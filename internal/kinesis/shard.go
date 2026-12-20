@@ -55,6 +55,9 @@ type shard struct {
 	// expired is a closed shard past the retention period: it is gone from
 	// every listing and cannot be read.
 	expired bool
+
+	// limits meters the shard's throughput, when capacity is enforced.
+	limits shardLimits
 }
 
 // index is the shard's position in its stream's shards.

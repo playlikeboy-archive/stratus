@@ -10,6 +10,8 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+
+	"github.com/stratus-emulator/stratus/internal/awsapi"
 )
 
 // The UI changes resources through the emulator's own AWS API, in process,
@@ -31,15 +33,17 @@ func (r *recorder) WriteHeader(status int) {
 	}
 }
 
-func (s *Server) serve(req *http.Request) error {
+func (s *account) serve(req *http.Request) error {
 	_, err := s.exchange(req)
 	return err
 }
 
 // exchange makes a call and returns the answer, or the AWS error it carries.
-func (s *Server) exchange(req *http.Request) (*recorder, error) {
+func (s *account) exchange(req *http.Request) (*recorder, error) {
 	rec := &recorder{header: http.Header{}}
-	s.gateway.ServeHTTP(rec, req)
+	// The panel acts as the account it shows.
+	req = req.WithContext(awsapi.WithCaller(req.Context(), s.caller()))
+	s.server.gateway.ServeHTTP(rec, req)
 	if rec.status == 0 || rec.status < 300 {
 		return rec, nil
 	}
@@ -49,14 +53,14 @@ func (s *Server) exchange(req *http.Request) (*recorder, error) {
 // signAs makes a request look signed for service, the way the gateway tells
 // the services of the protocols without a target apart. Nothing checks the
 // signature.
-func (s *Server) signAs(req *http.Request, service string) {
+func (s *account) signAs(req *http.Request, service string) {
 	req.Header.Set("Authorization", "AWS4-HMAC-SHA256 Credential=stratus-ui/20260101/"+s.identity.Region+"/"+service+
 		"/aws4_request, SignedHeaders=host, Signature=0")
 }
 
 // callJSONOut makes a call of a JSON-protocol service and decodes its answer
 // into out.
-func (s *Server) callJSONOut(target, contentType string, in, out any) error {
+func (s *account) callJSONOut(target, contentType string, in, out any) error {
 	body, err := json.Marshal(in)
 	if err != nil {
 		return err
@@ -77,7 +81,7 @@ func (s *Server) callJSONOut(target, contentType string, in, out any) error {
 // callQuery makes a call of a query-protocol service (SNS, IAM) and returns
 // its XML answer. host is the address the panel was reached at, which SNS
 // puts in the URLs it hands to endpoints.
-func (s *Server) callQuery(host, service, action string, params url.Values) ([]byte, error) {
+func (s *account) callQuery(host, service, action string, params url.Values) ([]byte, error) {
 	form := url.Values{"Action": {action}}
 	for k, v := range params {
 		form[k] = v
@@ -96,7 +100,7 @@ func (s *Server) callQuery(host, service, action string, params url.Values) ([]b
 
 // callRESTRaw makes a call of a REST-JSON service (Lambda, Scheduler) with
 // a body as it is, and returns the answer whole.
-func (s *Server) callRESTRaw(service, method, target string, body []byte, header http.Header) (*recorder, error) {
+func (s *account) callRESTRaw(service, method, target string, body []byte, header http.Header) (*recorder, error) {
 	req, err := http.NewRequest(method, target, bytes.NewReader(body))
 	if err != nil {
 		return nil, err
@@ -111,7 +115,7 @@ func (s *Server) callRESTRaw(service, method, target string, body []byte, header
 }
 
 // callRESTOut makes a REST-JSON call and decodes its answer into out.
-func (s *Server) callRESTOut(service, method, target string, in, out any) error {
+func (s *account) callRESTOut(service, method, target string, in, out any) error {
 	var body []byte
 	if in != nil {
 		b, err := json.Marshal(in)
@@ -129,7 +133,7 @@ func (s *Server) callRESTOut(service, method, target string, in, out any) error 
 
 // callJSON makes a call of a JSON-protocol service: target is the full
 // X-Amz-Target, for example "DynamoDB_20120810.PutItem".
-func (s *Server) callJSON(target, contentType string, in any) error {
+func (s *account) callJSON(target, contentType string, in any) error {
 	body, err := json.Marshal(in)
 	if err != nil {
 		return err
@@ -145,7 +149,7 @@ func (s *Server) callJSON(target, contentType string, in any) error {
 
 // callS3 makes an S3 REST call on a key of a bucket; size is the body's
 // length, which S3 needs and a plain reader does not tell.
-func (s *Server) callS3(method, bucket, key string, body io.Reader, size int64, contentType string) error {
+func (s *account) callS3(method, bucket, key string, body io.Reader, size int64, contentType string) error {
 	u := url.URL{Path: "/" + bucket + "/" + key}
 	req, err := http.NewRequest(method, u.EscapedPath(), body)
 	if err != nil {

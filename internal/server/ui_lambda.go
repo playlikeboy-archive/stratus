@@ -80,7 +80,7 @@ func functionMode(c functionConfig, tags map[string]string) (mode, endpoint stri
 }
 
 // functions lists the emulator's functions, as ListFunctions does.
-func (s *Server) functions() []functionConfig {
+func (s *account) functions() []functionConfig {
 	var all []functionConfig
 	marker := ""
 	for {
@@ -104,7 +104,7 @@ func (s *Server) functions() []functionConfig {
 }
 
 // functionNames lists the emulator's Lambda functions.
-func (s *Server) functionNames() []string {
+func (s *account) functionNames() []string {
 	var names []string
 	for _, f := range s.functions() {
 		names = append(names, f.FunctionName)
@@ -112,7 +112,7 @@ func (s *Server) functionNames() []string {
 	return names
 }
 
-func (s *Server) mappings(function string) ([]mappingRow, error) {
+func (s *account) mappings(function string) ([]mappingRow, error) {
 	var out struct{ EventSourceMappings []mappingRow }
 	err := s.callRESTOut("lambda", http.MethodGet, "/2015-03-31/event-source-mappings?MaxItems=1000&FunctionName="+url.QueryEscape(function), nil, &out)
 	for i := range out.EventSourceMappings {
@@ -123,7 +123,7 @@ func (s *Server) mappings(function string) ([]mappingRow, error) {
 }
 
 // sourceOf names the queue, stream or table an ARN is, with its page.
-func (s *Server) sourceOf(arn string) (name, link string) {
+func (s *account) sourceOf(arn string) (name, link string) {
 	parts := strings.SplitN(arn, ":", 6)
 	if len(parts) < 6 {
 		return arn, ""
@@ -141,7 +141,7 @@ func (s *Server) sourceOf(arn string) (name, link string) {
 	return arn, ""
 }
 
-func (s *Server) functionSummaries() []functionSummary {
+func (s *account) functionSummaries() []functionSummary {
 	var out []functionSummary
 	for _, f := range s.functions() {
 		var tags struct{ Tags map[string]string }
@@ -160,7 +160,7 @@ func (s *Server) functionSummaries() []functionSummary {
 	return out
 }
 
-func (s *Server) loadFunction(p *detailPage, _ *http.Request) error {
+func (s *account) loadFunction(p *detailPage, _ *http.Request) error {
 	fn := lambdaPath + "/" + url.PathEscape(p.Name)
 	var got struct {
 		Configuration functionConfig
@@ -206,7 +206,7 @@ func (s *Server) loadFunction(p *detailPage, _ *http.Request) error {
 	return nil
 }
 
-func (s *Server) registerUILambda() {
+func (s *account) registerUILambda() {
 	s.detail("lambda", "function", "Lambda", s.loadFunction)
 	f := func(op string, do operation) { s.operation("lambda", "function", "Lambda", s.loadFunction, op, do) }
 	mapping := func(p *detailPage, r *http.Request) (string, error) {
@@ -259,7 +259,7 @@ func (s *Server) registerUILambda() {
 }
 
 // putAlias creates an alias, or points the alias of that name at version.
-func (s *Server) putAlias(function, name, version string) error {
+func (s *account) putAlias(function, name, version string) error {
 	if name == "" || version == "" {
 		return errors.New("name the alias and the version it points at")
 	}
@@ -271,7 +271,7 @@ func (s *Server) putAlias(function, name, version string) error {
 	return s.callRESTOut("lambda", http.MethodPut, base+"/"+url.PathEscape(name), map[string]string{"FunctionVersion": version}, nil)
 }
 
-func (s *Server) createFunction(r *http.Request) (string, error) {
+func (s *account) createFunction(r *http.Request) (string, error) {
 	name, endpoint := formValue(r, "name"), formValue(r, "endpoint")
 	if endpoint == "" {
 		return "", errors.New("give the function's endpoint: an HTTP server speaking the Runtime Interface Emulator protocol")
@@ -300,7 +300,7 @@ func (s *Server) createFunction(r *http.Request) (string, error) {
 // handleUIInvoke invokes a function and answers with what it returned, its
 // error and its log tail. The answer goes next to the form, not into the
 // polled data, so that it stays until the next invocation.
-func (s *Server) handleUIInvoke(w http.ResponseWriter, r *http.Request) {
+func (s *account) handleUIInvoke(w http.ResponseWriter, r *http.Request) {
 	if r.Header.Get("HX-Request") != "true" {
 		http.Error(w, "only the stratus UI may post here", http.StatusForbidden)
 		return

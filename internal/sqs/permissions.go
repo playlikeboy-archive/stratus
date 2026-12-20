@@ -9,7 +9,7 @@ import (
 
 // AddPermission and RemovePermission edit the queue's Policy attribute, one
 // statement per label, as SQS does. The policy is stored and returned; it is
-// never evaluated.
+// evaluated only with IAM enforcement on.
 
 var (
 	validLabel   = regexp.MustCompile(`^[A-Za-z0-9_-]{1,80}$`)

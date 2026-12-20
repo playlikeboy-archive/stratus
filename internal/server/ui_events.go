@@ -73,7 +73,7 @@ type scheduleRow struct {
 	TargetName, TargetLink string
 }
 
-func (s *Server) busSummaries() []busSummary {
+func (s *account) busSummaries() []busSummary {
 	var out []busSummary
 	for _, b := range s.targets.EventBridge.ListEventBuses("") {
 		rules, err := s.targets.EventBridge.ListRules(b.Name, "")
@@ -97,7 +97,7 @@ func (s *Server) busSummaries() []busSummary {
 }
 
 // resourceOf names the emulator's resource an ARN is, with its panel page.
-func (s *Server) resourceOf(arn string) (name, link string) {
+func (s *account) resourceOf(arn string) (name, link string) {
 	parts := strings.SplitN(arn, ":", 6)
 	if len(parts) < 6 {
 		return "", ""
@@ -128,7 +128,7 @@ func (s *Server) resourceOf(arn string) (name, link string) {
 
 // targetChoices are the resources a rule or schedule can deliver to, by ARN.
 // templated keeps the kinds a Scheduler templated target takes.
-func (s *Server) targetChoices(templated bool) []choice {
+func (s *account) targetChoices(templated bool) []choice {
 	var out []choice
 	for _, q := range s.queueSummaries() {
 		out = append(out, choice{s.identity.ARN("sqs", q.Name), "SQS queue · " + q.Name})
@@ -154,7 +154,7 @@ func (s *Server) targetChoices(templated bool) []choice {
 	return out
 }
 
-func (s *Server) loadBus(p *detailPage, _ *http.Request) error {
+func (s *account) loadBus(p *detailPage, _ *http.Request) error {
 	bus := s.targets.EventBridge
 	b, err := bus.DescribeEventBus(p.Name)
 	if err != nil {
@@ -181,7 +181,7 @@ func (s *Server) loadBus(p *detailPage, _ *http.Request) error {
 	return nil
 }
 
-func (s *Server) ruleRow(bus string, r events.RuleInfo) ruleRow {
+func (s *account) ruleRow(bus string, r events.RuleInfo) ruleRow {
 	row := ruleRow{RuleInfo: r}
 	if r.ScheduleExpression != "" && r.State != "DISABLED" && bus == events.DefaultBus {
 		row.NextFire = s.targets.EventBridge.NextFire(r.Name)
@@ -194,11 +194,11 @@ func (s *Server) ruleRow(bus string, r events.RuleInfo) ruleRow {
 	return row
 }
 
-func (s *Server) eventsCall(action string, in, out any) error {
+func (s *account) eventsCall(action string, in, out any) error {
 	return s.callJSONOut("AWSEvents."+action, eventsJSON, in, out)
 }
 
-func (s *Server) registerUIEvents() {
+func (s *account) registerUIEvents() {
 	s.detail("events", "bus", "EventBridge", s.loadBus)
 	b := func(op string, do operation) { s.operation("events", "bus", "EventBridge", s.loadBus, op, do) }
 	b("put-rule", func(p *detailPage, r *http.Request) (string, error) {
@@ -268,7 +268,7 @@ func (s *Server) registerUIEvents() {
 	s.registerUIScheduler()
 }
 
-func (s *Server) removeTargets(bus, rule string, ids []string) error {
+func (s *account) removeTargets(bus, rule string, ids []string) error {
 	var out struct{ FailedEntryCount int }
 	err := s.eventsCall("RemoveTargets", map[string]any{"Rule": rule, "EventBusName": bus, "Ids": ids}, &out)
 	if err == nil && out.FailedEntryCount > 0 {
@@ -277,7 +277,7 @@ func (s *Server) removeTargets(bus, rule string, ids []string) error {
 	return err
 }
 
-func (s *Server) opAddTarget(p *detailPage, r *http.Request) (string, error) {
+func (s *account) opAddTarget(p *detailPage, r *http.Request) (string, error) {
 	rule, arn := r.FormValue("rule"), formValue(r, "target")
 	if arn == "" {
 		return "", errors.New("choose where the rule delivers")
@@ -314,7 +314,7 @@ func (s *Server) opAddTarget(p *detailPage, r *http.Request) (string, error) {
 
 // handleUIPutEvent puts an event on a bus and answers with the rules its
 // pattern matched, which TestEventPattern tells, next to the form.
-func (s *Server) handleUIPutEvent(w http.ResponseWriter, r *http.Request) {
+func (s *account) handleUIPutEvent(w http.ResponseWriter, r *http.Request) {
 	if r.Header.Get("HX-Request") != "true" {
 		http.Error(w, "only the stratus UI may post here", http.StatusForbidden)
 		return
@@ -325,7 +325,7 @@ func (s *Server) handleUIPutEvent(w http.ResponseWriter, r *http.Request) {
 	_ = uiTemplates.ExecuteTemplate(w, "event-result", res)
 }
 
-func (s *Server) putTestEvent(bus, source, detailType, detail string) eventResult {
+func (s *account) putTestEvent(bus, source, detailType, detail string) eventResult {
 	var res eventResult
 	var out struct {
 		FailedEntryCount int
@@ -369,7 +369,7 @@ func (s *Server) putTestEvent(bus, source, detailType, detail string) eventResul
 
 // ---------- EventBridge Scheduler ----------
 
-func (s *Server) groupSummaries() []groupSummary {
+func (s *account) groupSummaries() []groupSummary {
 	var out []groupSummary
 	for _, g := range s.schedules.ListScheduleGroups("") {
 		sum := groupSummary{Name: g.Name}
@@ -387,7 +387,7 @@ func (s *Server) groupSummaries() []groupSummary {
 	return out
 }
 
-func (s *Server) groupNames() []string {
+func (s *account) groupNames() []string {
 	var names []string
 	for _, g := range s.schedules.ListScheduleGroups("") {
 		names = append(names, g.Name)
@@ -395,7 +395,7 @@ func (s *Server) groupNames() []string {
 	return names
 }
 
-func (s *Server) loadGroup(p *detailPage, _ *http.Request) error {
+func (s *account) loadGroup(p *detailPage, _ *http.Request) error {
 	g, err := s.schedules.GetScheduleGroup(p.Name)
 	if err != nil {
 		return err
@@ -420,7 +420,7 @@ func (s *Server) loadGroup(p *detailPage, _ *http.Request) error {
 	return nil
 }
 
-func (s *Server) registerUIScheduler() {
+func (s *account) registerUIScheduler() {
 	s.detail("scheduler", "group", "Scheduler", s.loadGroup)
 	g := func(op string, do operation) { s.operation("scheduler", "group", "Scheduler", s.loadGroup, op, do) }
 	g("create-schedule", func(p *detailPage, r *http.Request) (string, error) {
@@ -466,7 +466,7 @@ func (s *Server) registerUIScheduler() {
 // createSchedule creates a schedule with a templated target: a queue gets
 // the input as a message, a topic publishes it, a state machine starts with
 // it and a function is invoked with it.
-func (s *Server) createSchedule(group string, r *http.Request) (string, error) {
+func (s *account) createSchedule(group string, r *http.Request) (string, error) {
 	name, arn := formValue(r, "schedule"), formValue(r, "target")
 	if arn == "" {
 		return "", errors.New("choose the schedule's target")
@@ -491,7 +491,7 @@ func (s *Server) createSchedule(group string, r *http.Request) (string, error) {
 	return fmt.Sprintf("Created schedule %s in %s.", name, group), s.putSchedule(http.MethodPost, name, group, spec)
 }
 
-func (s *Server) putSchedule(method, name, group string, spec scheduler.Spec) error {
+func (s *account) putSchedule(method, name, group string, spec scheduler.Spec) error {
 	in := map[string]any{
 		"GroupName": group, "ScheduleExpression": spec.ScheduleExpression, "State": spec.State,
 		"FlexibleTimeWindow": spec.FlexibleTimeWindow, "Target": spec.Target, "Description": spec.Description,

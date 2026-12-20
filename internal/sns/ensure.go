@@ -11,12 +11,15 @@ import (
 var ErrKindMismatch = errors.New("the topic exists as the other kind (standard or FIFO)")
 
 // EnsureTopic creates the topic, or gives the topic of that name, as after a
-// restore, these attributes. A name ending in .fifo makes a FIFO topic.
+// restore, these attributes. A name ending in .fifo makes a FIFO topic. A
+// MaximumMessageSize of "" leaves the topic at the default size.
 func (s *Service) EnsureTopic(name string, attrs map[string]string) (string, error) {
 	fifo := strings.HasSuffix(name, fifoSuffix)
-	create := maps.Clone(attrs)
-	if create == nil {
-		create = map[string]string{}
+	create := map[string]string{}
+	for key, value := range attrs {
+		if key != attrMaxMessageSize || value != "" {
+			create[key] = value
+		}
 	}
 	if fifo {
 		create["FifoTopic"] = "true"
@@ -34,7 +37,15 @@ func (s *Service) EnsureTopic(name string, attrs map[string]string) (string, err
 		if t.fifo != fifo {
 			return "", ErrKindMismatch
 		}
-		maps.Copy(t.attrs, attrs)
+		if size, set := create[attrMaxMessageSize]; set {
+			if err := s.checkLargeMessagesLocked(t, size); err != nil {
+				return "", err
+			}
+		} else if _, unset := attrs[attrMaxMessageSize]; unset {
+			delete(t.attrs, attrMaxMessageSize)
+		}
+		maps.Copy(t.attrs, create)
+		delete(t.attrs, "FifoTopic")
 		return t.arn, nil
 	}
 	s.mu.Unlock()

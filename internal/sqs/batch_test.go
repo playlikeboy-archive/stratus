@@ -137,12 +137,18 @@ func TestChangeVisibilityBatch(t *testing.T) {
 	s, _ := newService(t)
 	mustCreate(t, s, "jobs", nil)
 	mustSend(t, s, "jobs", "one")
+	first := receive(t, s, "jobs", 1)
+	if err := s.ChangeVisibility("jobs", first[0].Receipt, 0); err != nil {
+		t.Fatal(err)
+	}
+	stale := first[0].Receipt // superseded by the next receive
 	got := receive(t, s, "jobs", 1)
 	zero, tooLong := time.Duration(0), 13*time.Hour
 
 	done, failed, err := s.ChangeVisibilityBatch("jobs", []VisibilityBatchEntry{
 		{ID: "ok", Receipt: got[0].Receipt, Timeout: &zero},
 		{ID: "unknown", Receipt: "nope", Timeout: &zero},
+		{ID: "stale", Receipt: stale, Timeout: &zero},
 		{ID: "missing", Receipt: got[0].Receipt},
 		{ID: "range", Receipt: got[0].Receipt, Timeout: &tooLong},
 		{ID: "blank", Receipt: "", Timeout: &zero},
@@ -155,7 +161,7 @@ func TestChangeVisibilityBatch(t *testing.T) {
 		codes[f.ID] = f.Code
 	}
 	want := map[string]string{
-		"unknown": "MessageNotInflight", "missing": "MissingParameter",
+		"unknown": "ReceiptHandleIsInvalid", "stale": "MessageNotInflight", "missing": "MissingParameter",
 		"range": "InvalidParameterValue", "blank": "ReceiptHandleIsInvalid",
 	}
 	for id, code := range want {

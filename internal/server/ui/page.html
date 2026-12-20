@@ -35,7 +35,9 @@
 {{define "header"}}<header>
   <h1><a href="/_stratus/ui"><svg class="logo" viewBox="16 22 96 84" aria-hidden="true"><g class="logo-a"><circle cx="46" cy="44" r="15"/><rect x="24" y="44" width="74" height="18" rx="9"/></g><g class="logo-b"><rect x="30" y="66" width="74" height="18" rx="9"/><circle cx="82" cy="84" r="15"/></g></svg><b class="wordmark">strat<span>us</span></b></a></h1>
   <span class="pill">{{.Region}}</span>
-  <span class="pill">account {{.Account}}</span>
+  {{if .Accounts}}<nav class="accounts" aria-label="Account"><span class="accounts-label">account</span>
+    {{range .Accounts}}<a class="pill{{if eq . $.Account}} current{{end}}" href="/_stratus/ui/account?id={{.}}"{{if eq . $.Account}} aria-current="true"{{end}}>{{.}}</a>{{end}}</nav>
+  {{else}}<span class="pill">account {{.Account}}</span>{{end}}
   <span class="spacer"></span>
   <button hx-post="/_stratus/ui/expire-ttl" hx-target="#resources" hx-swap="innerHTML">Expire TTL</button>
   <button class="danger" hx-post="/_stratus/ui/reset" hx-target="#resources" hx-swap="innerHTML"

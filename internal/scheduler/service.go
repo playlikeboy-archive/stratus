@@ -87,7 +87,11 @@ type FlexibleTimeWindow struct {
 type Service struct {
 	identity awsapi.Identity
 	clock    clock.Clock
-	bus      *events.Service
+	// authz is set when IAM enforcement is on; nil checks nothing.
+	authz awsapi.Authorizer
+	// faults is set when faults can be injected; nil injects none.
+	faults awsapi.FaultInjector
+	bus    *events.Service
 
 	mu     sync.Mutex
 	groups map[string]*group
@@ -194,9 +198,6 @@ func compile(spec *Spec) (events.Schedule, time.Time, error) {
 	if len(spec.Description) > 512 {
 		return nil, time.Time{}, errValidation("Description is longer than 512 characters.")
 	}
-	if err := checkTarget(spec.Target); err != nil {
-		return nil, time.Time{}, err
-	}
 	loc := time.UTC
 	if spec.ScheduleExpressionTimezone != "" {
 		l, err := time.LoadLocation(spec.ScheduleExpressionTimezone)
@@ -222,20 +223,89 @@ func compile(spec *Spec) (events.Schedule, time.Time, error) {
 	return parsed, time.Time{}, nil
 }
 
+var (
+	roleARN       = regexp.MustCompile(`^arn:aws[a-z-]*:iam::\d{12}:role/[\w+=,.@/-]+$`)
+	sourceJSONPth = regexp.MustCompile(`^\$(\.[\w_-]+(\[(\d+|\*)\])*)*$`)
+)
+
+// checkTarget checks a target against the constraints of the Scheduler API
+// reference: Target, RetryPolicy, EventBridgeParameters, KinesisParameters.
+// CreateSchedule and UpdateSchedule call it; a restored snapshot is not
+// checked again.
 func checkTarget(t Target) error {
 	if t.Arn == "" || t.RoleArn == "" {
 		return errValidation("Target needs an Arn and a RoleArn.")
 	}
-	if !strings.HasPrefix(t.Arn, "arn:") {
+	if len(t.Arn) > 1600 || !strings.HasPrefix(t.Arn, "arn:") {
 		return errValidation("Invalid target Arn " + t.Arn + ".")
+	}
+	if len(t.RoleArn) > 1600 || !roleARN.MatchString(t.RoleArn) {
+		return errValidation("1 validation error detected: Value '" + t.RoleArn + "' at 'target.roleArn' failed to satisfy constraint: Member must satisfy regular expression pattern: arn:aws[a-z-]*:iam::\\d{12}:role\\/[\\w+=,.@\\/-]+")
+	}
+	if len(t.Input) > 256*1024 {
+		return errValidation("Target Input is larger than 256 KB.")
+	}
+	if templatedJSON(t.Arn) && t.Input != "" && !json.Valid([]byte(t.Input)) {
+		return errValidation("Target Input must be well-formed JSON for a Lambda, Step Functions or EventBridge target.")
+	}
+	if r := t.RetryPolicy; r != nil {
+		if a := r.MaximumEventAgeInSeconds; a != nil && (*a < 60 || *a > 86400) {
+			return errValidation("1 validation error detected: Value at 'target.retryPolicy.maximumEventAgeInSeconds' failed to satisfy constraint: Member must have value between 60 and 86400")
+		}
+		if n := r.MaximumRetryAttempts; n != nil && (*n < 0 || *n > 185) {
+			return errValidation("1 validation error detected: Value at 'target.retryPolicy.maximumRetryAttempts' failed to satisfy constraint: Member must have value between 0 and 185")
+		}
 	}
 	if events.IsBusARN(t.Arn) && t.EventBridgeParameters == nil {
 		return errValidation("EventBridgeParameters must be given for an event bus target.")
+	}
+	if p := t.EventBridgeParameters; p != nil {
+		if len(p.DetailType) < 1 || len(p.DetailType) > 128 {
+			return errValidation("1 validation error detected: Value at 'target.eventBridgeParameters.detailType' failed to satisfy constraint: Member must have length between 1 and 128")
+		}
+		if !validSource(p.Source) {
+			return errValidation("1 validation error detected: Value '" + p.Source + "' at 'target.eventBridgeParameters.source' failed to satisfy constraint: Member must have length between 1 and 256 and must not start with aws.")
+		}
+	}
+	if p := t.KinesisParameters; p != nil && (len(p.PartitionKey) < 1 || len(p.PartitionKey) > 256) {
+		return errValidation("1 validation error detected: Value at 'target.kinesisParameters.partitionKey' failed to satisfy constraint: Member must have length between 1 and 256")
 	}
 	if t.DeadLetterConfig != nil && t.DeadLetterConfig.Arn != "" && !strings.HasPrefix(t.DeadLetterConfig.Arn, "arn:aws:sqs:") {
 		return errValidation("The dead-letter queue must be an SQS queue ARN.")
 	}
 	return nil
+}
+
+// templatedJSON is true for the templated targets whose Input must be
+// well-formed JSON: Lambda functions, Step Functions state machines and
+// EventBridge buses (API_Target, Input).
+func templatedJSON(arn string) bool {
+	parts := strings.SplitN(arn, ":", 7)
+	if len(parts) < 6 {
+		return false
+	}
+	switch parts[2] {
+	case "lambda":
+		return strings.HasPrefix(parts[5], "function")
+	case "states":
+		return strings.HasPrefix(parts[5], "stateMachine")
+	}
+	return events.IsBusARN(arn)
+}
+
+// validSource is the pattern of EventBridgeParameters.Source: 1 to 256
+// characters, the first of [/._A-Za-z0-9-], not starting with "aws.", or a
+// JSONPath such as $.detail.source.
+func validSource(src string) bool {
+	if len(src) < 1 || len(src) > 256 {
+		return false
+	}
+	if sourceJSONPth.MatchString(src) {
+		return true
+	}
+	c := src[0]
+	first := c == '/' || c == '.' || c == '-' || c == '_' || c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' || c >= '0' && c <= '9'
+	return first && !strings.HasPrefix(src, "aws.")
 }
 
 // plan sets when a schedule fires next, from now on.
@@ -247,6 +317,18 @@ func (sc *schedule) plan(now time.Time) {
 	if sc.parsed == nil {
 		if !sc.done && !sc.at.Before(now) {
 			sc.next = sc.at
+		}
+	} else if strings.HasPrefix(sc.spec.ScheduleExpression, "rate(") {
+		// A rate schedule's first occurrence is its StartDate, or now
+		// when it has none (schedule-types.html, "Rate-based schedules");
+		// the next ones follow a period apart.
+		sc.next = now
+		if start := sc.spec.StartDate; start != nil {
+			sc.next = *start
+			if period := sc.parsed.Next(*start).Sub(*start); start.Before(now) && period > 0 {
+				missed := (now.Sub(*start) + period - 1) / period
+				sc.next = start.Add(missed * period)
+			}
 		}
 	} else {
 		from := now
@@ -267,6 +349,9 @@ func (s *Service) CreateSchedule(name, groupName string, spec Spec) (string, err
 	}
 	parsed, at, err := compile(&spec)
 	if err != nil {
+		return "", err
+	}
+	if err := checkTarget(spec.Target); err != nil {
 		return "", err
 	}
 	groupName = groupOf(groupName)
@@ -290,6 +375,9 @@ func (s *Service) CreateSchedule(name, groupName string, spec Spec) (string, err
 func (s *Service) UpdateSchedule(name, groupName string, spec Spec) (string, error) {
 	parsed, at, err := compile(&spec)
 	if err != nil {
+		return "", err
+	}
+	if err := checkTarget(spec.Target); err != nil {
 		return "", err
 	}
 	s.mu.Lock()

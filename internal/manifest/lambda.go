@@ -119,8 +119,8 @@ func (l Lambda) validate(m Manifest) error {
 			return fmt.Errorf("lambda.functions: %q has a zipFile and no runtime", f.Name)
 		case f.ZipFile != "" && f.Image != "":
 			return fmt.Errorf("lambda.functions: %q has both a zipFile and an image; give one", f.Name)
-		case f.TimeoutSeconds < 0 || f.TimeoutSeconds > 900:
-			return fmt.Errorf("lambda.functions: %q: timeoutSeconds is between 1 and 900", f.Name)
+		case f.TimeoutSeconds < 0 || f.TimeoutSeconds > 1800:
+			return fmt.Errorf("lambda.functions: %q: timeoutSeconds is between 1 and 1800", f.Name)
 		case f.MemorySize != 0 && (f.MemorySize < 128 || f.MemorySize > 10240):
 			return fmt.Errorf("lambda.functions: %q: memorySize is between 128 and 10240", f.Name)
 		}

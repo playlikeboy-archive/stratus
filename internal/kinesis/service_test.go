@@ -46,7 +46,7 @@ func mustStream(t *testing.T, s *Service) *stream {
 
 func mustPut(t *testing.T, s *Service, pk, data string) placement {
 	t.Helper()
-	p, err := s.put(mustStream(t, s), []entry{{pk: pk, data: []byte(data)}})
+	p, err := s.put(mustStream(t, s), []entry{{pk: pk, data: []byte(data)}}, false)
 	if err != nil {
 		t.Fatalf("put: %v", err)
 	}
@@ -55,7 +55,7 @@ func mustPut(t *testing.T, s *Service, pk, data string) placement {
 
 func iterate(t *testing.T, s *Service, shard string, spec iteratorSpec) string {
 	t.Helper()
-	token, err := s.shardIterator(mustStream(t, s), shard, spec)
+	token, err := s.shardIterator(mustStream(t, s), shard, spec, false)
 	if err != nil {
 		t.Fatalf("shardIterator(%v): %v", spec.kind, err)
 	}
@@ -64,7 +64,7 @@ func iterate(t *testing.T, s *Service, shard string, spec iteratorSpec) string {
 
 func read(t *testing.T, s *Service, token string, limit int) recordsResult {
 	t.Helper()
-	res, err := s.getRecords(token, limit)
+	res, err := s.getRecords(token, limit, false)
 	if err != nil {
 		t.Fatalf("getRecords: %v", err)
 	}
@@ -115,7 +115,7 @@ func TestExplicitHashKeyOverridesPartitionKey(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			p, err := s.put(st, []entry{e})
+			p, err := s.put(st, []entry{e}, false)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -179,7 +179,7 @@ func TestASequenceNumberOfAnEarlierStreamIsRefused(t *testing.T) {
 	for name, s := range map[string]*Service{"restarted emulator": restarted, "re-created stream": before} {
 		mustPut(t, s, "k", "new")
 		for _, kind := range []string{"AT_SEQUENCE_NUMBER", "AFTER_SEQUENCE_NUMBER"} {
-			_, err := s.shardIterator(mustStream(t, s), shard, iteratorSpec{kind: kind, seq: checkpoint})
+			_, err := s.shardIterator(mustStream(t, s), shard, iteratorSpec{kind: kind, seq: checkpoint}, false)
 			if code(err) != "InvalidArgumentException" {
 				t.Errorf("%s: %s of the earlier stream's %s: %v, want InvalidArgumentException",
 					name, kind, formatSeq(checkpoint), err)
@@ -195,7 +195,7 @@ func TestASequenceNumberOfAnEarlierStreamIsRefused(t *testing.T) {
 func TestASequenceNumberAboveTheStreamsIsRefused(t *testing.T) {
 	s, _ := newTestService(t, 1)
 	last := mustPut(t, s, "k", "x").seq
-	_, err := s.shardIterator(mustStream(t, s), "shardId-000000000000", iteratorSpec{kind: "AFTER_SEQUENCE_NUMBER", seq: last + 1000})
+	_, err := s.shardIterator(mustStream(t, s), "shardId-000000000000", iteratorSpec{kind: "AFTER_SEQUENCE_NUMBER", seq: last + 1000}, false)
 	if code(err) != "InvalidArgumentException" {
 		t.Fatalf("AFTER_SEQUENCE_NUMBER above the stream's: %v, want InvalidArgumentException", err)
 	}
@@ -269,12 +269,12 @@ func TestIteratorExpiry(t *testing.T) {
 	clk.Advance(iteratorTTL) // exactly five minutes: still valid
 	res := read(t, s, token, 10)
 	clk.Advance(time.Millisecond)
-	if _, err := s.getRecords(token, 10); code(err) != "ExpiredIteratorException" {
+	if _, err := s.getRecords(token, 10, false); code(err) != "ExpiredIteratorException" {
 		t.Fatalf("old iterator: %v, want ExpiredIteratorException", err)
 	}
 	// The iterator a read hands back is fresh, and expires on its own schedule.
 	clk.Advance(iteratorTTL - 2*time.Millisecond)
-	if _, err := s.getRecords(res.nextIterator, 10); err != nil {
+	if _, err := s.getRecords(res.nextIterator, 10, false); err != nil {
 		t.Fatalf("next iterator expired too early: %v", err)
 	}
 }
@@ -282,27 +282,27 @@ func TestIteratorExpiry(t *testing.T) {
 func TestIteratorErrors(t *testing.T) {
 	s, _ := newTestService(t, 2)
 	st := mustStream(t, s)
-	if _, err := s.shardIterator(st, "shardId-000000000002", iteratorSpec{kind: "LATEST"}); code(err) != "ResourceNotFoundException" {
+	if _, err := s.shardIterator(st, "shardId-000000000002", iteratorSpec{kind: "LATEST"}, false); code(err) != "ResourceNotFoundException" {
 		t.Errorf("unknown shard: %v", err)
 	}
-	if _, err := s.shardIterator(st, "nonsense", iteratorSpec{kind: "LATEST"}); code(err) != "ResourceNotFoundException" {
+	if _, err := s.shardIterator(st, "nonsense", iteratorSpec{kind: "LATEST"}, false); code(err) != "ResourceNotFoundException" {
 		t.Errorf("malformed shard id: %v", err)
 	}
-	if _, err := s.getRecords("not an iterator", 10); code(err) != "InvalidArgumentException" {
+	if _, err := s.getRecords("not an iterator", 10, false); code(err) != "InvalidArgumentException" {
 		t.Errorf("malformed iterator: %v", err)
 	}
 	token := iterate(t, s, "shardId-000000000001", iteratorSpec{kind: "LATEST"})
 	if err := s.DeleteStream("orders"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.getRecords(token, 10); code(err) != "ResourceNotFoundException" {
+	if _, err := s.getRecords(token, 10, false); code(err) != "ResourceNotFoundException" {
 		t.Errorf("iterator of a deleted stream: %v", err)
 	}
 	// A re-created stream of the same name is not the old one.
 	if err := s.CreateStream("orders", 2); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.getRecords(token, 10); code(err) != "ResourceNotFoundException" {
+	if _, err := s.getRecords(token, 10, false); code(err) != "ResourceNotFoundException" {
 		t.Errorf("iterator of a previous incarnation: %v", err)
 	}
 }
@@ -333,7 +333,7 @@ func TestGetRecordsLimits(t *testing.T) {
 	big := make([]byte, 600<<10)
 	st := mustStream(t, s)
 	for i := 0; i < 30; i++ {
-		if _, err := s.put(st, []entry{{pk: "k", data: big}}); err != nil {
+		if _, err := s.put(st, []entry{{pk: "k", data: big}}, false); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -393,8 +393,8 @@ func TestPutRecordsLimits(t *testing.T) {
 		{"500 records", batch(500, 1), ""},
 		{"501 records", batch(501, 1), "ValidationException"},
 		{"no records", batch(0, 1), "ValidationException"},
-		{"5 MiB in five records", batch(5, 1<<20-1), ""},
-		{"over 5 MiB", batch(6, 1<<20-1), "InvalidArgumentException"},
+		{"10 MiB in ten records", batch(10, 1<<20-1), ""},
+		{"over 10 MiB", batch(11, 1<<20-1), "InvalidArgumentException"},
 		{"data over 1 MiB", batch(1, 1<<20+1), "ValidationException"},
 		{"data and key over 1 MiB", batch(1, 1<<20), "InvalidArgumentException"},
 		{"empty partition key", putRecordsInput{streamRef: streamRef{StreamName: "orders"}, Records: []putRecordsEntry{{Data: []byte("x")}}}, "ValidationException"},

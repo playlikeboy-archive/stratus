@@ -31,6 +31,8 @@ const (
 	dataText  = "text"
 	dataImage = "aws:ec2:image"
 
+	dataIntegration = "aws:ssm:integration"
+
 	defaultKeyID = "alias/aws/ssm"
 
 	maxVersions         = 100
@@ -47,6 +49,10 @@ const (
 type Service struct {
 	identity awsapi.Identity
 	clock    clock.Clock
+	// authz is set when IAM enforcement is on; nil checks nothing.
+	authz awsapi.Authorizer
+	// faults is set when faults can be injected; nil injects none.
+	faults awsapi.FaultInjector
 
 	mu     sync.Mutex
 	params map[string]*parameter // by name, as created

@@ -202,6 +202,13 @@ func render(value json.RawMessage, inString, jsonTemplate bool) string {
 	isString := json.Unmarshal(value, &text) == nil
 	switch {
 	case inString:
+		if t := bytes.TrimSpace(value); len(t) > 0 && (t[0] == '{' || t[0] == '[') {
+			// An object or array inside a string loses its quotes: "If a JSON
+			// path references a JSON object or array, but the variable is
+			// referenced in a string, EventBridge removes any internal quotes
+			// to ensure a valid string" (eb-transform-target-input.html).
+			return unquoteJSON(compact(value))
+		}
 		if !isString {
 			text = compact(value)
 		}
@@ -214,6 +221,26 @@ func render(value json.RawMessage, inString, jsonTemplate bool) string {
 	default:
 		return compact(value)
 	}
+}
+
+// unquoteJSON drops the quotes that delimit the strings of compact JSON. The
+// escapes inside them stay, so the result is valid inside a JSON string.
+func unquoteJSON(s string) string {
+	var b strings.Builder
+	escaped := false
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch {
+		case escaped:
+			escaped = false
+		case c == '\\':
+			escaped = true
+		case c == '"':
+			continue
+		}
+		b.WriteByte(c)
+	}
+	return b.String()
 }
 
 func quoteJSON(s string) json.RawMessage {

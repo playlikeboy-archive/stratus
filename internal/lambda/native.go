@@ -2,6 +2,7 @@ package lambda
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"debug/elf"
 	"encoding/json"
@@ -179,6 +180,10 @@ func (s *Service) callNative(ctx context.Context, t target, id string, payload [
 	if t.code.File == "" {
 		return functionError("Runtime.InvalidEntrypoint", "Couldn't find valid bootstrap(s): [/var/task/bootstrap /opt/bootstrap]")
 	}
+	// The runtime interface clients parse Lambda-Runtime-Client-Context as
+	// JSON, so the header carries the decoded document, not Invoke's base64.
+	// Invoke has refused a context that does not decode.
+	clientContext, _ = decodeClientContext(clientContext)
 	p := s.poolFor(t)
 	inst, err := p.acquire(ctx)
 	if err != nil {
@@ -328,7 +333,7 @@ func (s *Service) environment(t target, dir, api string) []string {
 		"AWS_LAMBDA_LOG_GROUP_NAME=/aws/lambda/" + t.name,
 		"AWS_LAMBDA_LOG_STREAM_NAME=" + now.Format("2006/01/02") + "/[" + t.version + "]" + strings.ReplaceAll(t.revision, "-", ""),
 		"AWS_LAMBDA_INITIALIZATION_TYPE=on-demand",
-		"AWS_ACCESS_KEY_ID=stratus",
+		"AWS_ACCESS_KEY_ID=" + cmp.Or(s.cfg.AccessKeyID, "stratus"),
 		"AWS_SECRET_ACCESS_KEY=stratus",
 		"AWS_SESSION_TOKEN=stratus",
 		"TZ=:UTC",

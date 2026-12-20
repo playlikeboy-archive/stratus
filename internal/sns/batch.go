@@ -49,7 +49,6 @@ func (s *Service) PublishBatch(topicARN string, entries []BatchEntry) (BatchResu
 		return BatchResult{}, errTooManyEntries()
 	}
 	seen := map[string]bool{}
-	size := 0
 	for _, e := range entries {
 		if !validBatchID.MatchString(e.ID) {
 			return BatchResult{}, errInvalidBatchEntryID()
@@ -58,16 +57,20 @@ func (s *Service) PublishBatch(topicARN string, entries []BatchEntry) (BatchResu
 			return BatchResult{}, errBatchIDsNotDistinct()
 		}
 		seen[e.ID] = true
-		size += messageSize(e.Message, e.Attributes)
-	}
-	if size > maxMessageBytes {
-		return BatchResult{}, errBatchTooLong()
 	}
 	s.mu.Lock()
 	t, err := s.topicByARNLocked(topicARN)
 	if err != nil {
 		s.mu.Unlock()
 		return BatchResult{}, err
+	}
+	size := 0
+	for _, e := range entries {
+		size += messageSize(e.Message, e.Attributes)
+	}
+	if size > t.maxMessageBytes() {
+		s.mu.Unlock()
+		return BatchResult{}, errBatchTooLong()
 	}
 	var result BatchResult
 	var batches [][]job

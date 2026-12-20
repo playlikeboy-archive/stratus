@@ -145,6 +145,7 @@ func (s *Service) updateTableOp(in updateTableInput) (any, error) {
 		t.payPerRequestAt = now
 	}
 	t.spec = norm
+	s.rebudget(t, now)
 	t.types = map[string]attr.Type{}
 	for _, k := range norm.keyAttributes() {
 		t.types[k.Name] = attr.Type(k.Type)
@@ -302,7 +303,7 @@ func createIndex(next *TableSpec, c *gsiCreate, defs map[string]string) error {
 	ix := IndexSpec{Name: c.IndexName, Projection: Projection{
 		Type: c.Projection.ProjectionType, NonKeyAttributes: c.Projection.NonKeyAttributes,
 	}}
-	if err := r.resolve(c.KeySchema, &ix.PartitionKey, &ix.SortKey); err != nil {
+	if err := r.resolveIndex(c.KeySchema, true, &ix); err != nil {
 		return err
 	}
 	if err := indexThroughput(next, &ix, c.ProvisionedThroughput); err != nil {

@@ -163,7 +163,7 @@ func (s *Service) completeMultipartUpload(w http.ResponseWriter, r *http.Request
 		return err
 	}
 	var req completeMultipartUpload
-	if err := readXML(r, &req); err != nil {
+	if err := readCompletionXML(r, &req); err != nil {
 		return err
 	}
 	uploadID := q.Get("uploadId")

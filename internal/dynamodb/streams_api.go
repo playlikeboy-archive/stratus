@@ -61,7 +61,13 @@ func (a *StreamsAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		body, err = io.ReadAll(http.MaxBytesReader(w, r.Body, maxRequestBytes))
 		if err != nil {
 			err = errValidation("The request body could not be read or is too large.")
-		} else {
+		} else if a.s.authz != nil {
+			err = a.s.authorize(r, streamAuthorizations, name, body)
+		}
+		if err == nil && a.s.faults != nil {
+			err = a.s.fault(r, a.Name(), streamAuthorizations, name, body)
+		}
+		if err == nil {
 			out, err = handle(a.s, body)
 		}
 	}

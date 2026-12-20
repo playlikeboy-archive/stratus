@@ -49,8 +49,16 @@ func (s *Service) receiveBatch(ctx context.Context, queue string, cfg mapping) (
 		return nil, err
 	}
 	batch := first
+	// Lambda stops gathering once the payload limit is reached.
+	size := func(msgs []sqs.Received) (n int) {
+		for _, msg := range msgs {
+			n += len(msg.Body)
+		}
+		return n
+	}
+	gathered := size(batch)
 	deadline := time.Now().Add(time.Duration(cfg.Window) * time.Second)
-	for len(batch) < cfg.BatchSize && ctx.Err() == nil {
+	for len(batch) < cfg.BatchSize && gathered < s.batchPayload && ctx.Err() == nil {
 		remaining := time.Until(deadline)
 		if remaining <= 0 {
 			// Without a window, take what is there already.
@@ -64,19 +72,37 @@ func (s *Service) receiveBatch(ctx context.Context, queue string, cfg mapping) (
 			break
 		}
 		batch = append(batch, more...)
+		gathered += size(more)
 	}
 	return batch, nil
 }
 
+// handleQueueBatch invokes the function with the messages received. Lambda
+// sends a batch in one call only up to the payload limit of a synchronous
+// invocation (6 MB), so messages that add up to more go in several calls. A
+// message over the limit alone is still tried: the invocation is refused,
+// the message stays in the queue, and its redrive policy takes it away.
 func (s *Service) handleQueueBatch(ctx context.Context, m *mapping, cfg mapping, queue string, batch []sqs.Received) {
-	records := make([]any, len(batch))
+	records := make([]json.RawMessage, len(batch))
+	for i, msg := range batch {
+		records[i] = marshalRecord(s.queueRecord(cfg.EventSourceArn, msg))
+	}
+	start := 0
+	for _, end := range payloadChunks(records, s.batchPayload) {
+		if ctx.Err() != nil {
+			return
+		}
+		s.handleQueueChunk(ctx, m, cfg, queue, batch[start:end], records[start:end])
+		start = end
+	}
+}
+
+func (s *Service) handleQueueChunk(ctx context.Context, m *mapping, cfg mapping, queue string, batch []sqs.Received, records []json.RawMessage) {
 	ids := make([]string, len(batch))
 	for i, msg := range batch {
-		records[i] = s.queueRecord(cfg.EventSourceArn, msg)
 		ids[i] = msg.MessageID
 	}
-	event, _ := json.Marshal(map[string]any{"Records": records}) // plain values always marshal
-	res, err := s.InvokeContext(ctx, mappingFunction(cfg), event, false, InvokeOptions{})
+	res, err := s.InvokeContext(ctx, mappingFunction(cfg), recordsEvent(records), false, InvokeOptions{})
 	if ctx.Err() != nil {
 		return
 	}

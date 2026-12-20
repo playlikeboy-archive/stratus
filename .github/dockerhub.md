@@ -3,8 +3,10 @@
 # stratus
 
 A fast local emulator of the AWS services your application needs in development and tests:
-**SQS, S3, DynamoDB, Kinesis and Step Functions** on one port, ready in milliseconds, with the resources you declare
-in a manifest and a web panel to watch and change them.
+**SQS, SNS, S3, DynamoDB, Kinesis, Lambda, Step Functions, EventBridge, EventBridge Scheduler, Secrets
+Manager, SSM Parameter Store, IAM and STS** on one port, ready in milliseconds, with the resources you
+declare in a manifest and a web panel to watch and change them. Several accounts in one emulator, and
+IAM policies enforced when you ask for it (`-enforce-iam`).
 
 ```sh
 docker run --rm -p 4566:4566 stratusemulator/stratus

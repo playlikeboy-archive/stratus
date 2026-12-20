@@ -4,6 +4,7 @@ import (
 	"crypto/md5"
 	"crypto/sha1"
 	"crypto/sha256"
+	"crypto/sha512"
 	"encoding/base64"
 	"encoding/hex"
 	"hash"
@@ -22,6 +23,11 @@ const (
 	algoCRC64NVME = "CRC64NVME"
 	algoSHA1      = "SHA1"
 	algoSHA256    = "SHA256"
+	algoSHA512    = "SHA512"
+	algoMD5       = "MD5"
+	algoXXHASH64  = "XXHASH64"
+	algoXXHASH3   = "XXHASH3"
+	algoXXHASH128 = "XXHASH128"
 )
 
 // Checksum types: a full-object checksum covers every byte of the object; a
@@ -33,7 +39,21 @@ const (
 
 // algorithms is the order a response lists checksums in, and the order a
 // request's headers are searched in.
-var algorithms = []string{algoCRC32, algoCRC32C, algoCRC64NVME, algoSHA1, algoSHA256}
+var algorithms = []string{
+	algoCRC32, algoCRC32C, algoCRC64NVME, algoSHA1, algoSHA256,
+	algoSHA512, algoMD5, algoXXHASH64, algoXXHASH3, algoXXHASH128,
+}
+
+// isNewerAlgorithm tells whether an algorithm is one of those S3 added in
+// 2025, which a multipart upload must name in CreateMultipartUpload before
+// CompleteMultipartUpload may carry a checksum of it.
+func isNewerAlgorithm(algorithm string) bool {
+	switch algorithm {
+	case algoSHA512, algoMD5, algoXXHASH64, algoXXHASH3, algoXXHASH128:
+		return true
+	}
+	return false
+}
 
 // crc64NVMETable is the table of the CRC-64/NVME polynomial
 // (0xAD93D23594C93659), given to crc64 bit-reversed as it expects. crc64.Update
@@ -62,12 +82,23 @@ func newHash(algorithm string) hash.Hash {
 		return sha1.New()
 	case algoSHA256:
 		return sha256.New()
+	case algoSHA512:
+		return sha512.New()
+	case algoMD5:
+		return md5.New()
+	case algoXXHASH64:
+		return newXXH64()
+	case algoXXHASH3:
+		return newXXH3()
+	case algoXXHASH128:
+		return newXXH128()
 	}
 	return nil
 }
 
 // isCRC tells whether an algorithm can be computed over a whole multipart
-// object (FULL_OBJECT); the SHA algorithms only support composite checksums.
+// object (FULL_OBJECT); the others (SHA, MD5, xxHash) only support composite
+// checksums of a multipart upload.
 func isCRC(algorithm string) bool {
 	return algorithm == algoCRC32 || algorithm == algoCRC32C || algorithm == algoCRC64NVME
 }

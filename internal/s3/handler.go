@@ -33,6 +33,16 @@ func (s *Service) serve(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	q := r.URL.Query()
+	if s.authz != nil {
+		if err := s.authorize(r, bucketName, key, q); err != nil {
+			return err
+		}
+	}
+	if s.faults != nil {
+		if err := s.fault(r, bucketName, key); err != nil {
+			return err
+		}
+	}
 	switch {
 	case bucketName == "" && r.Method == http.MethodGet:
 		return s.listBuckets(w, q)

@@ -141,7 +141,7 @@ func TestKeyCondition(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.expr, func(t *testing.T) {
-			kc, err := ParseKeyCondition(tt.expr, NewContext(nil, values(t)), "pk", "sk")
+			kc, err := ParseKeyCondition(tt.expr, NewContext(nil, values(t)), []string{"pk"}, []string{"sk"})
 			if tt.wantErr != "" {
 				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
 					t.Fatalf("error = %v, want one containing %q", err, tt.wantErr)
@@ -152,10 +152,10 @@ func TestKeyCondition(t *testing.T) {
 				t.Fatal(err)
 			}
 			gotOp := ""
-			if kc.Sort != nil {
-				gotOp = kc.Sort.Op
+			if len(kc.Sort) > 0 {
+				gotOp = kc.Sort[0].Op
 			}
-			if kc.Partition.Name != "pk" || gotOp != tt.wantSortOp {
+			if len(kc.Partition) != 1 || kc.Partition[0].Name != "pk" || len(kc.Sort) > 1 || gotOp != tt.wantSortOp {
 				t.Errorf("key condition = %+v, sort op %q, want %q", kc.Partition, gotOp, tt.wantSortOp)
 			}
 		})

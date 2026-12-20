@@ -30,6 +30,9 @@ type table struct {
 	payPerRequestAt time.Time
 	// throughput records the changes of the table's provisioned throughput.
 	throughput throughputChanges
+	// budgets are the capacity units left of the table and of its global
+	// secondary indexes, when capacity is enforced: see Service.budgetOf.
+	budgets map[string]*budget
 
 	parts map[string]*partition
 	order []string // the encoded partition keys, sorted
@@ -61,9 +64,9 @@ func newTable(spec TableSpec, arn, id string, createdAt time.Time) *table {
 // base returns the table's own key schema as an index, for code that treats
 // the table and its indexes alike.
 func (t *table) base() *index {
-	ix := &index{pk: t.spec.PartitionKey.Name, projection: Projection{Type: ProjectAll}}
+	ix := &index{pks: []string{t.spec.PartitionKey.Name}, projection: Projection{Type: ProjectAll}}
 	if t.spec.SortKey != nil {
-		ix.sk = t.spec.SortKey.Name
+		ix.sks = []string{t.spec.SortKey.Name}
 	}
 	return ix
 }
@@ -71,10 +74,34 @@ func (t *table) base() *index {
 // index is a key schema the items can be read through: the table's own, a
 // local or a global secondary index.
 type index struct {
-	name       string // empty for the table itself
-	global     bool
-	pk, sk     string
+	name   string // empty for the table itself
+	global bool
+	// pks and sks are the attributes of the partition key and of the sort
+	// key, in the key's order: one of each, sks none without a sort key,
+	// but for a global index with a multi-attribute key.
+	pks, sks   []string
 	projection Projection
+}
+
+// keys lists the index's own key attributes: the partition key's, then the
+// sort key's.
+func (ix *index) keys() []string { return slices.Concat(ix.pks, ix.sks) }
+
+// keyLimit is the longest value the index's key attribute at position i of
+// keys() may have.
+func (ix *index) keyLimit(i int) int {
+	if i < len(ix.pks) {
+		return maxPartitionKeyBytes
+	}
+	return maxSortKeyBytes
+}
+
+func attributeNames(keys []KeyAttribute) []string {
+	names := make([]string, len(keys))
+	for i, k := range keys {
+		names[i] = k.Name
+	}
+	return names
 }
 
 func (t *table) index(name string) *index {
@@ -83,12 +110,10 @@ func (t *table) index(name string) *index {
 		if spec.Name != name {
 			continue
 		}
-		ix := &index{name: name, global: i >= len(t.spec.LocalIndexes), pk: spec.PartitionKey.Name,
-			projection: spec.Projection}
-		if spec.SortKey != nil {
-			ix.sk = spec.SortKey.Name
+		return &index{
+			name: name, global: i >= len(t.spec.LocalIndexes), projection: spec.Projection,
+			pks: attributeNames(spec.PartitionAttributes()), sks: attributeNames(spec.SortAttributes()),
 		}
-		return ix
 	}
 	return nil
 }
@@ -192,12 +217,9 @@ func (t *table) sizeBytes() int64 {
 // keyNames lists the attributes that identify an item read through ix, in
 // the order they sort by: the index keys, then the table keys not among them.
 func (t *table) keyNames(ix *index) []string {
-	names := []string{ix.pk}
-	if ix.sk != "" {
-		names = append(names, ix.sk)
-	}
-	for _, n := range []string{t.spec.PartitionKey.Name, t.base().sk} {
-		if n != "" && !slices.Contains(names, n) {
+	names := ix.keys()
+	for _, n := range t.base().keys() {
+		if !slices.Contains(names, n) {
 			names = append(names, n)
 		}
 	}
@@ -207,7 +229,7 @@ func (t *table) keyNames(ix *index) []string {
 // isPartitionKey reports whether name, one of keyNames(ix), orders by its
 // encoding, as partitions do, rather than by value.
 func (t *table) isPartitionKey(ix *index, name string) bool {
-	return name == ix.pk || (name == t.spec.PartitionKey.Name && name != ix.sk)
+	return slices.Contains(ix.pks, name) || (name == t.spec.PartitionKey.Name && !slices.Contains(ix.sks, name))
 }
 
 // compareBy orders two items, or an item and a key, by the attributes of

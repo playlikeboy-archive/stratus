@@ -24,7 +24,7 @@ const maxUpload = 32 << 20
 // page's refreshed part, the filters kept, and what happened.
 type operation func(p *detailPage, r *http.Request) (string, error)
 
-func (s *Server) registerUIOperations() {
+func (s *account) registerUIOperations() {
 	q := func(op string, do operation) { s.operation("sqs", "queue", "SQS", s.loadQueue, op, do) }
 	q("send", s.opSendMessage)
 	q("delete", func(p *detailPage, r *http.Request) (string, error) {
@@ -100,7 +100,7 @@ func (s *Server) registerUIOperations() {
 			map[string]any{"TableName": p.Name, "Key": key})
 	})
 	t("expire-ttl", func(*detailPage, *http.Request) (string, error) {
-		return fmt.Sprintf("Deleted %d expired items.", s.ExpireTTL()), nil
+		return fmt.Sprintf("Deleted %d expired items.", s.server.ExpireTTL()), nil
 	})
 
 	m := func(op string, do operation) {
@@ -126,7 +126,7 @@ func (s *Server) registerUIOperations() {
 
 // operation registers POST /_stratus/ui/<prefix>/{name}/<op>. Like the
 // overview's actions it takes only requests htmx made.
-func (s *Server) operation(prefix, kind, service string, load func(*detailPage, *http.Request) error, op string, do operation) {
+func (s *account) operation(prefix, kind, service string, load func(*detailPage, *http.Request) error, op string, do operation) {
 	s.control.HandleFunc("POST /_stratus/ui/"+prefix+"/{name}/"+op, func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("HX-Request") != "true" {
 			http.Error(w, "only the stratus UI may post here", http.StatusForbidden)
@@ -147,7 +147,7 @@ func (s *Server) operation(prefix, kind, service string, load func(*detailPage, 
 	})
 }
 
-func (s *Server) opSendMessage(p *detailPage, r *http.Request) (string, error) {
+func (s *account) opSendMessage(p *detailPage, r *http.Request) (string, error) {
 	in := sqs.SendInput{Body: r.FormValue("body"), GroupID: r.FormValue("group"), DeduplicationID: r.FormValue("dedup")}
 	if v := strings.TrimSpace(r.FormValue("delay")); v != "" {
 		secs, err := strconv.Atoi(v)
@@ -163,7 +163,7 @@ func (s *Server) opSendMessage(p *detailPage, r *http.Request) (string, error) {
 
 // opReplaceMessage changes a message the only way SQS allows: it deletes it
 // and sends a new one with the new body and the old attributes and group.
-func (s *Server) opReplaceMessage(p *detailPage, r *http.Request) (string, error) {
+func (s *account) opReplaceMessage(p *detailPage, r *http.Request) (string, error) {
 	id := r.FormValue("id")
 	msgs, _, err := s.targets.SQS.Peek(p.Name, "", math.MaxInt)
 	if err != nil {
@@ -192,7 +192,7 @@ func (s *Server) opReplaceMessage(p *detailPage, r *http.Request) (string, error
 }
 
 // itemKey picks a table's key attributes out of an item in DynamoDB JSON.
-func (s *Server) itemKey(table string, item json.RawMessage) (json.RawMessage, error) {
+func (s *account) itemKey(table string, item json.RawMessage) (json.RawMessage, error) {
 	info, err := s.targets.DynamoDB.Table(table)
 	if err != nil {
 		return nil, err
@@ -216,7 +216,7 @@ func (s *Server) itemKey(table string, item json.RawMessage) (json.RawMessage, e
 	return json.Marshal(key)
 }
 
-func (s *Server) opUpload(p *detailPage, r *http.Request) (string, error) {
+func (s *account) opUpload(p *detailPage, r *http.Request) (string, error) {
 	if err := r.ParseMultipartForm(maxUpload); err != nil {
 		return "", errors.New("choose a file to upload")
 	}

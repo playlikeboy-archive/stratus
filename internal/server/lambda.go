@@ -11,7 +11,6 @@ import (
 
 	"github.com/stratus-emulator/stratus/internal/awsapi"
 	"github.com/stratus-emulator/stratus/internal/lambda"
-	"github.com/stratus-emulator/stratus/internal/s3"
 	"github.com/stratus-emulator/stratus/internal/sfn"
 	"github.com/stratus-emulator/stratus/internal/sns"
 )
@@ -37,40 +36,75 @@ func lambdaDirOf(cfg Config) (string, error) {
 	return filepath.Join(base, "stratus-lambda-"+strings.ReplaceAll(awsapi.NewID(), "-", "")[:12]), nil
 }
 
-// closeLambda stops the functions' processes, pollers and asynchronous
-// invocations and, without a state directory, removes their code.
-func (s *Server) closeLambda() {
-	if s.targets.Lambda == nil {
-		return
+// lambdaDirFor is the directory Lambda keeps the functions' code of the
+// account in: the emulator's for the default account, else one of its own,
+// beside it or, with a state directory, in the account's state.
+func (s *Server) lambdaDirFor(account string) string {
+	switch {
+	case s.account == nil || account == s.identity.Account:
+		return s.lambdaDir
+	case s.stateDir != "":
+		return filepath.Join(s.accountStateDir(account), "lambda")
 	}
-	s.targets.Lambda.Close()
-	if s.stateDir == "" && s.lambdaDir != "" {
-		_ = os.RemoveAll(s.lambdaDir)
+	return s.lambdaDir + "-" + account
+}
+
+// closeLambdas stops the functions' processes, pollers and asynchronous
+// invocations of every account and, without a state directory, removes
+// their code.
+func (s *Server) closeLambdas() {
+	for _, a := range s.allAccounts() {
+		a.close()
 	}
 }
 
-// wireLambda connects Lambda to the services that invoke it: SNS
-// subscriptions of the "lambda" protocol, S3 event notifications to
-// functions, and the Step Functions lambda:invoke integration and Task
-// states whose Resource is a function's ARN.
-func wireLambda(functions *lambda.Service, topics *sns.Service, buckets *s3.Service, machines *sfn.Service) {
-	topics.RegisterProtocol("lambda", func(_ context.Context, d sns.Delivery) error {
-		_, err := functions.Invoke(d.Endpoint, d.LambdaEvent(), true)
+// close stops the account's functions and, without a state directory,
+// removes their code.
+func (a *account) close() {
+	if a.targets.Lambda == nil {
+		return
+	}
+	a.targets.Lambda.Close()
+	if a.server.stateDir == "" && a.lambdaDir != "" {
+		_ = os.RemoveAll(a.lambdaDir)
+	}
+}
+
+// wireLambda connects the account's Lambda to the services that invoke it:
+// SNS subscriptions of the "lambda" protocol, and the Step Functions
+// lambda:invoke integration and Task states whose Resource is a function's
+// ARN. A function another account's ARN names is invoked there. S3's
+// notifications to functions are wired once, for every account, by
+// wireBuckets.
+func wireLambda(a *account) {
+	functions, machines := a.targets.Lambda, a.targets.SFN
+	a.targets.SNS.RegisterProtocol("lambda", func(_ context.Context, d sns.Delivery) error {
+		_, err := a.peer(d.Endpoint).targets.Lambda.Invoke(d.Endpoint, d.LambdaEvent(), true)
 		return err
 	})
-	buckets.SetFunctionNotifier(func(functionARN, messageBody string) error {
-		_, err := functions.Invoke(functionARN, []byte(messageBody), true)
-		return err
+	machines.RegisterIntegration(lambdaInvokeResource, lambdaInvoke(a))
+	// A Task may name a function that does not exist yet: Step Functions
+	// checks the definition, not the function, which is looked up when the
+	// state runs and is then Lambda.ResourceNotFoundException if missing.
+	machines.RegisterIntegrationResolver("lambda-function", func(resource string) (sfn.Integration, bool) {
+		if !isFunctionARN(resource) {
+			return nil, false
+		}
+		return lambdaTask(functions, resource), true
 	})
-	machines.RegisterIntegration(lambdaInvokeResource, lambdaInvoke(functions))
-	functions.OnFunctionARN(func(arn string) {
-		machines.RegisterIntegration(arn, lambdaTask(functions, arn))
-	})
+}
+
+// isFunctionARN tells whether a Task resource has the form of a Lambda
+// function's ARN, with or without a version or an alias.
+func isFunctionARN(resource string) bool {
+	parts := strings.Split(resource, ":")
+	return (len(parts) == 7 || len(parts) == 8) && parts[0] == "arn" && parts[2] == "lambda" &&
+		parts[3] != "" && parts[4] != "" && parts[5] == "function" && parts[6] != "" && parts[len(parts)-1] != ""
 }
 
 // lambdaInvoke is the arn:aws:states:::lambda:invoke integration: its
 // result is the Invoke response, with the function's answer as Payload.
-func lambdaInvoke(functions *lambda.Service) sfn.Integration {
+func lambdaInvoke(a *account) sfn.Integration {
 	return func(ctx context.Context, parameters json.RawMessage) (json.RawMessage, error) {
 		var in struct {
 			FunctionName   string
@@ -86,6 +120,7 @@ func lambdaInvoke(functions *lambda.Service) sfn.Integration {
 		if in.FunctionName == "" {
 			return nil, &sfn.IntegrationError{Name: "Lambda.InvalidParameterValueException", Cause: "FunctionName is required"}
 		}
+		functions := a.peer(in.FunctionName).targets.Lambda
 		async := in.InvocationType == "Event"
 		if in.InvocationType == "DryRun" {
 			if !functions.FunctionExists(in.FunctionName) {

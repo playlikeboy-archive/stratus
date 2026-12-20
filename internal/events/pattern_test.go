@@ -141,7 +141,9 @@ func TestPatternInvalid(t *testing.T) {
 		`{"n": [{"numeric": [">", 10, "<", 5]}]}`,
 		`{"n": [{"numeric": [">", 1, ">", 5]}]}`,
 		`{"n": [{"numeric": ["=", 1, "<", 5]}]}`,
-		`{"n": [{"numeric": [">", 6e9]}]}`,
+		`{"n": [{"numeric": [">", 9007199254740993]}]}`,
+		`{"n": [{"numeric": ["<", -9007199254740993]}]}`,
+		`{"n": [{"numeric": [">", 1e20]}]}`,
 		`{"ip": [{"cidr": "10.0.0.300/24"}]}`,
 		`{"s": [{"anything-but": ["a", 1]}]}`,
 		`{"s": [{"anything-but": []}]}`,
@@ -182,6 +184,36 @@ func TestWildcardMatch(t *testing.T) {
 	for _, tc := range cases {
 		if got := wildcardMatch(tc.pattern, tc.s); got != tc.want {
 			t.Errorf("wildcardMatch(%q, %q) = %v, want %v", tc.pattern, tc.s, got, tc.want)
+		}
+	}
+}
+
+// Numeric matching compares doubles and holds integers exactly within
+// ±2^53; a larger number in an event is not a number to it.
+func TestPatternNumericRange(t *testing.T) {
+	for _, tc := range []struct {
+		pattern, event string
+		want           bool
+	}{
+		{`{"n": [{"numeric": [">", 6e9]}]}`, `{"n": 7000000000}`, true},
+		{`{"n": [{"numeric": ["=", 9007199254740992]}]}`, `{"n": 9007199254740992}`, true},
+		{`{"n": [{"numeric": [">=", -9007199254740992]}]}`, `{"n": -9007199254740992}`, true},
+		{`{"n": [{"numeric": ["=", 9007199254740991]}]}`, `{"n": 9007199254740990}`, false},
+		{`{"n": [{"numeric": [">", 0]}]}`, `{"n": 9007199254740993}`, false},
+		{`{"n": [{"numeric": [">", 0]}]}`, `{"n": 1e300}`, false},
+		{`{"n": [{"numeric": ["<", 0]}]}`, `{"n": -1e17}`, false},
+		{`{"n": [{"numeric": [">", 0.5, "<", 1.5]}]}`, `{"n": 1}`, true},
+	} {
+		p, err := compilePattern(tc.pattern)
+		if err != nil {
+			t.Fatalf("compilePattern(%s): %v", tc.pattern, err)
+		}
+		ev, err := decodeJSON([]byte(tc.event))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := p.matches(ev); got != tc.want {
+			t.Errorf("pattern %s on %s = %v, want %v", tc.pattern, tc.event, got, tc.want)
 		}
 	}
 }

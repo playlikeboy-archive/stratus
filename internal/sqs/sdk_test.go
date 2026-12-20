@@ -95,7 +95,7 @@ func TestSDKDeleteAndChangeVisibilityBatch(t *testing.T) {
 		},
 	})
 	if err != nil || len(vis.Successful) != 1 || len(vis.Failed) != 1 || aws.ToString(vis.Failed[0].Id) != "v2" ||
-		aws.ToString(vis.Failed[0].Code) != "MessageNotInflight" {
+		aws.ToString(vis.Failed[0].Code) != "ReceiptHandleIsInvalid" {
 		t.Fatalf("ChangeMessageVisibilityBatch: %+v, %v", vis, err)
 	}
 

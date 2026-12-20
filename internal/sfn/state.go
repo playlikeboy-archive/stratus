@@ -52,6 +52,7 @@ type state struct {
 	// Task
 	resource, baseResource string
 	waitToken              bool
+	jobRun                 bool // a .sync or .sync:2 resource: run a job
 	retry                  []*retrier
 	catch                  []*catcher
 	timeout, heartbeat     *float64
@@ -334,7 +335,7 @@ func parseResultPath(m map[string]any) (resultPath, error) {
 	if !ok {
 		return resultPath{}, fmt.Errorf("ResultPath must be a path string or null")
 	}
-	p, err := parsePath(s)
+	p, err := parseReferencePath(s)
 	if err != nil {
 		return resultPath{}, fmt.Errorf("ResultPath: %w", err)
 	}

@@ -109,6 +109,16 @@ func (s *Service) serve(w http.ResponseWriter, r *http.Request) (any, error) {
 	if err != nil {
 		return nil, errValidation("The request body could not be read or is too large.")
 	}
+	if s.authz != nil {
+		if err := s.authorize(r, name, body); err != nil {
+			return nil, err
+		}
+	}
+	if s.faults != nil {
+		if err := s.fault(r, name, body); err != nil {
+			return nil, err
+		}
+	}
 	return handle(s, r.Context(), body)
 }
 
@@ -270,15 +280,11 @@ type startExecutionInput struct {
 }
 
 func (s *Service) opStartExecution(in startExecutionInput) (any, error) {
-	arn, err := s.StartExecution(in.StateMachineArn, in.Name, in.Input)
+	e, err := s.startExecution(in.StateMachineArn, in.Name, in.Input)
 	if err != nil {
 		return nil, err
 	}
-	v, err := s.describeExecution(arn)
-	if err != nil {
-		return nil, err
-	}
-	return map[string]any{"executionArn": arn, "startDate": epoch(v.started)}, nil
+	return map[string]any{"executionArn": e.arn, "startDate": epoch(e.started)}, nil
 }
 
 type stopExecutionInput struct {

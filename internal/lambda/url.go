@@ -19,7 +19,7 @@ import (
 // Location GetFunction returns.
 func (s *Service) ControlHandler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		rest := strings.TrimPrefix(r.URL.Path, ControlPath)
+		rest := strings.TrimPrefix(r.URL.Path, s.controlPath())
 		switch {
 		case strings.HasPrefix(rest, "url/"):
 			s.serveURL(w, r, strings.TrimPrefix(rest, "url/"))

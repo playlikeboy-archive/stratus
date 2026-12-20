@@ -3,7 +3,6 @@ package lambda
 import (
 	"bytes"
 	"encoding/json"
-	"errors"
 	"io"
 	"net/http"
 	"net/url"
@@ -26,11 +25,7 @@ type request struct {
 func (q request) decode(v any) error {
 	body, err := io.ReadAll(http.MaxBytesReader(q.w, q.r.Body, maxRequestBytes))
 	if err != nil {
-		var tooLarge *http.MaxBytesError
-		if errors.As(err, &tooLarge) {
-			return errRequestTooLarge("Request must be smaller than 69905067 bytes for the operation")
-		}
-		return errInvalidRequestContent("The request body could not be read: " + err.Error())
+		return bodyError(err)
 	}
 	if len(bytes.TrimSpace(body)) == 0 {
 		return nil
@@ -86,6 +81,24 @@ func (s *Service) route(q request, method string, segs []string) (int, any, erro
 	unknown := errUnknownOperation(method, q.r.URL.Path)
 	if len(segs) < 2 {
 		return 0, nil, unknown
+	}
+	if s.authz != nil {
+		// A path the authorizations do not know is no operation, so that
+		// nothing runs unchecked.
+		operation, resource, id := operationOf(method, segs)
+		if operation == "" {
+			return 0, nil, unknown
+		}
+		if err := s.authorize(q, operation, resource, id); err != nil {
+			return 0, nil, err
+		}
+	}
+	if s.faults != nil {
+		if operation, resource, id := operationOf(method, segs); operation != "" {
+			if err := s.fault(q, operation, resource, id); err != nil {
+				return 0, nil, err
+			}
+		}
 	}
 	api, rest := segs[0], segs[1:]
 	switch {

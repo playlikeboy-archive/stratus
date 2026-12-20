@@ -12,6 +12,14 @@ each with its counts, refreshed every 2 seconds. A button per service shows or h
 cards by name. Resources of each kind can be created from it. **Reset** returns to the manifest's
 state, **Expire TTL** deletes expired DynamoDB items.
 
+## Accounts
+
+The panel shows one [account](accounts.md) at a time: the default account at first. Once the
+emulator holds more than one, the header lists them, and a click on an account switches the
+panel to it. The choice is kept in a cookie. Everything on the panel, and everything it creates
+or changes, is of the account shown; **Reset** and **Expire TTL** act on every account. With one
+account the header shows its id, as it always did.
+
 ## A resource's page
 
 A resource's name opens its page. It shows the resource's settings, a search suited to the service,
@@ -27,7 +35,7 @@ its operations and its data, refreshed every 3 seconds (but not while you edit).
 | Table (DynamoDB) | key schema, indexes, TTL, item count and size, stream status and view type, tags | partition key value, in the table or an index; text | put, edit and delete items as DynamoDB JSON; the stream's latest records, with old and new images |
 | Bucket (S3) | versioning, lifecycle rules, notifications, tags, object lock, ACL; CORS rules, policy and other stored configuration (read-only) | key prefix and text | upload a file or store text; edit a text object; delete; empty |
 | Function (Lambda) | runtime, how it runs (endpoint or native), handler, timeout, environment, versions, aliases | event source mappings by state and source | invoke with a JSON payload and see the result, function error and log tail; publish a version; create or move an alias; enable, disable or delete an event source mapping, with its state and last result |
-| State machine (Step Functions) | ARN, type, role, definition | execution status and name | start an execution of the latest definition, a version or an alias; stop a running one; publish versions; create, move (with a weighted second version) and delete aliases |
+| State machine (Step Functions) | ARN, type, role, definition | execution status and name | start an execution of the latest definition, a version or an alias; stop a running one (the executions of an `EXPRESS` machine are not recorded, so none is shown); publish versions; create, move (with a weighted second version) and delete aliases |
 | Secret (Secrets Manager) | description, encryption key, rotation, tags, versions and their stages | version or stage | reveal the current value or a version's, only on request; store a new value; schedule deletion; restore |
 | Parameters (SSM), by top-level path | type, version, labels and history of each parameter | path prefix, name | put a parameter or a new version; delete; reveal a SecureString value, only on request |
 | Role, user, group (IAM) | ARN, trust policy, attached and inline policies as indented JSON, groups or members, access keys (never their secrets), tags | policy name | attach and detach managed policies |
@@ -36,8 +44,8 @@ its operations and its data, refreshed every 3 seconds (but not while you edit).
 Every resource can also be deleted from its page. Changes go through the emulator's own AWS API,
 so they are validated and have their usual effects, such as S3 notifications to queues, a
 published message reaching its subscribed queues, or an event reaching a rule's targets. The default
-event bus and the default schedule group cannot be deleted. IAM is shown as it is stored: stratus
-never evaluates a policy.
+event bus and the default schedule group cannot be deleted. IAM is shown as it is stored. The
+panel is never subject to [IAM enforcement](iam-enforcement.md): it acts as the account it shows.
 
 **Secret values stay hidden.** A secret's value and a SecureString parameter's value never appear
 on the overview or in a refreshed part of a page: they are fetched only when you open their

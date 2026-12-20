@@ -59,11 +59,14 @@ func (o writeOptions) parse(allowed, legacy []string, update string) (*expr.Cont
 // also has AttributeUpdates.
 var writeLegacy = []string{paramExpected, paramConditionalOperator}
 
-func singleWriteCapacity(mode string, t *table, w write) *consumedCapacity {
+// singleWriteCapacity is the ConsumedCapacity of one write to t, which the
+// request named ref.
+func singleWriteCapacity(mode string, t *table, ref string, w write) *consumedCapacity {
 	if mode == "" {
 		return nil
 	}
 	ct := newCapacityTracker()
+	ct.named(t, ref)
 	ct.addWrite(t, w, 1.0)
 	return ct.single(mode)
 }
@@ -95,8 +98,11 @@ func (s *Service) putItemOp(in putItemInput) (any, error) {
 	if err != nil {
 		return nil, asConditionalCheckFailed(err, in.ReturnValuesOnConditionCheckFailure)
 	}
+	if err := s.consumeWrite(t, w); err != nil {
+		return nil, err
+	}
 	w.apply(s)
-	out := attributesOutput{ConsumedCapacity: singleWriteCapacity(capMode, t, w)}
+	out := attributesOutput{ConsumedCapacity: singleWriteCapacity(capMode, t, in.TableName, w)}
 	if in.ReturnValues == "ALL_OLD" {
 		out.Attributes = w.old
 	}
@@ -126,8 +132,11 @@ func (s *Service) deleteItemOp(in deleteItemInput) (any, error) {
 	if err != nil {
 		return nil, asConditionalCheckFailed(err, in.ReturnValuesOnConditionCheckFailure)
 	}
+	if err := s.consumeWrite(t, w); err != nil {
+		return nil, err
+	}
 	w.apply(s)
-	out := attributesOutput{ConsumedCapacity: singleWriteCapacity(capMode, t, w)}
+	out := attributesOutput{ConsumedCapacity: singleWriteCapacity(capMode, t, in.TableName, w)}
 	if in.ReturnValues == "ALL_OLD" {
 		out.Attributes = w.old
 	}
@@ -166,10 +175,13 @@ func (s *Service) updateItemOp(in updateItemInput) (any, error) {
 	if err != nil {
 		return nil, asConditionalCheckFailed(err, in.ReturnValuesOnConditionCheckFailure)
 	}
+	if err := s.consumeWrite(t, w); err != nil {
+		return nil, err
+	}
 	w.apply(s)
 	return attributesOutput{
 		Attributes:       updateReturnValues(in.ReturnValues, w, upd),
-		ConsumedCapacity: singleWriteCapacity(capMode, t, w),
+		ConsumedCapacity: singleWriteCapacity(capMode, t, in.TableName, w),
 	}, nil
 }
 
@@ -242,9 +254,13 @@ func (s *Service) getItemOp(in getItemInput) (any, error) {
 		return nil, err
 	}
 	item := t.get(in.Key)
+	if err := s.consumeRead(t, nil, attr.ItemSize(item), in.ConsistentRead); err != nil {
+		return nil, err
+	}
 	var cc *consumedCapacity
 	if capMode != "" {
 		ct := newCapacityTracker()
+		ct.named(t, in.TableName)
 		ct.addRead(t, nil, attr.ItemSize(item), in.ConsistentRead, 1.0)
 		cc = ct.single(capMode)
 	}

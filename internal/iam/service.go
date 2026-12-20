@@ -1,7 +1,7 @@
 // Package iam emulates AWS Identity and Access Management over the query
 // protocol: users, groups, roles, managed and inline policies, access keys
-// and instance profiles. It stores identities and policies; it never
-// evaluates a policy, so every request is allowed.
+// and instance profiles. It stores identities and policies. The policies are
+// evaluated by the server, and only with IAM enforcement on.
 package iam
 
 import (
@@ -22,7 +22,11 @@ const namespace = "https://iam.amazonaws.com/doc/2010-05-08/"
 type Service struct {
 	identity awsapi.Identity
 	clock    clock.Clock
-	started  time.Time
+	// authz is set when IAM enforcement is on; nil checks nothing.
+	authz awsapi.Authorizer
+	// faults is set when faults can be injected; nil injects none.
+	faults  awsapi.FaultInjector
+	started time.Time
 
 	mu sync.Mutex
 	// Names are unique regardless of case, as in IAM: the maps are keyed by
@@ -138,6 +142,18 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			Message: "stratus does not implement the IAM operation " + q.Action + ".",
 		})
 		return
+	}
+	if s.authz != nil {
+		if err := s.authorize(q); err != nil {
+			awsquery.WriteError(w, namespace, err)
+			return
+		}
+	}
+	if s.faults != nil {
+		if err := s.fault(q); err != nil {
+			awsquery.WriteError(w, namespace, err)
+			return
+		}
 	}
 	out, err := op(s, q)
 	if err != nil {

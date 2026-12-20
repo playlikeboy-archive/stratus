@@ -21,6 +21,7 @@ sns:
   topics:
     - name: orders
       displayName: Orders
+      maximumMessageSize: 1048576
       persistence: true
       subscriptions:
         - {queue: billing, rawMessageDelivery: true, filterPolicy: {type: [order_placed]}}
@@ -51,7 +52,7 @@ func TestApplyCreatesTopicsAndSubscriptions(t *testing.T) {
 	}
 	orders := identity.ARN("sns", "orders")
 	attrs, err := targets.SNS.TopicAttributes(orders)
-	if err != nil || attrs["DisplayName"] != "Orders" || attrs["SubscriptionsConfirmed"] != "2" {
+	if err != nil || attrs["DisplayName"] != "Orders" || attrs["SubscriptionsConfirmed"] != "2" || attrs["MaximumMessageSize"] != "1048576" {
 		t.Fatalf("orders: %v, %v", attrs, err)
 	}
 	fifo, err := targets.SNS.TopicAttributes(identity.ARN("sns", "ledger.fifo"))
@@ -93,6 +94,7 @@ func TestParseRejectsBadTopics(t *testing.T) {
 		{"a subscription without a queue", queues + "sns:\n  topics:\n    - name: t\n      subscriptions:\n        - {rawMessageDelivery: true}\n", "needs a queue"},
 		{"a FIFO queue on a standard topic", queues + "sns:\n  topics:\n    - name: t\n      subscriptions:\n        - {queue: q.fifo}\n", "FIFO queue"},
 		{"a bad scope", queues + "sns:\n  topics:\n    - name: t\n      subscriptions:\n        - {queue: q, filterPolicyScope: Body}\n", "filterPolicyScope"},
+		{"a message size out of range", "sns:\n  topics:\n    - name: t\n      maximumMessageSize: 512\n", "maximumMessageSize"},
 		{"an undeclared topic of a bucket", "s3:\n  buckets:\n    - name: b\n      notifications:\n        - {topic: nope}\n", "not declared"},
 		{"a bucket notifying a FIFO topic", "sns:\n  topics:\n    - name: t.fifo\ns3:\n  buckets:\n    - name: b\n      notifications:\n        - {topic: t.fifo}\n", "FIFO topic"},
 		{"a notification with a queue and a topic", queues + "sns:\n  topics:\n    - name: t\ns3:\n  buckets:\n    - name: b\n      notifications:\n        - {topic: t, queue: q}\n", "both"},

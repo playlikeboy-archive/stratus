@@ -170,6 +170,9 @@ type deleteRequest struct {
 	Objects []struct {
 		Key       string `xml:"Key"`
 		VersionID string `xml:"VersionId"`
+		// ETag makes the delete of this entry conditional, as If-Match
+		// does on DeleteObject.
+		ETag string `xml:"ETag"`
 	} `xml:"Object"`
 }
 
@@ -206,7 +209,14 @@ func (s *Service) deleteObjects(w http.ResponseWriter, r *http.Request, bucketNa
 	out := deleteResultXML{XMLName: xmlName("DeleteResult")}
 	src := sourceOf(w, r)
 	for _, o := range req.Objects {
-		res, err := s.deleteObject(bucketName, o.Key, o.VersionID, src)
+		var res deleteResult
+		err := error(nil)
+		if s.authz != nil {
+			err = s.authorizeDelete(r, bucketName, o.Key, o.VersionID)
+		}
+		if err == nil {
+			res, err = s.deleteObject(bucketName, o.Key, o.VersionID, o.ETag, src)
+		}
 		if err != nil {
 			if errorCode(err) == "NoSuchBucket" {
 				return err

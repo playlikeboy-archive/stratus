@@ -105,7 +105,8 @@ On the first invocation stratus unpacks the zip under its data directory and sta
 with the environment Lambda gives it: `AWS_LAMBDA_RUNTIME_API`, `_HANDLER`, `LAMBDA_TASK_ROOT`,
 `AWS_REGION`, `AWS_LAMBDA_FUNCTION_NAME`, `AWS_LAMBDA_FUNCTION_VERSION`,
 `AWS_LAMBDA_FUNCTION_MEMORY_SIZE`, `AWS_LAMBDA_LOG_GROUP_NAME`, `AWS_LAMBDA_LOG_STREAM_NAME`,
-dummy credentials (`AWS_ACCESS_KEY_ID=stratus`), `TZ`, `LANG`, `PATH`, `LD_LIBRARY_PATH`, and the
+dummy credentials (`AWS_ACCESS_KEY_ID=stratus` in the default account, the account id in any other
+[account](accounts.md), so that calls back to stratus act in the function's account), `TZ`, `LANG`, `PATH`, `LD_LIBRARY_PATH`, and the
 function's own variables. The process gets events from the Runtime API (`/next`, `/response`,
 `/error`, `/init/error`, with the `Lambda-Runtime-*` headers and the deadline) like in Lambda,
 so `aws-lambda-go`, the Rust runtime and any custom runtime work unchanged. Its output goes to
@@ -123,6 +124,11 @@ shell and no C library, so a statically linked binary is the one that runs in it
 
 To make your function's AWS calls reach stratus, set `AWS_ENDPOINT_URL` in its environment, for
 example `AWS_ENDPOINT_URL: http://localhost:4566`.
+
+The function's execution role is stored, never assumed. With
+[`-enforce-iam`](iam-enforcement.md), the dummy credentials are a key stratus did not issue, so the
+function's calls act as the root user of its account and are allowed. To have them
+checked, give the function an IAM user's access key in its environment.
 
 !!! warning "Native functions run code you give stratus"
     A native function is an executable from a zip handed to `CreateFunction` or
@@ -144,7 +150,8 @@ example `AWS_ENDPOINT_URL: http://localhost:4566`.
 - **S3** event notifications (`LambdaFunctionConfigurations`, or `function:` in a bucket's
   `notifications` in the manifest).
 - **Step Functions**: `arn:aws:states:::lambda:invoke`, its `.waitForTaskToken` form, and a
-  function ARN as a `Task`'s `Resource`.
+  function ARN as a `Task`'s `Resource`. The function need not exist when the state machine is
+  created; a task on a missing function fails with `Lambda.ResourceNotFoundException`.
 - **Asynchronous invocations** (`InvocationType: Event`, `InvokeAsync`) retried twice, with
   on-success and on-failure destinations (SQS, SNS, Lambda) and a dead-letter queue.
 

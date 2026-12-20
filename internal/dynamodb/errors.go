@@ -26,6 +26,8 @@ type apiError struct {
 	item attr.Item
 	// reasons are the TransactionCanceledException's CancellationReasons.
 	reasons []cancellationReason
+	// throttling are the ThrottlingReasons of an error that throttles.
+	throttling []throttlingReason
 }
 
 func (e *apiError) Error() string { return e.code + ": " + e.message }
@@ -121,6 +123,16 @@ func errTransactionCanceled(reasons []cancellationReason) *apiError {
 	}
 }
 
+func errIdempotentParameterMismatch() *apiError {
+	return &apiError{
+		status:    http.StatusBadRequest,
+		namespace: namespace,
+		code:      "IdempotentParameterMismatchException",
+		message: "The request uses the client request token of an earlier request, with other parameters. " +
+			"A token is good for one request, and repetitions of it, for 10 minutes.",
+	}
+}
+
 func errSerialization(err error) *apiError {
 	return &apiError{
 		status:    http.StatusBadRequest,
@@ -160,17 +172,29 @@ func asAPIError(err error) *apiError {
 }
 
 // writeError writes e as the awsJson1.0 protocol does. TransactionCanceled
-// spells its message member "Message", the other errors "message".
+// and IdempotentParameterMismatch spell their message member "Message", the
+// other errors "message".
 func writeError(w http.ResponseWriter, e *apiError) {
 	body := map[string]any{"__type": e.namespace + "#" + e.code}
-	if e.code == "TransactionCanceledException" {
+	switch e.code {
+	case "TransactionCanceledException":
 		body["Message"] = e.message
 		body["CancellationReasons"] = e.reasons
-	} else {
+	case "IdempotentParameterMismatchException":
+		body["Message"] = e.message
+	default:
 		body["message"] = e.message
 	}
 	if e.item != nil {
 		body["Item"] = e.item
+	}
+	if len(e.throttling) > 0 {
+		// ThrottlingException alone spells the member in lower case.
+		if e.code == "ThrottlingException" {
+			body["throttlingReasons"] = e.throttling
+		} else {
+			body["ThrottlingReasons"] = e.throttling
+		}
 	}
 	awsapi.WriteJSON(w, contentType, e.status, body)
 }

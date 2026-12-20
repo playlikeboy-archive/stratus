@@ -242,3 +242,11 @@ h3.sub { font-size: 13px; margin: 14px 0 6px; color: var(--muted); font-weight: 
 .reveal .revealed { display: grid; gap: 4px; margin-top: 6px; }
 .dropdown.panel.reveal > summary { color: var(--accent); }
 pre.secret { border: 1px dashed color-mix(in srgb, var(--amber) 55%, var(--line)); }
+
+/* The account switcher of the header, shown when the emulator has several
+   accounts: one pill per account, the one shown marked. */
+.accounts { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.accounts-label { font-size: 12px; color: var(--muted); }
+.accounts a.pill { text-decoration: none; }
+.accounts a.pill:hover { border-color: var(--accent); color: var(--accent); }
+.accounts a.pill.current { border-color: var(--accent); color: var(--accent); font-weight: 600; }

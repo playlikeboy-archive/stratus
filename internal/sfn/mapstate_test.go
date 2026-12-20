@@ -79,10 +79,10 @@ func TestMapOfNothing(t *testing.T) {
 	}
 }
 
-func TestMapItemsMustBeAnArray(t *testing.T) {
+func TestMapItemsMustBeAnArrayOrAnObject(t *testing.T) {
 	f := newFixture(t)
 	def := `{"StartAt":"M","States":{"M":{"Type":"Map","ItemsPath":"$.xs","ItemProcessor":{"StartAt":"P","States":{"P":{"Type":"Pass","End":true}}},"End":true}}}`
-	v := f.waitStatus(t, f.start(t, def, `{"xs":{"a":1}}`), statusFailed)
+	v := f.waitStatus(t, f.start(t, def, `{"xs":"a"}`), statusFailed)
 	if v.errName != errRuntime || !strings.Contains(v.cause, "array") {
 		t.Errorf("error = %s / %s", v.errName, v.cause)
 	}

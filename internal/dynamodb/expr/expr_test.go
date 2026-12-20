@@ -207,7 +207,7 @@ func TestReservedWords(t *testing.T) {
 			name: "key condition expression",
 			word: "key",
 			fn: func(ctx *Context) error {
-				_, err := ParseKeyCondition("key = :open", ctx, "key", "")
+				_, err := ParseKeyCondition("key = :open", ctx, []string{"key"}, nil)
 				return err
 			},
 		},

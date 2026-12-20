@@ -1,5 +1,5 @@
 // Package secretsmanager emulates AWS Secrets Manager: secrets with versions
-// and staging labels, tags, resource policies (stored, not enforced) and
+// and staging labels, tags, resource policies (evaluated only with IAM enforcement on) and
 // scheduled deletion. Values are kept as they are sent; nothing is encrypted
 // and rotation is stored but never run.
 package secretsmanager
@@ -38,12 +38,17 @@ const (
 var (
 	namePattern  = regexp.MustCompile(`^[a-zA-Z0-9/_+=.@!-]{1,512}$`)
 	stagePattern = regexp.MustCompile(`^.{1,256}$`)
+	arnSuffix    = regexp.MustCompile(`-[a-zA-Z0-9]{6}$`)
 )
 
 // Service is the Secrets Manager emulator. It is safe for concurrent use.
 type Service struct {
 	identity awsapi.Identity
 	clock    clock.Clock
+	// authz is set when IAM enforcement is on; nil checks nothing.
+	authz awsapi.Authorizer
+	// faults is set when faults can be injected; nil injects none.
+	faults awsapi.FaultInjector
 
 	mu      sync.Mutex
 	secrets map[string]*secret // by name

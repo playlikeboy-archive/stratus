@@ -15,7 +15,7 @@ const (
 	contentType = "application/x-amz-json-1.1"
 	cborType    = "application/x-amz-cbor-1.1"
 
-	// maxRequestBytes leaves room for a 5 MiB PutRecords batch in base64.
+	// maxRequestBytes leaves room for a 10 MiB PutRecords batch in base64.
 	maxRequestBytes = 16 << 20
 )
 
@@ -141,6 +141,16 @@ func (s *Service) serve(w http.ResponseWriter, r *http.Request) (any, error) {
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxRequestBytes))
 	if err != nil {
 		return nil, errInvalidArgument("The request body could not be read or is too large.")
+	}
+	if s.authz != nil {
+		if err := s.authorize(r, name, body); err != nil {
+			return nil, err
+		}
+	}
+	if s.faults != nil {
+		if err := s.fault(r, name, body); err != nil {
+			return nil, err
+		}
 	}
 	if isStreaming {
 		if err := streaming(s, w, r, body); err != nil {

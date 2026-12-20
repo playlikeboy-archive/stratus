@@ -14,9 +14,11 @@ import (
 
 const (
 	maxPutEntries = 10
-	// maxPutBytes is the limit of the size of a PutEvents request's entries,
-	// counted as EventBridge counts it.
-	maxPutBytes = 256 * 1024
+	// maxPutBytes bounds the size of a PutEvents request's entries, counted as
+	// EventBridge counts it: their total "must be less than 1 MB (1,048,576
+	// bytes)" (API_PutEvents; eb-putevents.html, "Calculating PutEvents event
+	// entry size").
+	maxPutBytes = 1 << 20
 	// timeFormat is the event's "time": UTC to the second.
 	timeFormat = "2006-01-02T15:04:05Z"
 )
@@ -141,7 +143,7 @@ func (s *Service) putEvents(entries []Entry, trusted bool) (PutEventsResult, err
 	for _, e := range entries {
 		size += entrySize(e)
 	}
-	if size > maxPutBytes {
+	if size >= maxPutBytes {
 		return PutEventsResult{}, errValidation("Total size of the entries in the request is over the limit.")
 	}
 	out := PutEventsResult{Entries: make([]EntryResult, len(entries))}
@@ -158,9 +160,14 @@ func (s *Service) putEvents(entries []Entry, trusted bool) (PutEventsResult, err
 	return out, nil
 }
 
-// entrySize is an entry's size as EventBridge counts it against the limit.
+// entrySize is an entry's size as EventBridge counts it against the limit:
+// 14 bytes for a Time if one is given, and the UTF-8 bytes of the Source,
+// DetailType, Detail and each resource.
 func entrySize(e Entry) int {
-	n := 14 // the time
+	n := 0
+	if !e.Time.IsZero() {
+		n += 14
+	}
 	n += len(e.Source) + len(e.DetailType) + len(e.Detail)
 	for _, r := range e.Resources {
 		n += len(r)

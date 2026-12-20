@@ -77,11 +77,12 @@ var uiTemplates = template.Must(template.New("").Funcs(template.FuncMap{
 	},
 }).ParseFS(uiFiles, "ui/fields.html", "ui/page.html", "ui/resources.html", "ui/detail.html", "ui/services.html"))
 
-func (s *Server) registerUI() {
+func (s *account) registerUI() {
 	s.control.HandleFunc("GET /_stratus/{$}", func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/_stratus/ui", http.StatusFound)
 	})
 	s.control.HandleFunc("GET /_stratus/ui", s.handleUIPage)
+	s.control.HandleFunc("GET /_stratus/ui/account", s.server.handleUIAccount)
 	s.control.HandleFunc("GET /_stratus/ui/htmx.min.js", serveUIFile("ui/htmx-2.0.4.min.js", "text/javascript; charset=utf-8"))
 	s.control.HandleFunc("GET /_stratus/ui/dropdown.js", serveUIFile("ui/dropdown.js", "text/javascript; charset=utf-8"))
 	s.control.HandleFunc("GET /_stratus/ui/overview.js", serveUIFile("ui/overview.js", "text/javascript; charset=utf-8"))
@@ -96,13 +97,13 @@ func (s *Server) registerUI() {
 	s.registerUISecrets()
 	s.registerUIIAM()
 	s.control.HandleFunc("POST /_stratus/ui/reset", s.uiAction(func(*http.Request) (string, error) {
-		if err := s.Reset(); err != nil {
+		if err := s.server.Reset(); err != nil {
 			return "", err
 		}
 		return "Reset to the manifest's resources.", nil
 	}))
 	s.control.HandleFunc("POST /_stratus/ui/expire-ttl", s.uiAction(func(*http.Request) (string, error) {
-		return fmt.Sprintf("Deleted %d expired DynamoDB items.", s.ExpireTTL()), nil
+		return fmt.Sprintf("Deleted %d expired DynamoDB items.", s.server.ExpireTTL()), nil
 	}))
 	s.control.HandleFunc("POST /_stratus/ui/sqs/purge", s.uiAction(func(r *http.Request) (string, error) {
 		name := r.FormValue("name")
@@ -121,7 +122,7 @@ func (s *Server) registerUI() {
 	}))
 }
 
-func (s *Server) handleUIPage(w http.ResponseWriter, _ *http.Request) {
+func (s *account) handleUIPage(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	_ = uiTemplates.ExecuteTemplate(w, "page.html", s.overview(""))
 }
@@ -135,7 +136,7 @@ func serveUIFile(name, contentType string) http.HandlerFunc {
 	}
 }
 
-func (s *Server) handleUIResources(w http.ResponseWriter, _ *http.Request) {
+func (s *account) handleUIResources(w http.ResponseWriter, _ *http.Request) {
 	s.renderResources(w, "")
 }
 
@@ -143,7 +144,7 @@ func (s *Server) handleUIResources(w http.ResponseWriter, _ *http.Request) {
 // refreshed resources and what happened. It takes only requests htmx made:
 // a plain form on another site cannot set the HX-Request header, so it
 // cannot reset or purge the emulator behind its user's back.
-func (s *Server) uiAction(do func(*http.Request) (string, error)) http.HandlerFunc {
+func (s *account) uiAction(do func(*http.Request) (string, error)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("HX-Request") != "true" {
 			http.Error(w, "only the stratus UI may post here", http.StatusForbidden)
@@ -157,14 +158,14 @@ func (s *Server) uiAction(do func(*http.Request) (string, error)) http.HandlerFu
 	}
 }
 
-func (s *Server) renderResources(w http.ResponseWriter, notice string) {
+func (s *account) renderResources(w http.ResponseWriter, notice string) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	_ = uiTemplates.ExecuteTemplate(w, "resources.html", s.overview(notice))
 }
 
 // handleUICreateForm answers with the settings of the kind of resource
 // chosen in the create panel.
-func (s *Server) handleUICreateForm(w http.ResponseWriter, r *http.Request) {
+func (s *account) handleUICreateForm(w http.ResponseWriter, r *http.Request) {
 	o := s.overview("")
 	o.Kind = r.URL.Query().Get("type")
 	if o.Kind == "schedule" {
@@ -211,10 +212,13 @@ var uiServices = []choice{
 
 // overview is everything the UI shows.
 type overview struct {
-	Kind       string // the kind chosen in the create panel
-	Notice     string
-	Region     string
-	Account    string
+	Kind    string // the kind chosen in the create panel
+	Notice  string
+	Region  string
+	Account string
+	// Accounts are the emulator's accounts, for the switcher; empty when
+	// the default account is the only one.
+	Accounts   []string
 	Services   []string
 	At         string
 	Queues     []queueSummary
@@ -240,13 +244,14 @@ type queueSummary struct {
 	DeadLetter                 bool
 }
 
-func (s *Server) overview(notice string) overview {
+func (s *account) overview(notice string) overview {
 	t := s.targets
 	return overview{
 		Notice:     notice,
 		Region:     s.identity.Region,
 		Account:    s.identity.Account,
-		Services:   s.gateway.Services(),
+		Accounts:   s.server.switchableAccounts(),
+		Services:   s.server.gateway.Services(),
 		At:         time.Now().Format("15:04:05"),
 		Queues:     s.queueSummaries(),
 		Streams:    t.Kinesis.Streams(),
@@ -263,7 +268,7 @@ func (s *Server) overview(notice string) overview {
 	}
 }
 
-func (s *Server) queueSummaries() []queueSummary {
+func (s *account) queueSummaries() []queueSummary {
 	var out []queueSummary
 	for _, name := range s.targets.SQS.ListQueues("") {
 		attrs, err := s.targets.SQS.Attributes(name)
@@ -294,4 +299,40 @@ func formatBytes(n int64) string {
 		exp++
 	}
 	return fmt.Sprintf("%.1f %ciB", float64(n)/float64(div), "KMGTPE"[exp])
+}
+
+// uiAccountCookie names the account the panel shows.
+const uiAccountCookie = "stratus-account"
+
+// uiAccount is the account the panel shows for the request: the one chosen
+// with the switcher, kept in a cookie, while the emulator has it; else the
+// default account.
+func (s *Server) uiAccount(r *http.Request) *account {
+	if c, err := r.Cookie(uiAccountCookie); err == nil {
+		if a := s.lookup(c.Value); a != nil {
+			return a
+		}
+	}
+	return s.account
+}
+
+// switchableAccounts lists the accounts for the panel's switcher; nil when
+// there is only the default account, so that the panel looks as it always did.
+func (s *Server) switchableAccounts() []string {
+	if !s.several() {
+		return nil
+	}
+	return s.accountIDs()
+}
+
+// handleUIAccount chooses the account the panel shows, ?id=, and goes back
+// to the overview.
+func (s *Server) handleUIAccount(w http.ResponseWriter, r *http.Request) {
+	id := r.URL.Query().Get("id")
+	if s.lookup(id) == nil {
+		http.Error(w, "stratus has no account "+id, http.StatusNotFound)
+		return
+	}
+	http.SetCookie(w, &http.Cookie{Name: uiAccountCookie, Value: id, Path: "/_stratus/", HttpOnly: true, SameSite: http.SameSiteLaxMode})
+	http.Redirect(w, r, "/_stratus/ui", http.StatusFound)
 }

@@ -3,7 +3,8 @@ name: release
 # main publishes the "edge" image; a tag v1.2.3 publishes 1.2.3, 1.2, 1 and
 # latest, and a GitHub release with generated notes. Running the workflow by
 # hand on main makes the next release: it bumps the newest tag (patch, minor or
-# major), publishes the images, and creates the tag with the GitHub release. Images go to Docker Hub
+# major), publishes the images, and creates the tag with the GitHub release. Either way the
+# Testcontainers module is tagged with the same version, defaulting to that image. Images go to Docker Hub
 # (stratusemulator/stratus, once DOCKERHUB_TOKEN is set) and GHCR
 # (ghcr.io/stratus-emulator/stratus), for
 # linux/amd64 and linux/arm64, with an SBOM and provenance attached.
@@ -143,3 +144,30 @@ jobs:
           # The generated notes come after the summary.
           [ -z "$SUMMARY" ] || args+=(--notes "$SUMMARY")
           gh release create "$TAG" "${args[@]}"
+      - name: Testcontainers module
+        # The module is released with the emulator, under the same version,
+        # and its DefaultImage is the image this run has just published,
+        # handed to the script that writes it. main requires a pull request,
+        # so the change is a commit that only the tag testcontainers/vX.Y.Z
+        # holds: Go resolves a module version by its tag, whatever branch the
+        # commit is on. On main the module names the edge image.
+        if: steps.version.outputs.tag != ''
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+          # The image as it was pushed: on Docker Hub when the release went
+          # there, as the documentation names it, else on GHCR.
+          REPOSITORY: ${{ env.DOCKERHUB == 'true' && format('{0}/stratus', vars.DOCKERHUB_USERNAME) || 'ghcr.io/stratus-emulator/stratus' }}
+        run: |
+          IMAGE="$REPOSITORY:${TAG#v}"
+          module_tag="testcontainers/$TAG"
+          if git ls-remote --exit-code --tags origin "refs/tags/$module_tag" >/dev/null; then
+            echo "::warning::$module_tag already exists; left as it is"; exit 0
+          fi
+          # Only an image that is really there becomes the default.
+          docker buildx imagetools inspect "$IMAGE" >/dev/null
+          .github/scripts/default-image.sh "$IMAGE"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -q -m "chore(testcontainers): default to $IMAGE" -- testcontainers/image.go
+          git tag -a "$module_tag" -m "testcontainers module ${TAG#v}"
+          git push origin "refs/tags/$module_tag"

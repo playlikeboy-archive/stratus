@@ -78,7 +78,7 @@ func (s *Service) PutRecord(stream, partitionKey string, data []byte) (shardID, 
 	if err != nil {
 		return "", "", err
 	}
-	placed, err := s.put(st, []entry{e})
+	placed, err := s.put(st, []entry{e}, false)
 	if err != nil {
 		return "", "", err
 	}

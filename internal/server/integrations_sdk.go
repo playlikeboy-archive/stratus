@@ -190,14 +190,15 @@ func (r *sdkRecorder) WriteHeader(status int) {
 
 // registerServiceIntegrations registers the Step Functions integrations of
 // the services the emulator has: the optimized DynamoDB ones and the AWS SDK
-// integrations of SQS, DynamoDB, Kinesis, Step Functions and S3.
-func registerServiceIntegrations(machines *sfn.Service, queues, streams, tables, buckets gateway.Service) {
+// integrations of SQS, DynamoDB, Kinesis, Step Functions and S3. self is
+// machines as the integrations call it.
+func registerServiceIntegrations(machines *sfn.Service, queues, streams, tables, buckets, self gateway.Service) {
 	registerDynamoDBIntegrations(machines, tables)
 	registerSDKIntegrations(machines,
 		sdkService{name: "sqs", errorPrefix: "Sqs", handler: queues},
 		sdkService{name: "dynamodb", errorPrefix: "DynamoDb", handler: tables},
 		sdkService{name: "kinesis", errorPrefix: "Kinesis", handler: streams},
-		sdkService{name: "sfn", errorPrefix: "Sfn", camelCaseWire: true, handler: machines},
+		sdkService{name: "sfn", errorPrefix: "Sfn", camelCaseWire: true, handler: self},
 	)
 	machines.RegisterSDKIntegration("s3", s3SDK(buckets))
 }

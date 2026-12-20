@@ -12,6 +12,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -73,6 +74,24 @@ type Manifest struct {
 	IAM IAM `yaml:"iam"`
 	// EventBridge is applied after the resources its targets name.
 	EventBridge EventBridge `yaml:"eventBridge"`
+
+	// Accounts declares the resources of further accounts, by account id:
+	// each holds the sections above, which at the top level are the default
+	// account's. It may be set at the top level only.
+	Accounts map[string]Manifest `yaml:"accounts"`
+	// AccessKeys names the account of access keys that are not account ids
+	// themselves: a request signed with one of them acts in its account. It
+	// may be set at the top level only.
+	AccessKeys map[string]string `yaml:"accessKeys"`
+	// Faults are the fault rules the emulator starts with. They may be set
+	// at the top level only: a rule names the account it is for.
+	Faults []Fault `yaml:"faults"`
+}
+
+// AccountIDs lists the accounts the manifest declares besides the default
+// one, in order.
+func (m Manifest) AccountIDs() []string {
+	return slices.Sorted(maps.Keys(m.Accounts))
 }
 
 type S3 struct {
@@ -93,7 +112,8 @@ type Bucket struct {
 	// CORS is the bucket's CORS configuration, enforced.
 	CORS []BucketCORS `yaml:"cors"`
 	// Policy is the bucket policy, as a JSON string or a mapping; PolicyFile
-	// names a JSON file relative to the manifest instead. Stored, not enforced.
+	// names a JSON file relative to the manifest instead. It is evaluated only
+	// with IAM enforcement on.
 	Policy     BucketPolicy `yaml:"policy"`
 	PolicyFile string       `yaml:"policyFile"`
 	// EventBridge sends the bucket's object events to the default
@@ -193,22 +213,36 @@ func Load(path string) (Manifest, error) {
 	if err != nil {
 		return Manifest{}, fmt.Errorf("manifest %s: %w", path, err)
 	}
-	if err := m.readDefinitionFiles(filepath.Dir(path)); err != nil {
+	if err := m.readFiles(filepath.Dir(path)); err != nil {
 		return Manifest{}, fmt.Errorf("manifest %s: %w", path, err)
 	}
-	if err := m.readPolicyFiles(filepath.Dir(path)); err != nil {
-		return Manifest{}, fmt.Errorf("manifest %s: %w", path, err)
-	}
-	if err := m.SecretsManager.readValueFiles(filepath.Dir(path)); err != nil {
-		return Manifest{}, fmt.Errorf("manifest %s: %w", path, err)
-	}
-	if err := m.IAM.readFiles(filepath.Dir(path)); err != nil {
-		return Manifest{}, fmt.Errorf("manifest %s: %w", path, err)
-	}
-	if err := m.Lambda.setDir(filepath.Dir(path)); err != nil {
-		return Manifest{}, fmt.Errorf("manifest %s: %w", path, err)
+	for _, id := range m.AccountIDs() {
+		account := m.Accounts[id]
+		if err := account.readFiles(filepath.Dir(path)); err != nil {
+			return Manifest{}, fmt.Errorf("manifest %s: accounts.%s: %w", path, id, err)
+		}
+		m.Accounts[id] = account
 	}
 	return m, nil
+}
+
+// readFiles loads what the manifest keeps in files, which are named relative
+// to dir: state machine definitions, policies, secret values and function
+// code.
+func (m *Manifest) readFiles(dir string) error {
+	if err := m.readDefinitionFiles(dir); err != nil {
+		return err
+	}
+	if err := m.readPolicyFiles(dir); err != nil {
+		return err
+	}
+	if err := m.SecretsManager.readValueFiles(dir); err != nil {
+		return err
+	}
+	if err := m.IAM.readFiles(dir); err != nil {
+		return err
+	}
+	return m.Lambda.setDir(dir)
 }
 
 // readDefinitionFiles loads the state machine definitions kept in files, which
@@ -242,7 +276,53 @@ func Parse(data []byte) (Manifest, error) {
 	if err := m.validate(); err != nil {
 		return Manifest{}, err
 	}
+	if err := m.validateAccounts(); err != nil {
+		return Manifest{}, err
+	}
 	return m, nil
+}
+
+// validateAccounts checks the accounts section: every account by itself, as
+// the top-level sections are, and what the accounts share. Bucket names are
+// one namespace for every account, as in S3.
+func (m Manifest) validateAccounts() error {
+	owners := map[string]string{}
+	for _, b := range m.S3.Buckets {
+		owners[b.Name] = "the default account"
+	}
+	for _, id := range m.AccountIDs() {
+		account := m.Accounts[id]
+		switch {
+		case !awsapi.IsAccountID(id):
+			return fmt.Errorf("accounts: %q is not an account id: it must be 12 digits", id)
+		case len(account.Accounts) > 0:
+			return fmt.Errorf("accounts.%s: accounts cannot be declared inside an account", id)
+		case len(account.AccessKeys) > 0:
+			return fmt.Errorf("accounts.%s: accessKeys is set at the top level of the manifest only", id)
+		case len(account.Faults) > 0:
+			return fmt.Errorf("accounts.%s: faults is set at the top level of the manifest only; a fault names its account", id)
+		}
+		if err := account.validate(); err != nil {
+			return fmt.Errorf("accounts.%s: %w", id, err)
+		}
+		for _, b := range account.S3.Buckets {
+			if owner, taken := owners[b.Name]; taken {
+				return fmt.Errorf("accounts.%s: s3.buckets: %q is declared in %s too; bucket names are shared by all accounts", id, b.Name, owner)
+			}
+			owners[b.Name] = "account " + id
+		}
+	}
+	for _, key := range slices.Sorted(maps.Keys(m.AccessKeys)) {
+		switch id := m.AccessKeys[key]; {
+		case key == "":
+			return errors.New("accessKeys: an access key is empty")
+		case awsapi.IsAccountID(key):
+			return fmt.Errorf("accessKeys: %q is an account id already: a key of 12 digits is its own account", key)
+		case !awsapi.IsAccountID(id):
+			return fmt.Errorf("accessKeys: %q maps to %q, which is not an account id: it must be 12 digits", key, id)
+		}
+	}
+	return validateFaults(m.Faults)
 }
 
 func (m Manifest) validate() error {

@@ -13,8 +13,11 @@ import (
 )
 
 const (
-	contentType     = "application/x-amz-json-1.1"
-	maxRequestBytes = 1 << 20
+	contentType = "application/x-amz-json-1.1"
+	// maxRequestBytes bounds a request body. It is above the 1 MB that
+	// PutEvents entries may total, so that a request near that limit, with
+	// its JSON quoting, reaches the size check that answers as EventBridge.
+	maxRequestBytes = 8 << 20
 	defaultPageSize = 100
 )
 
@@ -84,6 +87,16 @@ func (s *Service) serve(w http.ResponseWriter, r *http.Request) (any, error) {
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxRequestBytes))
 	if err != nil {
 		return nil, errValidation("The request body could not be read or is too large.")
+	}
+	if s.authz != nil {
+		if err := s.authorize(r, name, body); err != nil {
+			return nil, err
+		}
+	}
+	if s.faults != nil {
+		if err := s.fault(r, name, body); err != nil {
+			return nil, err
+		}
 	}
 	return handle(s, body)
 }

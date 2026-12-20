@@ -21,10 +21,29 @@ var validBucketName = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$`)
 // Service holds every bucket of one emulator. One RWMutex guards the state;
 // it is only held while pointers are moved, never while a body is read or
 // written: object bytes are immutable once stored.
+//
+// Bucket names are one namespace for every account, as in S3: the accounts
+// of an emulator share the buckets, each through a Service of its own made
+// by ForAccount. A bucket belongs to the account that created it; only
+// ListBuckets and the summaries are narrowed to the caller's buckets.
 type Service struct {
+	// identity is the account this Service acts for: the owner of the
+	// buckets it creates and the one whose buckets it lists.
 	identity awsapi.Identity
-	clock    clock.Clock
-	blobs    *blobStore
+	*shared
+}
+
+// shared is the state every account's Service of one emulator works on.
+type shared struct {
+	clock clock.Clock
+	blobs *blobStore
+	// home is the account the emulator started with: its buckets are saved
+	// without an owner, as before there were accounts.
+	home string
+	// authz is set when IAM enforcement is on; nil checks nothing.
+	authz awsapi.Authorizer
+	// faults is set when faults can be injected; nil injects none.
+	faults awsapi.FaultInjector
 
 	mu       sync.RWMutex
 	buckets  map[string]*bucket
@@ -37,6 +56,9 @@ type Service struct {
 	eventBridgeNotifier func(detailType, bucketARN, detail string) error
 	// functionNotifier invokes a Lambda function with an event message.
 	functionNotifier func(functionARN, messageBody string) error
+	// functionExists tells whether a Lambda destination exists; nil when
+	// Lambda is not wired, and then functions are not validated.
+	functionExists func(functionARN string) bool
 }
 
 // BucketOptions configures a bucket created through the Go API.
@@ -49,7 +71,7 @@ type BucketOptions struct {
 	Notifications []QueueNotification
 	// CORS is the bucket's CORS configuration, enforced on requests that carry an Origin.
 	CORS []CORSRule
-	// Policy is the bucket policy as JSON; it is stored and returned, never evaluated.
+	// Policy is the bucket policy as JSON; it is evaluated only with IAM enforcement on.
 	Policy string
 
 	// objectLock, acl and ownership come from the headers of CreateBucket.
@@ -83,8 +105,32 @@ type LifecycleRule struct {
 	ExpiredObjectDeleteMarker bool
 	// NoncurrentDays removes versions that many days after they became noncurrent.
 	NoncurrentDays int
+	// NewerNoncurrentVersions (1 to 100) keeps that many of the newest
+	// noncurrent versions out of NoncurrentDays expiry; 0 keeps none.
+	NewerNoncurrentVersions int
 	// AbortIncompleteUploadDays aborts multipart uploads that many days after initiation.
 	AbortIncompleteUploadDays int
+	// Tags restricts the rule to objects that carry all of these tags.
+	Tags map[string]string `json:",omitempty"`
+	// Transitions and NoncurrentVersionTransitions are stored and returned
+	// but not applied: every object stays in STANDARD.
+	Transitions                  []LifecycleTransition           `json:",omitempty"`
+	NoncurrentVersionTransitions []LifecycleNoncurrentTransition `json:",omitempty"`
+}
+
+// LifecycleTransition is a Transition action: to StorageClass, Days after
+// creation or from Date.
+type LifecycleTransition struct {
+	Days         *int       `json:",omitempty"`
+	Date         *time.Time `json:",omitempty"`
+	StorageClass string
+}
+
+// LifecycleNoncurrentTransition is a NoncurrentVersionTransition action.
+type LifecycleNoncurrentTransition struct {
+	NoncurrentDays          *int `json:",omitempty"`
+	NewerNoncurrentVersions int  `json:",omitempty"`
+	StorageClass            string
 }
 
 // QueueNotification sends object events of a bucket to a queue.
@@ -109,7 +155,26 @@ type ObjectOptions struct {
 // New returns an S3 service that keeps object bytes in files of dataDir, an
 // existing directory it owns; the metadata stays in memory.
 func New(identity awsapi.Identity, c clock.Clock, dataDir string) *Service {
-	return &Service{identity: identity, clock: c, blobs: newBlobStore(dataDir), buckets: map[string]*bucket{}}
+	return &Service{identity: identity, shared: &shared{clock: c, blobs: newBlobStore(dataDir),
+		home: identity.Account, buckets: map[string]*bucket{}}}
+}
+
+// ForAccount returns the S3 service of another account of the same
+// emulator: it works on the same buckets, creates its own as that account
+// and lists only those.
+func (s *Service) ForAccount(account string) *Service {
+	return &Service{identity: awsapi.Identity{Account: account, Region: s.identity.Region}, shared: s.shared}
+}
+
+// BucketOwner is the account that owns the bucket.
+func (s *Service) BucketOwner(name string) (string, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	b, ok := s.buckets[name]
+	if !ok {
+		return "", false
+	}
+	return b.owner, true
 }
 
 func (s *Service) Name() string { return "s3" }
@@ -117,7 +182,7 @@ func (s *Service) Name() string { return "s3" }
 // TargetPrefix is empty: S3 requests carry no X-Amz-Target header.
 func (s *Service) TargetPrefix() string { return "" }
 
-// Reset drops every bucket. The queue notifier stays: it is wiring, not state.
+// Reset drops every bucket, of every account. The queue notifier stays: it is wiring, not state.
 func (s *Service) Reset() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -150,10 +215,14 @@ func (s *Service) CreateBucket(name string, opts BucketOptions) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if _, ok := s.buckets[name]; ok {
+	if have, ok := s.buckets[name]; ok {
+		if have.owner != s.identity.Account {
+			return errBucketTaken()
+		}
 		return errBucketExists()
 	}
 	b := newBucket(name, s.identity.Region, s.clock.Now())
+	b.owner = s.identity.Account
 	if opts.Versioning {
 		b.versioning = versioningEnabled
 	}

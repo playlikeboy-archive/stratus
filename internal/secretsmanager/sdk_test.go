@@ -697,3 +697,136 @@ func TestSDKReset(t *testing.T) {
 		t.Fatalf("after Reset = %v", err)
 	}
 }
+
+func TestSDKListSecretsSortBy(t *testing.T) {
+	e := newEnv(t)
+	ctx := t.Context()
+	// Created in the order b, c, a; changed in the order a, b, c; only c and
+	// then a read (on different days).
+	for _, n := range []string{"b", "c", "a"} {
+		e.create(t, n, "x")
+		e.clock.Advance(time.Minute)
+	}
+	for _, n := range []string{"a", "b", "c"} {
+		if _, err := e.client.UpdateSecret(ctx, &sdk.UpdateSecretInput{SecretId: aws.String(n), Description: aws.String("d")}); err != nil {
+			t.Fatal(err)
+		}
+		e.clock.Advance(time.Minute)
+	}
+	e.value(t, "c")
+	e.clock.Advance(48 * time.Hour)
+	e.value(t, "a")
+
+	names := func(in *sdk.ListSecretsInput) []string {
+		t.Helper()
+		var out []string
+		for {
+			page, err := e.client.ListSecrets(ctx, in)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, s := range page.SecretList {
+				out = append(out, *s.Name)
+			}
+			if page.NextToken == nil {
+				return out
+			}
+			in.NextToken = page.NextToken
+		}
+	}
+	for _, tc := range []struct {
+		by    types.SortByType
+		order types.SortOrderType
+		want  string
+	}{
+		{"", "", "[b c a]"},
+		{"", types.SortOrderTypeDesc, "[a c b]"},
+		{types.SortByTypeCreatedDate, types.SortOrderTypeAsc, "[b c a]"},
+		{types.SortByTypeName, "", "[a b c]"},
+		{types.SortByTypeName, types.SortOrderTypeDesc, "[c b a]"},
+		{types.SortByTypeLastChangedDate, "", "[a b c]"},
+		{types.SortByTypeLastChangedDate, types.SortOrderTypeDesc, "[c b a]"},
+		{types.SortByTypeLastAccessedDate, "", "[b c a]"},
+		{types.SortByTypeLastAccessedDate, types.SortOrderTypeDesc, "[a c b]"},
+	} {
+		for _, max := range []int32{1, 2, 100} {
+			got := fmt.Sprint(names(&sdk.ListSecretsInput{SortBy: tc.by, SortOrder: tc.order, MaxResults: aws.Int32(max)}))
+			if got != tc.want {
+				t.Errorf("SortBy %q SortOrder %q MaxResults %d = %s, want %s", tc.by, tc.order, max, got, tc.want)
+			}
+		}
+	}
+
+	if _, err := e.client.ListSecrets(ctx, &sdk.ListSecretsInput{SortBy: "size"}); code(err) != "ValidationException" {
+		t.Fatalf("an unknown SortBy = %v, want ValidationException", err)
+	}
+	// A token is good for the ordering it was made for only.
+	page, err := e.client.ListSecrets(ctx, &sdk.ListSecretsInput{SortBy: types.SortByTypeName, MaxResults: aws.Int32(1)})
+	if err != nil || page.NextToken == nil {
+		t.Fatalf("ListSecrets = %+v, %v", page, err)
+	}
+	var token *types.InvalidNextTokenException
+	if _, err := e.client.ListSecrets(ctx, &sdk.ListSecretsInput{NextToken: page.NextToken}); !errors.As(err, &token) {
+		t.Fatalf("a name token with the default order = %v, want InvalidNextTokenException", err)
+	}
+}
+
+func TestSDKListSecretsDescriptionFilterIgnoresCase(t *testing.T) {
+	e := newEnv(t)
+	ctx := t.Context()
+	for n, d := range map[string]string{"one": "Production Database", "two": "staging database"} {
+		if _, err := e.client.CreateSecret(ctx, &sdk.CreateSecretInput{Name: aws.String(n), SecretString: aws.String("x"), Description: aws.String(d)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	list := func(key types.FilterNameStringType, v string) string {
+		t.Helper()
+		out, err := e.client.ListSecrets(ctx, &sdk.ListSecretsInput{SortBy: types.SortByTypeName, Filters: []types.Filter{{Key: key, Values: []string{v}}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var names []string
+		for _, s := range out.SecretList {
+			names = append(names, *s.Name)
+		}
+		return fmt.Sprint(names)
+	}
+	if got := list(types.FilterNameStringTypeDescription, "production"); got != "[one]" {
+		t.Errorf("description production = %s", got)
+	}
+	if got := list(types.FilterNameStringTypeDescription, "STAGING DATA"); got != "[two]" {
+		t.Errorf("description STAGING DATA = %s", got)
+	}
+	if got := list(types.FilterNameStringTypeDescription, "!PRODUCTION"); got != "[two]" {
+		t.Errorf("description !PRODUCTION = %s", got)
+	}
+	// name stays case-sensitive.
+	if got := list(types.FilterNameStringTypeName, "ONE"); got != "[]" {
+		t.Errorf("name ONE = %s", got)
+	}
+}
+
+func TestSDKForceDeleteOfAMissingSecretSucceeds(t *testing.T) {
+	e := newEnv(t)
+	ctx := t.Context()
+	out, err := e.client.DeleteSecret(ctx, &sdk.DeleteSecretInput{SecretId: aws.String("never"), ForceDeleteWithoutRecovery: aws.Bool(true)})
+	if err != nil {
+		t.Fatalf("forced DeleteSecret(missing) = %v, want success", err)
+	}
+	if *out.Name != "never" || !strings.Contains(*out.ARN, ":secret:never-") || !out.DeletionDate.Equal(start) {
+		t.Fatalf("forced DeleteSecret(missing) = %+v", out)
+	}
+	arn := e.create(t, "gone", "x").ARN
+	if _, err := e.client.DeleteSecret(ctx, &sdk.DeleteSecretInput{SecretId: arn, ForceDeleteWithoutRecovery: aws.Bool(true)}); err != nil {
+		t.Fatal(err)
+	}
+	again, err := e.client.DeleteSecret(ctx, &sdk.DeleteSecretInput{SecretId: arn, ForceDeleteWithoutRecovery: aws.Bool(true)})
+	if err != nil || *again.ARN != *arn || *again.Name != "gone" {
+		t.Fatalf("forced DeleteSecret(already deleted) = %+v, %v", again, err)
+	}
+	// Without force a missing secret is still an error.
+	var notFound *types.ResourceNotFoundException
+	if _, err := e.client.DeleteSecret(ctx, &sdk.DeleteSecretInput{SecretId: aws.String("never")}); !errors.As(err, &notFound) {
+		t.Fatalf("DeleteSecret(missing) = %v, want ResourceNotFoundException", err)
+	}
+}

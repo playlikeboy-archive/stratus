@@ -18,9 +18,11 @@ import (
 // answered in XML.
 
 const (
-	xmlNamespace    = "http://sns.amazonaws.com/doc/2010-03-31/"
-	xmlContentType  = "text/xml"
-	maxRequestBytes = 2 * 1024 * 1024 // a batch of full-size messages, form-encoded
+	xmlNamespace   = "http://sns.amazonaws.com/doc/2010-03-31/"
+	xmlContentType = "text/xml"
+	// maxRequestBytes holds a batch of messages of the largest topic size,
+	// form-encoded.
+	maxRequestBytes = 4 * maxTopicMessageBytes
 )
 
 // params are the members of a query request.

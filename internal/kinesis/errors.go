@@ -30,6 +30,12 @@ func errLimitExceeded(message string) *awsapi.Error {
 	return apiError("LimitExceededException", message)
 }
 
+// errDryRun is what Kinesis answers a request that set DryRun and passed
+// every check: the request is refused instead of carried out.
+func errDryRun() *awsapi.Error {
+	return apiError("DryRunOperationException", "The request was rejected because the DryRun parameter was specified.")
+}
+
 func errExpiredIterator() *awsapi.Error {
 	return apiError("ExpiredIteratorException", "The shard iterator has expired. Shard iterators are only valid for 5 minutes.")
 }

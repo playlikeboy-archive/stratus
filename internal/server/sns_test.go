@@ -90,7 +90,7 @@ func TestResetRecreatesTheManifestsTopics(t *testing.T) {
 func TestStepFunctionsPublishesToATopic(t *testing.T) {
 	s := newSNSServer(t)
 	defer func() { _ = s.Close() }()
-	publish := snsPublish(s.targets.SNS)
+	publish := snsPublish(s.account)
 	params, _ := json.Marshal(map[string]any{
 		"TopicArn": s.identity.ARN("sns", "orders"),
 		"Message":  map[string]any{"id": 7},
