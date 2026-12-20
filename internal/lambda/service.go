@@ -45,14 +45,14 @@ const (
 
 	defaultTimeout = 3
 	defaultMemory  = 128
-	maxTimeout     = 900
+	maxTimeout     = 1800
 	minMemory      = 128
 	maxMemory      = 10240
 
 	// maxPayload is the largest synchronous request or response payload.
 	maxPayload = 6 * 1024 * 1024
 	// maxAsyncPayload is the largest asynchronous request payload.
-	maxAsyncPayload = 256 * 1024
+	maxAsyncPayload = 1024 * 1024
 	// maxZipped is the largest zip accepted in a request.
 	maxZipped = 50 * 1024 * 1024
 	// maxUnzipped is the largest the files of a zip may add up to.
@@ -67,7 +67,7 @@ const (
 
 var (
 	validFunctionName = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,64}$`)
-	validAliasName    = regexp.MustCompile(`^(?:[a-zA-Z_-][a-zA-Z0-9_-]{0,127})$`)
+	validAliasName    = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,128}$`)
 	validRole         = regexp.MustCompile(`^arn:(aws[a-zA-Z-]*)?:iam::\d{12}:role/?[a-zA-Z_0-9+=,.@\-_/]+$`)
 	validVersion      = regexp.MustCompile(`^[0-9]+$`)
 )
@@ -126,6 +126,9 @@ type Service struct {
 	maxStreamRetryDelay time.Duration
 	// idlePoll is how long a stream poller waits when it found nothing.
 	idlePoll time.Duration
+	// batchPayload is the largest event an event source mapping sends:
+	// the payload limit of a synchronous invocation.
+	batchPayload int
 }
 
 // workGroup is background work that ends together.
@@ -265,6 +268,7 @@ func New(cfg Config) *Service {
 		streamRetryDelay:    500 * time.Millisecond,
 		maxStreamRetryDelay: 5 * time.Second,
 		idlePoll:            250 * time.Millisecond,
+		batchPayload:        maxPayload,
 	}
 	// Unpacked code of an earlier run is unpacked again when needed.
 	_ = os.RemoveAll(filepath.Join(s.dir, "run"))

@@ -2,6 +2,14 @@ package lambda
 
 import "time"
 
+// SetBatchPayload lowers the payload limit of an event source mapping's
+// batch, for tests.
+func SetBatchPayload(s *Service, limit int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.batchPayload = limit
+}
+
 // SetFastRetries shortens the waits between retries and polls, for tests.
 func SetFastRetries(s *Service) {
 	s.mu.Lock()

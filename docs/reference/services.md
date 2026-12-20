@@ -111,6 +111,12 @@ without `-state-dir`) is refused with `InvalidArgumentException`, as Kinesis doe
 - **HTTP/2.** `SubscribeToShard` works over HTTP/1.1 and over HTTP/2: on the plain port with prior
   knowledge (h2c), and on the `-tls-listen` port both negotiated by ALPN and with prior knowledge
   over TLS, which is what the AWS SDK for Java v2's async client (and so the KCL) does by default.
+- **Limits and `DryRun`.** A record is at most 1 MiB with its partition key (the default
+  `MaxRecordSizeInKiB`, which cannot be raised here); a `PutRecords` request carries up to 500
+  records and 10 MiB. `CreateStream` stores its `Tags` (at most 50). `DryRun` on `PutRecord`,
+  `PutRecords`, `GetShardIterator`, `GetRecords` and `SubscribeToShard` checks the request and then
+  refuses it with `DryRunOperationException` without storing, reading or subscribing anything; a
+  request that is wrong fails with its own error.
 - **Accepted and reported back:** `UpdateStreamMode` (the shards stay as they are),
   enhanced monitoring metrics (none is published), resource policies of streams and consumers
   (stored, evaluated only with `-enforce-iam`; `GetResourcePolicy` answers `{}` when there is none), `DescribeLimits`
@@ -905,11 +911,12 @@ REST-JSON protocol. See [Lambda functions](../guides/lambda.md) for how code run
 
 **Covers:** functions with zip code (`ZipFile`, or `S3Bucket`/`S3Key`/`S3ObjectVersion` from the
 emulator's S3) or an `ImageUri`, `CodeSha256`, `CodeSize`, `RevisionId` and its preconditions,
-environment, timeout, memory, handler, role, architectures; `State: Active` and
+environment, timeout (1 to 1800 seconds), memory, handler, role, architectures; `State: Active` and
 `LastUpdateStatus: Successful` at once; versions (`PublishVersion`, unchanged code and
 configuration giving the latest version again) and aliases with weighted routing; qualifiers by
 version, alias, `name:qualifier` and full or partial ARNs; `Invoke` with `RequestResponse`,
-`Event` and `DryRun`, `LogType: Tail`, `ClientContext`, payload size limits and
+`Event` and `DryRun`, `LogType: Tail`, `ClientContext`, payload size limits (6 MB synchronous,
+1 MB asynchronous) and
 `X-Amz-Executed-Version`; asynchronous invocations retried by `MaximumRetryAttempts` (default 2)
 and `MaximumEventAgeInSeconds`, with `OnSuccess`/`OnFailure` destinations to SQS, SNS and Lambda
 and a dead-letter queue (`DeadLetterConfig`, SQS or SNS), in the record formats Lambda uses;
@@ -917,7 +924,8 @@ reserved concurrency (invocations beyond it are throttled with `TooManyRequestsE
 source mappings for SQS (standard and FIFO, batch size, batching window,
 `ReportBatchItemFailures`, deletion of handled messages, failed ones left to the queue's redrive
 policy), Kinesis and DynamoDB streams (`TRIM_HORIZON`, `LATEST`, `AT_TIMESTAMP` for Kinesis,
-ordering per shard, children after their parents after a reshard, retry until success,
+ordering per shard, children after their parents after a reshard (a merged shard after both), retry
+until success,
 `MaximumRetryAttempts`, `MaximumRecordAgeInSeconds`, `BisectBatchOnFunctionError`,
 `ReportBatchItemFailures`, on-failure destinations to SQS and SNS), with the events Lambda sends
 and `Enabled`/`Disabled`; SNS subscriptions with the `lambda` protocol; S3
@@ -955,8 +963,18 @@ EventBridge and S3 destinations (stored, a record for them is logged and dropped
   Logs.
 - Deleting a function deletes its event source mappings; Lambda keeps them.
 - An SQS mapping reads one batch at a time; Lambda scales to several pollers.
+- A batch is sent in one event only up to the 6 MB payload limit of a synchronous invocation:
+  records or messages that add up to more go to the function in several events, in order. A stream
+  record that makes an event over the limit by itself (which the record sizes of the emulated
+  Kinesis and DynamoDB cannot reach) is sent to the on-failure destination, if there is one, and
+  skipped; the failure record's `condition` is `RetryAttemptsExhausted` with an
+  `approximateInvokeCount` of 0, as Lambda does not document what it sends for this case.
 - The DynamoDB on-failure record names its shard `stream`, as the emulated stream has one shard.
 - Weighted alias routing picks a version at random for each invocation.
+- `ClientContext` must be base64 of a JSON object (`InvalidRequestContentException` otherwise). A
+  native function gets it decoded, as JSON, in `Lambda-Runtime-Client-Context`, which is what the
+  runtime interface clients parse; an endpoint function gets the base64 in `X-Amz-Client-Context`,
+  as the Runtime Interface Emulator expects.
 - Permissions are evaluated only with [`-enforce-iam`](../guides/iam-enforcement.md), for the
   requests to the Lambda API: an invocation by S3, SNS, EventBridge, Scheduler or Step Functions
   never needs one. Function URL authentication is not enforced.

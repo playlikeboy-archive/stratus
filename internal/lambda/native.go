@@ -180,6 +180,10 @@ func (s *Service) callNative(ctx context.Context, t target, id string, payload [
 	if t.code.File == "" {
 		return functionError("Runtime.InvalidEntrypoint", "Couldn't find valid bootstrap(s): [/var/task/bootstrap /opt/bootstrap]")
 	}
+	// The runtime interface clients parse Lambda-Runtime-Client-Context as
+	// JSON, so the header carries the decoded document, not Invoke's base64.
+	// Invoke has refused a context that does not decode.
+	clientContext, _ = decodeClientContext(clientContext)
 	p := s.poolFor(t)
 	inst, err := p.acquire(ctx)
 	if err != nil {

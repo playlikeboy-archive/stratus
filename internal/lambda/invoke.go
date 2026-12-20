@@ -206,12 +206,27 @@ func (s *Service) Invoke(function string, payload []byte, async bool) (Result, e
 	return s.InvokeContext(context.Background(), function, payload, async, InvokeOptions{})
 }
 
+// decodeClientContext turns Invoke's ClientContext, base64 of a JSON object,
+// into that JSON on one line, which is how the Runtime API hands it to a
+// runtime in Lambda-Runtime-Client-Context.
+func decodeClientContext(encoded string) (string, error) {
+	raw, err := base64.StdEncoding.DecodeString(encoded)
+	if err != nil {
+		raw, err = base64.RawStdEncoding.DecodeString(encoded)
+	}
+	var compact bytes.Buffer
+	if err != nil || !bytes.HasPrefix(bytes.TrimSpace(raw), []byte("{")) || json.Compact(&compact, raw) != nil {
+		return "", errInvalidRequestContent("Client context must be a valid Base64-encoded JSON object.")
+	}
+	return compact.String(), nil
+}
+
 // InvokeContext is Invoke with a context, which ends a synchronous
 // invocation's wait, and options.
 func (s *Service) InvokeContext(ctx context.Context, function string, payload []byte, async bool, opts InvokeOptions) (Result, error) {
 	if async {
 		if len(payload) > maxAsyncPayload {
-			return Result{}, errRequestTooLarge("Request must be smaller than 262144 bytes for the InvokeAsync operation")
+			return Result{}, errRequestTooLarge("Request must be smaller than 1048576 bytes for the InvokeAsync operation")
 		}
 		id, err := s.invokeAsync(function, opts.Qualifier, payload)
 		if err != nil {
@@ -221,6 +236,11 @@ func (s *Service) InvokeContext(ctx context.Context, function string, payload []
 	}
 	if len(payload) > maxPayload {
 		return Result{}, errRequestTooLarge("Request must be smaller than 6291456 bytes for the Invoke operation")
+	}
+	if opts.ClientContext != "" {
+		if _, err := decodeClientContext(opts.ClientContext); err != nil {
+			return Result{}, err
+		}
 	}
 	t, err := s.resolveTarget(function, opts.Qualifier)
 	if err != nil {

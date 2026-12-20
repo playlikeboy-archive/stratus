@@ -45,6 +45,7 @@ type subscribeInput struct {
 	ConsumerARN      string
 	ShardId          string
 	StartingPosition *startingPosition
+	DryRun           bool
 }
 
 // spec validates the starting position as GetShardIterator validates its
@@ -110,7 +111,7 @@ func (s *Service) subscribeToShard(w http.ResponseWriter, r *http.Request, in su
 	if err != nil {
 		return s.consumerNotFound(in.ConsumerARN)
 	}
-	sub, idx, next, err := s.subscribe(st, in.ConsumerARN, in.ShardId, spec)
+	sub, idx, next, err := s.subscribe(st, in.ConsumerARN, in.ShardId, spec, in.DryRun)
 	if err != nil {
 		return err
 	}
@@ -134,8 +135,10 @@ func (s *Service) subscribeToShard(w http.ResponseWriter, r *http.Request, in su
 
 // subscribe checks the consumer and shard and registers the subscription,
 // ending an older one of the same consumer and shard. It returns the shard's
-// index and the first sequence number to send.
-func (s *Service) subscribe(st *stream, consumerARN, shardID string, spec iteratorSpec) (*subscription, int, uint64, error) {
+// index and the first sequence number to send. A dry run makes the same
+// checks and then answers DryRunOperationException, leaving the consumer's
+// subscriptions as they were.
+func (s *Service) subscribe(st *stream, consumerARN, shardID string, spec iteratorSpec, dryRun bool) (*subscription, int, uint64, error) {
 	now := s.clock.Now()
 	st.mu.Lock()
 	defer st.mu.Unlock()
@@ -160,7 +163,12 @@ func (s *Service) subscribe(st *stream, consumerARN, shardID string, spec iterat
 			return nil, 0, 0, errInUse("Another active subscription exists for consumer " + consumerARN + " on shard " + shardID +
 				". Wait 5 seconds after a successful SubscribeToShard before calling it again.")
 		}
-		prev.end()
+		if !dryRun {
+			prev.end()
+		}
+	}
+	if dryRun {
+		return nil, 0, 0, errDryRun()
 	}
 	sub := &subscription{started: now, ended: make(chan struct{})}
 	c.subs[shardID] = sub

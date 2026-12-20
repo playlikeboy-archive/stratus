@@ -11,6 +11,8 @@ const (
 	maxListLimit          = 10000
 	maxTagsPerPage        = 50
 	maxEncryptionKeyIDLen = 2048
+	maxTagKey             = 128
+	maxTagValue           = 256
 )
 
 type modeDetails struct {
@@ -25,6 +27,7 @@ type createStreamInput struct {
 	StreamName        string
 	ShardCount        *int
 	StreamModeDetails *modeDetails
+	Tags              map[string]string
 }
 
 func (s *Service) createStreamOp(in createStreamInput) (any, error) {
@@ -41,7 +44,18 @@ func (s *Service) createStreamOp(in createStreamInput) (any, error) {
 	case mode == modeProvisioned:
 		return nil, errValidation("ShardCount must be specified for a PROVISIONED stream.")
 	}
-	return empty{}, s.createStream(in.StreamName, shards, mode)
+	if len(in.Tags) > maxTags {
+		return nil, errLimitExceeded("A stream can have at most 50 tags.")
+	}
+	for k, v := range in.Tags {
+		if n := utf8.RuneCountInString(k); n < 1 || n > maxTagKey {
+			return nil, errConstraint("tags", "Map keys must have length between 1 and 128")
+		}
+		if utf8.RuneCountInString(v) > maxTagValue {
+			return nil, errConstraint("tags", "Map values must have length less than or equal to 256")
+		}
+	}
+	return empty{}, s.createStream(in.StreamName, shards, mode, in.Tags)
 }
 
 type deleteStreamInput struct {
