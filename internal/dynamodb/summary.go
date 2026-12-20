@@ -77,24 +77,22 @@ func (s *Service) SearchItems(name string, q ItemSearch, max int) (items []strin
 	if err != nil {
 		return nil, 0, err
 	}
-	keyName := t.spec.PartitionKey.Name
+	ix := t.base()
 	if q.Index != "" {
-		idx, ok := indexSpec(t.spec, q.Index)
-		if !ok {
+		if ix = t.index(q.Index); ix == nil {
 			return nil, 0, errValidation("The table does not have the specified index: %s", q.Index)
 		}
-		if idx.PartitionKey.Name != "" {
-			keyName = idx.PartitionKey.Name
-		}
 	}
+	// Of a multi-attribute partition key, PartitionKey is the first attribute.
+	keyName := ix.pks[0]
 	needle := strings.ToLower(q.Contains)
 	for _, enc := range t.order {
 		for _, item := range t.parts[enc].items {
-			if q.Index != "" || q.PartitionKey != "" {
-				v, ok := item[keyName]
-				if !ok || (q.PartitionKey != "" && keyText(v) != q.PartitionKey) {
-					continue // an item without the index's key is not in the index
-				}
+			if q.Index != "" && !t.inIndex(ix, item) {
+				continue // an item without the index's key is not in the index
+			}
+			if v, ok := item[keyName]; q.PartitionKey != "" && (!ok || keyText(v) != q.PartitionKey) {
+				continue
 			}
 			b, err := json.MarshalIndent(item, "", "  ")
 			if err != nil {

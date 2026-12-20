@@ -2,6 +2,7 @@ package dynamodb
 
 import (
 	"hash/fnv"
+	"slices"
 
 	"github.com/stratus-emulator/stratus/internal/dynamodb/attr"
 	"github.com/stratus-emulator/stratus/internal/dynamodb/expr"
@@ -38,9 +39,9 @@ func (s *Service) queryOp(in queryInput) (any, error) {
 	}
 	var kc expr.KeyCondition
 	if in.KeyConditionExpression != "" {
-		kc, err = expr.ParseKeyCondition(in.KeyConditionExpression, ctx, r.ix.pk, r.ix.sk)
+		kc, err = expr.ParseKeyCondition(in.KeyConditionExpression, ctx, r.ix.pks, r.ix.sks)
 	} else if err = checkQueryFilterKeys(in.QueryFilter, r.ix); err == nil {
-		kc, err = in.keyCondition(r.ix.pk, r.ix.sk)
+		kc, err = in.keyCondition(r.ix.pks, r.ix.sks)
 	}
 	if err != nil {
 		return nil, err
@@ -54,9 +55,13 @@ func (s *Service) queryOp(in queryInput) (any, error) {
 	if in.ScanIndexForward != nil {
 		r.forward = *in.ScanIndexForward
 	}
+	partition := make([]attr.Value, len(kc.Partition))
+	for i, p := range kc.Partition {
+		partition[i] = p.Value
+	}
 	var candidates []attr.Item
-	for _, item := range r.t.partitionItems(r.ix, kc.Partition.Value) {
-		if kc.Sort == nil || kc.Sort.Match(item[kc.Sort.Name]) {
+	for _, item := range r.t.partitionItems(r.ix, partition) {
+		if kc.Match(item) {
 			candidates = append(candidates, item)
 		}
 	}
@@ -67,11 +72,7 @@ func (s *Service) queryOp(in queryInput) (any, error) {
 // key schema, and that the filter leaves the keys alone, as DynamoDB wants
 // key attributes only in the key condition.
 func (r *reader) checkKeyCondition(kc expr.KeyCondition) error {
-	parts := []expr.KeyPart{kc.Partition}
-	if kc.Sort != nil {
-		parts = append(parts, *kc.Sort)
-	}
-	for _, p := range parts {
+	for _, p := range slices.Concat(kc.Partition, kc.Sort) {
 		want := r.t.types[p.Name]
 		if p.Value.Type != want || (p.Op == "BETWEEN" && p.Upper.Type != want) {
 			return errValidation("One or more parameter values were invalid: Condition parameter type does " +
@@ -92,7 +93,7 @@ func (r *reader) checkKeyCondition(kc expr.KeyCondition) error {
 		return nil
 	}
 	for _, p := range r.filter.Paths() {
-		if p.Top() == r.ix.pk || p.Top() == r.ix.sk {
+		if slices.Contains(r.ix.keys(), p.Top()) {
 			return errValidation("Filter Expression can only contain non-primary key attributes: Primary key "+
 				"attribute: %s", p.Top())
 		}
@@ -130,7 +131,7 @@ func (s *Service) scanOp(in scanInput) (any, error) {
 	}
 	candidates := r.t.scanItems(r.ix)
 	if in.TotalSegments != nil {
-		candidates = segment(candidates, r.ix.pk, *in.Segment, *in.TotalSegments)
+		candidates = segment(candidates, r.ix.pks, *in.Segment, *in.TotalSegments)
 	}
 	return r.read(candidates, in.ExclusiveStartKey)
 }
@@ -157,12 +158,16 @@ func (in scanInput) checkSegments() error {
 }
 
 // segment keeps the items of one parallel-scan segment: a partition belongs
-// to the segment its key hashes to, so the segments split the table.
-func segment(items []attr.Item, pk string, seg, total int) []attr.Item {
+// to the segment its key, the attributes pks, hashes to, so the segments
+// split the table.
+func segment(items []attr.Item, pks []string, seg, total int) []attr.Item {
 	var out []attr.Item
 	for _, item := range items {
 		h := fnv.New32a()
-		_, _ = h.Write([]byte(encodeKey(item[pk])))
+		for _, pk := range pks {
+			_, _ = h.Write([]byte(encodeKey(item[pk])))
+			_, _ = h.Write([]byte{0})
+		}
 		if int(h.Sum32()%uint32(total)) == seg {
 			out = append(out, item)
 		}

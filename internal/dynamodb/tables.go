@@ -78,10 +78,15 @@ func (in createTableInput) spec() (TableSpec, error) {
 		}
 		spec.Tags = tags
 	}
-	if err := r.resolve(in.KeySchema, &spec.PartitionKey, &spec.SortKey); err != nil {
+	pks, sks, err := r.resolve(in.KeySchema, false)
+	if err != nil {
 		return spec, err
 	}
-	for _, list := range []struct {
+	spec.PartitionKey = pks[0]
+	if len(sks) > 0 {
+		spec.SortKey = &sks[0]
+	}
+	for li, list := range []struct {
 		wire []indexWire
 		into *[]IndexSpec
 	}{{in.LocalSecondaryIndexes, &spec.LocalIndexes}, {in.GlobalSecondaryIndexes, &spec.GlobalIndexes}} {
@@ -89,7 +94,7 @@ func (in createTableInput) spec() (TableSpec, error) {
 			ix := IndexSpec{Name: w.IndexName, Projection: Projection{
 				Type: w.Projection.ProjectionType, NonKeyAttributes: w.Projection.NonKeyAttributes,
 			}}
-			if err := r.resolve(w.KeySchema, &ix.PartitionKey, &ix.SortKey); err != nil {
+			if err := r.resolveIndex(w.KeySchema, li == 1, &ix); err != nil {
 				return spec, err
 			}
 			if w.ProvisionedThroughput != nil {
@@ -128,30 +133,65 @@ type keyResolver struct {
 	used map[string]bool
 }
 
-func (r keyResolver) resolve(ks []keySchemaElement, pk *KeyAttribute, sk **KeyAttribute) error {
-	if len(ks) < 1 || len(ks) > 2 {
-		return errValidation("1 validation error detected: Value '%v' at 'keySchema' failed to satisfy "+
+// resolve turns a wire key schema into the attributes of the partition key
+// and of the sort key. A table and a local index have one HASH attribute and
+// at most one RANGE attribute; multi lets a global index have up to four of
+// each, the HASH attributes first.
+func (r keyResolver) resolve(ks []keySchemaElement, multi bool) (pks, sks []KeyAttribute, err error) {
+	switch {
+	case len(ks) < 1 || (!multi && len(ks) > 2):
+		return nil, nil, errValidation("1 validation error detected: Value '%v' at 'keySchema' failed to satisfy "+
 			"constraint: Member must have length less than or equal to 2 and greater than or equal to 1", ks)
+	case ks[0].KeyType != "HASH":
+		return nil, nil, errValidation("Invalid KeySchema: The first KeySchemaElement is not a HASH key type")
+	case !multi && len(ks) == 2 && ks[1].KeyType != "RANGE":
+		return nil, nil, errValidation("Invalid KeySchema: The second KeySchemaElement is not a RANGE key type")
 	}
-	if ks[0].KeyType != "HASH" {
-		return errValidation("Invalid KeySchema: The first KeySchemaElement is not a HASH key type")
-	}
-	if len(ks) == 2 && ks[1].KeyType != "RANGE" {
-		return errValidation("Invalid KeySchema: The second KeySchemaElement is not a RANGE key type")
-	}
-	for i, k := range ks {
+	for _, k := range ks {
 		t, ok := r.defs[k.AttributeName]
 		if !ok {
-			return errValidation("One or more parameter values were invalid: Some index key attributes are "+
-				"not defined in AttributeDefinitions. Keys: [%s], AttributeDefinitions: [%s]",
+			return nil, nil, errValidation("One or more parameter values were invalid: Some index key attributes "+
+				"are not defined in AttributeDefinitions. Keys: [%s], AttributeDefinitions: [%s]",
 				k.AttributeName, strings.Join(sortedKeys(r.defs), ", "))
 		}
 		r.used[k.AttributeName] = true
-		if i == 0 {
-			*pk = KeyAttribute{Name: k.AttributeName, Type: t}
-		} else {
-			*sk = &KeyAttribute{Name: k.AttributeName, Type: t}
+		key := KeyAttribute{Name: k.AttributeName, Type: t}
+		switch {
+		case k.KeyType == "HASH" && len(sks) > 0:
+			return nil, nil, errValidation("Invalid KeySchema: The HASH key attribute %s follows a RANGE key "+
+				"attribute; the partition key attributes come first", k.AttributeName)
+		case k.KeyType == "HASH":
+			pks = append(pks, key)
+		case k.KeyType == "RANGE":
+			sks = append(sks, key)
+		default:
+			return nil, nil, errValidation("1 validation error detected: Value '%s' at 'keySchema.member.keyType' "+
+				"failed to satisfy constraint: Member must satisfy enum value set: [HASH, RANGE]", k.KeyType)
 		}
+	}
+	if len(pks) > maxKeyAttributes || len(sks) > maxKeyAttributes {
+		return nil, nil, errValidation("One or more parameter values were invalid: Index KeySchema has %d "+
+			"partition keys and %d sort keys; a global secondary index supports up to %d partition keys and up "+
+			"to %d sort keys", len(pks), len(sks), maxKeyAttributes, maxKeyAttributes)
+	}
+	return pks, sks, nil
+}
+
+// resolveIndex resolves the key schema of a secondary index into ix.
+func (r keyResolver) resolveIndex(ks []keySchemaElement, global bool, ix *IndexSpec) error {
+	pks, sks, err := r.resolve(ks, global)
+	if err != nil {
+		return err
+	}
+	ix.PartitionKey = pks[0]
+	if len(pks) > 1 {
+		ix.PartitionKeys = pks
+	}
+	if len(sks) > 0 {
+		ix.SortKey = &sks[0]
+	}
+	if len(sks) > 1 {
+		ix.SortKeys = sks
 	}
 	return nil
 }

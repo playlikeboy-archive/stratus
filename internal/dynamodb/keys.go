@@ -107,32 +107,26 @@ func (t *table) checkItem(item attr.Item) error {
 }
 
 // checkIndexKeys checks the index key attributes item has; an item without
-// them is simply absent from the index.
-func (t *table) checkIndexKeys(ix *IndexSpec, item attr.Item) error {
-	for i, k := range []*KeyAttribute{&ix.PartitionKey, ix.SortKey} {
-		if k == nil {
-			continue
-		}
-		limit := maxPartitionKeyBytes
-		if i > 0 {
-			limit = maxSortKeyBytes
-		}
-		v, ok := item[k.Name]
+// one of them is simply absent from the index.
+func (t *table) checkIndexKeys(spec *IndexSpec, item attr.Item) error {
+	ix := t.index(spec.Name)
+	for i, name := range ix.keys() {
+		v, ok := item[name]
 		if !ok {
 			continue
 		}
-		if v.Type != attr.Type(k.Type) {
+		if want := t.types[name]; v.Type != want {
 			return errValidation("One or more parameter values were invalid: Type mismatch for Index Key %s "+
-				"Expected: %s Actual: %s IndexName: %s", k.Name, k.Type, v.Type, ix.Name)
+				"Expected: %s Actual: %s IndexName: %s", name, want, v.Type, ix.name)
 		}
 		if (v.Type == attr.S && v.S == "") || (v.Type == attr.B && len(v.B) == 0) {
 			return errValidation("One or more parameter values are not valid. A value specified for a "+
 				"secondary index key is not supported. The AttributeValue for a key attribute cannot contain "+
-				"an empty string value. IndexName: %s, IndexKey: %s", ix.Name, k.Name)
+				"an empty string value. IndexName: %s, IndexKey: %s", ix.name, name)
 		}
-		if keyBytes(v) > limit {
+		if limit := ix.keyLimit(i); keyBytes(v) > limit {
 			return errValidation("One or more parameter values were invalid: Size of %skey has exceeded the "+
-				"maximum size limit of %d bytes. IndexName: %s, IndexKey: %s", keyWord(limit), limit, ix.Name, k.Name)
+				"maximum size limit of %d bytes. IndexName: %s, IndexKey: %s", keyWord(limit), limit, ix.name, name)
 		}
 	}
 	return nil

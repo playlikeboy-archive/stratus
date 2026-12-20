@@ -42,6 +42,10 @@ type Index struct {
 	Name         string `yaml:"name"`
 	PartitionKey *Key   `yaml:"partitionKey"`
 	SortKey      *Key   `yaml:"sortKey"`
+	// PartitionKeys and SortKeys give a global index a multi-attribute key,
+	// of up to four attributes each, in place of PartitionKey and SortKey.
+	PartitionKeys []Key `yaml:"partitionKeys"`
+	SortKeys      []Key `yaml:"sortKeys"`
 	// Projection is ALL (the default), KEYS_ONLY or INCLUDE.
 	Projection       string   `yaml:"projection"`
 	NonKeyAttributes []string `yaml:"nonKeyAttributes"`
@@ -106,6 +110,12 @@ func (i Index) spec() dynamodb.IndexSpec {
 	}
 	if i.PartitionKey != nil {
 		spec.PartitionKey = i.PartitionKey.attribute()
+	}
+	for _, k := range i.PartitionKeys {
+		spec.PartitionKeys = append(spec.PartitionKeys, k.attribute())
+	}
+	for _, k := range i.SortKeys {
+		spec.SortKeys = append(spec.SortKeys, k.attribute())
 	}
 	return spec
 }

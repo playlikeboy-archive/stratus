@@ -179,7 +179,7 @@ s3:
 | `sortKey` | key | none | the sort (range) key, same shape |
 | `ttlAttribute` | string | none | the attribute holding each item's expiry, in epoch seconds |
 | `localIndexes[]` | index | none | local secondary indexes: `name`, `sortKey`, `projection`, `nonKeyAttributes` |
-| `globalIndexes[]` | index | none | global secondary indexes: also `partitionKey` |
+| `globalIndexes[]` | index | none | global secondary indexes: also `partitionKey`; or, for a multi-attribute key, `partitionKeys` and `sortKeys`, lists of up to four keys each |
 | `stream` | `KEYS_ONLY`, `NEW_IMAGE`, `OLD_IMAGE` or `NEW_AND_OLD_IMAGES` | none | enables the table's DynamoDB stream with this view type |
 | `persistence` | bool | the service's | see above |
 
@@ -199,7 +199,16 @@ dynamodb:
           sortKey: {name: status}
           projection: INCLUDE
           nonKeyAttributes: [total]
+      globalIndexes:
+        - name: by-region
+          partitionKeys: [{name: country}, {name: region}]
+          sortKeys: [{name: placed_on}, {name: order_id, type: N}]
 ```
+
+A global index's `partitionKeys` and `sortKeys` make a multi-attribute key, as in DynamoDB: an item
+is in the index when it has every one of the attributes, a query gives all the partition key
+attributes and the sort key attributes from the left. Either list can stand beside the single form
+of the other key (`partitionKey` with `sortKeys`, say).
 
 Tables are created `PAY_PER_REQUEST` and `ACTIVE` at once. Over saved data, a table keeps its
 stream while `stream` names the same view type; a different one, or none, disables it, and a new

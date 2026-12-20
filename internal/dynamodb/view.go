@@ -7,21 +7,15 @@ import (
 )
 
 // inIndex reports whether item appears in ix. Secondary indexes are sparse:
-// an item missing one of the index keys is not in the index, nor is one whose
+// an item missing one of the index keys, any attribute of a multi-attribute
+// key included, is not in the index, nor is one whose
 // index key has another type, is empty or is longer than a key may be, which
 // only an index created over existing items by UpdateTable can find.
 func (t *table) inIndex(ix *index, item attr.Item) bool {
-	for i, k := range []string{ix.pk, ix.sk} {
-		if k == "" {
-			continue
-		}
-		limit := maxPartitionKeyBytes
-		if i > 0 {
-			limit = maxSortKeyBytes
-		}
+	for i, k := range ix.keys() {
 		v, ok := item[k]
 		if !ok || v.Type != t.types[k] || (v.Type == attr.S && v.S == "") || (v.Type == attr.B && len(v.B) == 0) ||
-			keyBytes(v) > limit {
+			keyBytes(v) > ix.keyLimit(i) {
 			return false
 		}
 	}
@@ -43,22 +37,31 @@ func (t *table) projectIndex(ix *index, item attr.Item) attr.Item {
 	return out
 }
 
-// partitionItems returns the items whose ix partition key is pk, in index
-// order. The table's own partitions are kept sorted; a secondary index is
-// sorted on demand, which is fine at an emulator's sizes.
-func (t *table) partitionItems(ix *index, pk attr.Value) []attr.Item {
+// partitionItems returns the items whose ix partition key is pk, a value for
+// each of the key's attributes, in index order. The table's own partitions
+// are kept sorted; a secondary index is sorted on demand, which is fine at an
+// emulator's sizes.
+func (t *table) partitionItems(ix *index, pk []attr.Value) []attr.Item {
 	var source []attr.Item
 	if ix.global {
 		source = t.all()
-	} else if p := t.parts[encodeKey(pk)]; p != nil {
+	} else if p := t.parts[encodeKey(pk[0])]; p != nil {
 		source = p.items
 	}
 	if ix.name == "" {
 		return source
 	}
+	inPartition := func(item attr.Item) bool {
+		for i, name := range ix.pks {
+			if !attr.Equal(item[name], pk[i]) {
+				return false
+			}
+		}
+		return true
+	}
 	var out []attr.Item
 	for _, item := range source {
-		if t.inIndex(ix, item) && attr.Equal(item[ix.pk], pk) {
+		if t.inIndex(ix, item) && inPartition(item) {
 			out = append(out, item)
 		}
 	}
