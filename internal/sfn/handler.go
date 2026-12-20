@@ -275,15 +275,11 @@ type startExecutionInput struct {
 }
 
 func (s *Service) opStartExecution(in startExecutionInput) (any, error) {
-	arn, err := s.StartExecution(in.StateMachineArn, in.Name, in.Input)
+	e, err := s.startExecution(in.StateMachineArn, in.Name, in.Input)
 	if err != nil {
 		return nil, err
 	}
-	v, err := s.describeExecution(arn)
-	if err != nil {
-		return nil, err
-	}
-	return map[string]any{"executionArn": arn, "startDate": epoch(v.started)}, nil
+	return map[string]any{"executionArn": e.arn, "startDate": epoch(e.started)}, nil
 }
 
 type stopExecutionInput struct {

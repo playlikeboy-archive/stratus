@@ -3,7 +3,7 @@ package sfn
 import "context"
 
 // startSyncExecution runs an execution of an EXPRESS machine to its end and
-// returns it. Like a synchronous Express execution in AWS, it is not listed
+// returns it. Like every execution of an EXPRESS machine, it is not listed
 // or described afterwards. If the caller goes away first, it is stopped.
 func (s *Service) startSyncExecution(ctx context.Context, machineARN, name, input string) (execView, error) {
 	if input == "" {
@@ -38,8 +38,7 @@ func (s *Service) startSyncExecution(ctx context.Context, machineARN, name, inpu
 		s.mu.Unlock()
 		return execView{}, err
 	}
-	arn := s.identity.ARN("states", "express:"+machineName+":"+name+":"+newName())
-	e := s.newExecutionLocked(m, arn, name, input, parsed)
+	e := s.newExecutionLocked(m, s.expressARN(machineName, name), name, input, parsed)
 	e.express = true
 	e.setStartedFromLocked(st)
 	go e.run()
@@ -49,16 +48,11 @@ func (s *Service) startSyncExecution(ctx context.Context, machineARN, name, inpu
 	case <-e.done:
 	case <-ctx.Done():
 		s.mu.Lock()
-		if e.status == statusRunning {
-			e.closeLocked(statusAborted, "", "States.Aborted", "The caller of StartSyncExecution went away.")
-			e.cancel()
-		}
+		e.abortLocked("States.Aborted", "The caller of StartSyncExecution went away.")
 		s.mu.Unlock()
 		<-e.done
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	v := e.viewLocked()
-	delete(s.executions, arn)
-	return v, nil
+	return e.viewLocked(), nil
 }

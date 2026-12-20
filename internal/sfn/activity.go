@@ -128,7 +128,9 @@ func (s *Service) getActivityTask(ctx context.Context, arn, worker string) (toke
 			return "", "", errActivityNotFound(arn)
 		}
 		if t := a.nextLocked(); t != nil {
-			t.tk.lastBeat = s.clock.Now()
+			// The task's timeout and heartbeat clocks start here, with
+			// ActivityStarted, not when the task was scheduled.
+			s.startTaskLocked(t.tk, s.clock.Now())
 			if t.exec.status == statusRunning {
 				details := map[string]any{"workerName": worker}
 				t.exec.addLocked("ActivityStarted", "activityStartedEventDetails", details)
@@ -162,7 +164,8 @@ func (a *activity) nextLocked() *activityTask {
 
 // runActivity schedules the Task's input for a worker of the activity and
 // waits for the worker's result.
-func (e *thread) runActivity(st *state, params any, timeout, heartbeat time.Duration) (any, error) {
+func (e *thread) runActivity(st *state, params any, clocks taskClocks) (any, error) {
+	timeout, heartbeat := clocks.timeout, clocks.heartbeat
 	input := encodeJSON(params)
 	scheduled := map[string]any{"resource": st.baseResource, "input": input,
 		"inputDetails": map[string]any{"truncated": false}}
@@ -191,7 +194,7 @@ func (e *thread) runActivity(st *state, params any, timeout, heartbeat time.Dura
 		e.add("ActivityScheduleFailed", "activityScheduleFailedEventDetails", map[string]any{"error": ie.Name, "cause": ie.Cause})
 		return nil, ie
 	}
-	res, err := e.awaitToken(tk, timeout, heartbeat, func(ie *IntegrationError) error {
+	res, err := e.awaitToken(tk, clocks, func(ie *IntegrationError) error {
 		if ie.Name == errTimeout {
 			e.add("ActivityTimedOut", "activityTimedOutEventDetails", map[string]any{"error": ie.Name, "cause": ie.Cause})
 		} else {

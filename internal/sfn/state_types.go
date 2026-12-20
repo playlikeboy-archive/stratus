@@ -2,6 +2,7 @@ package sfn
 
 import (
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -14,7 +15,7 @@ func optionalRef(m map[string]any, key string) (*ref, error) {
 	if !ok {
 		return nil, fmt.Errorf("%s must be a path string", key)
 	}
-	r, err := parseRef(s)
+	r, err := parseReferenceRef(s)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", key, err)
 	}
@@ -138,6 +139,7 @@ func (s *state) parseTask(m map[string]any) error {
 	if s.baseResource, s.waitToken, err = splitResource(resource); err != nil {
 		return err
 	}
+	s.jobRun = strings.HasSuffix(resource, ".sync") || strings.HasSuffix(resource, ".sync:2")
 	if s.waitToken && isActivityResource(s.baseResource) {
 		return fmt.Errorf("an activity cannot be called with the .waitForTaskToken pattern")
 	}
@@ -164,8 +166,8 @@ func (s *state) parseTaskTimers(m map[string]any) error {
 	if (s.timeout != nil && s.timeoutPath != nil) || (s.heartbeat != nil && s.hbPath != nil) {
 		return fmt.Errorf("TimeoutSeconds and HeartbeatSeconds are mutually exclusive with their Path forms")
 	}
-	if (s.heartbeat != nil || s.hbPath != nil) && !s.waitToken && !isActivityResource(s.baseResource) {
-		return fmt.Errorf("HeartbeatSeconds is supported only with the .waitForTaskToken pattern and activities")
+	if s.timeout != nil && s.heartbeat != nil && *s.heartbeat >= *s.timeout {
+		return fmt.Errorf("HeartbeatSeconds must be smaller than TimeoutSeconds")
 	}
 	return nil
 }

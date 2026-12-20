@@ -168,7 +168,7 @@ func TestExecutionHistory(t *testing.T) {
 	}
 	want := []string{
 		"ExecutionStarted", "WaitStateEntered", "WaitStateExited", "TaskStateEntered", "TaskScheduled",
-		"TaskSucceeded", "TaskStateExited", "ExecutionSucceeded",
+		"TaskStarted", "TaskSucceeded", "TaskStateExited", "ExecutionSucceeded",
 	}
 	if strings.Join(types, ",") != strings.Join(want, ",") {
 		t.Errorf("events = %v\nwant     %v", types, want)

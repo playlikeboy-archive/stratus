@@ -32,7 +32,9 @@ type execution struct {
 	cause   string
 	history []event
 	at      position // the state a running execution is in
-	express bool     // a synchronous Express execution: never listed or kept
+	// express marks an execution of an EXPRESS machine: it is not listed,
+	// described or kept in a snapshot, and is forgotten when it ends.
+	express bool
 	// versionARN and aliasARN are the version and alias it started from,
 	// empty when it started from the machine itself.
 	versionARN, aliasARN string
@@ -48,48 +50,71 @@ type position struct {
 
 // StartExecution starts an execution of the machine with the given ARN and
 // returns its ARN. An empty name gets a generated one; an empty input is {}.
-// Reusing the name of a running execution with the same input returns that
-// execution; any other reuse is ExecutionAlreadyExists.
+//
+// For a STANDARD machine the call is idempotent: reusing the name of a
+// running execution with the same input returns that execution, and any
+// other reuse is ExecutionAlreadyExists. For an EXPRESS machine it is not:
+// every call starts an execution, whose name may be one used before, and
+// whose ARN, "...:express:<machine>:<name>:<id>", is its own. Such an
+// execution runs like any other, but Step Functions keeps no record of it:
+// it cannot be described, listed or stopped, and has no history to read.
 func (s *Service) StartExecution(machineARN, name, input string) (string, error) {
+	e, err := s.startExecution(machineARN, name, input)
+	if err != nil {
+		return "", err
+	}
+	return e.arn, nil
+}
+
+func (s *Service) startExecution(machineARN, name, input string) (*execution, error) {
 	if input == "" {
 		input = "{}"
 	}
 	parsed, err := decodeJSON(input)
 	if err != nil {
-		return "", errInvalidInput(err.Error())
+		return nil, errInvalidInput(err.Error())
 	}
 	if _, err := s.parseTarget(machineARN); err != nil {
-		return "", err
+		return nil, err
 	}
 	if name != "" {
 		if err := validateMachineName(name); err != nil {
-			return "", err
+			return nil, err
 		}
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	st, err := s.resolveStartLocked(machineARN)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	m, machineName := st.m, st.m.name
 	if err := s.checkIntegrationsLocked(m); err != nil {
-		return "", err
+		return nil, err
 	}
 	if name == "" {
 		name = newName()
 	}
 	arn := s.executionARN(machineName, name)
-	if old, exists := s.executions[arn]; exists {
+	if m.typ == typeExpress {
+		arn = s.expressARN(machineName, name)
+	} else if old, exists := s.executions[arn]; exists {
 		if old.status == statusRunning && sameJSON(old.rawInput, input) {
-			return arn, nil
+			return old, nil
 		}
-		return "", errExecutionExists(name)
+		return nil, errExecutionExists(name)
 	}
 	e := s.newExecutionLocked(m, arn, name, input, parsed)
+	e.express = m.typ == typeExpress
 	e.setStartedFromLocked(st)
 	go e.run()
-	return arn, nil
+	return e, nil
+}
+
+// expressARN is the ARN of a new execution of an EXPRESS machine: its last
+// part makes it unique, so that the name can be used again.
+func (s *Service) expressARN(machineName, name string) string {
+	return s.identity.ARN("states", "express:"+machineName+":"+name+":"+newName())
 }
 
 func newName() string { return awsapi.NewID() }
@@ -139,6 +164,9 @@ func (e *execution) closeLocked(status, output, errName, cause string) {
 			tk.timedOut = true
 		}
 	}
+	if e.express {
+		delete(e.s.executions, e.arn)
+	}
 	e.observeLocked()
 }
 
@@ -161,15 +189,27 @@ func (s *Service) stopExecution(arn, errName, cause string) (time.Time, error) {
 	if err != nil {
 		return time.Time{}, err
 	}
+	e.abortLocked(errName, cause)
+	return e.stopped, nil
+}
+
+// abortLocked stops the execution if it is running.
+func (e *execution) abortLocked(errName, cause string) {
 	if e.status == statusRunning {
 		e.closeLocked(statusAborted, "", errName, cause)
 		e.cancel()
 	}
-	return e.stopped, nil
 }
 
+// lookupExecutionLocked finds an execution DescribeExecution,
+// GetExecutionHistory and StopExecution can name: one of a STANDARD machine.
+// Those operations do not support EXPRESS machines, whose execution ARNs
+// are not valid for them.
 func (s *Service) lookupExecutionLocked(arn string) (*execution, error) {
 	prefix := s.identity.ARN("states", "execution:")
+	if strings.HasPrefix(arn, s.identity.ARN("states", "express:")) {
+		return nil, apiError("InvalidArn", "Invalid Arn: 'Resource type not valid in this context: express'")
+	}
 	if !strings.HasPrefix(arn, prefix) {
 		return nil, errInvalidArn(arn)
 	}

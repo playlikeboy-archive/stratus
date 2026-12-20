@@ -603,8 +603,12 @@ func (s *Service) executionFilterLocked(arn string) (string, func(*execution) bo
 	if err != nil {
 		return "", nil, err
 	}
-	if _, ok := s.machines[t.name]; !ok {
+	m, ok := s.machines[t.name]
+	if !ok {
 		return "", nil, errMachineNotFound(arn)
+	}
+	if m.typ == typeExpress {
+		return "", nil, errTypeNotSupported("This operation is not supported by this type of state machine")
 	}
 	switch {
 	case t.version != 0:

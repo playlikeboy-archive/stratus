@@ -83,9 +83,23 @@ func wireLambda(a *account) {
 		return err
 	})
 	machines.RegisterIntegration(lambdaInvokeResource, lambdaInvoke(a))
-	functions.OnFunctionARN(func(arn string) {
-		machines.RegisterIntegration(arn, lambdaTask(functions, arn))
+	// A Task may name a function that does not exist yet: Step Functions
+	// checks the definition, not the function, which is looked up when the
+	// state runs and is then Lambda.ResourceNotFoundException if missing.
+	machines.RegisterIntegrationResolver("lambda-function", func(resource string) (sfn.Integration, bool) {
+		if !isFunctionARN(resource) {
+			return nil, false
+		}
+		return lambdaTask(functions, resource), true
 	})
+}
+
+// isFunctionARN tells whether a Task resource has the form of a Lambda
+// function's ARN, with or without a version or an alias.
+func isFunctionARN(resource string) bool {
+	parts := strings.Split(resource, ":")
+	return (len(parts) == 7 || len(parts) == 8) && parts[0] == "arn" && parts[2] == "lambda" &&
+		parts[3] != "" && parts[4] != "" && parts[5] == "function" && parts[6] != "" && parts[len(parts)-1] != ""
 }
 
 // lambdaInvoke is the arn:aws:states:::lambda:invoke integration: its
