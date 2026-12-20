@@ -55,6 +55,12 @@ func errBucketExists() *awsapi.Error {
 		"Your previous request to create the named bucket succeeded and you already own it.")
 }
 
+// errBucketTaken is the error for a name another account's bucket has.
+func errBucketTaken() *awsapi.Error {
+	return s3Error(http.StatusConflict, "BucketAlreadyExists",
+		"The requested bucket name is not available. The bucket namespace is shared by all users of the system. Please select a different name and try again.")
+}
+
 func errBucketNotEmpty() *awsapi.Error {
 	return s3Error(http.StatusConflict, "BucketNotEmpty", "The bucket you tried to delete is not empty")
 }

@@ -107,7 +107,7 @@ func (s *Service) listBuckets(w http.ResponseWriter, q url.Values) error {
 	s.mu.RLock()
 	out := listAllMyBucketsResult{XMLName: xmlName("ListAllMyBucketsResult"), Owner: s.owner(), Prefix: prefix}
 	for _, b := range s.buckets {
-		if strings.HasPrefix(b.name, prefix) {
+		if b.owner == s.identity.Account && strings.HasPrefix(b.name, prefix) {
 			out.Buckets = append(out.Buckets, bucketEntry{Name: b.name, CreationDate: xmlTime(b.createdAt), BucketRegion: b.region})
 		}
 	}

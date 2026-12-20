@@ -205,7 +205,7 @@ func (s *Service) eventRecord(b *bucket, o *object, eventName, configID string, 
 			"configurationId": configID,
 			"bucket": map[string]any{
 				"name":          b.name,
-				"ownerIdentity": map[string]string{"principalId": s.identity.Account},
+				"ownerIdentity": map[string]string{"principalId": b.owner},
 				"arn":           s.bucketARN(b.name),
 			},
 			"object": obj,

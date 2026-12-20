@@ -21,10 +21,25 @@ var validBucketName = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$`)
 // Service holds every bucket of one emulator. One RWMutex guards the state;
 // it is only held while pointers are moved, never while a body is read or
 // written: object bytes are immutable once stored.
+//
+// Bucket names are one namespace for every account, as in S3: the accounts
+// of an emulator share the buckets, each through a Service of its own made
+// by ForAccount. A bucket belongs to the account that created it; only
+// ListBuckets and the summaries are narrowed to the caller's buckets.
 type Service struct {
+	// identity is the account this Service acts for: the owner of the
+	// buckets it creates and the one whose buckets it lists.
 	identity awsapi.Identity
-	clock    clock.Clock
-	blobs    *blobStore
+	*shared
+}
+
+// shared is the state every account's Service of one emulator works on.
+type shared struct {
+	clock clock.Clock
+	blobs *blobStore
+	// home is the account the emulator started with: its buckets are saved
+	// without an owner, as before there were accounts.
+	home string
 
 	mu       sync.RWMutex
 	buckets  map[string]*bucket
@@ -109,7 +124,37 @@ type ObjectOptions struct {
 // New returns an S3 service that keeps object bytes in files of dataDir, an
 // existing directory it owns; the metadata stays in memory.
 func New(identity awsapi.Identity, c clock.Clock, dataDir string) *Service {
-	return &Service{identity: identity, clock: c, blobs: newBlobStore(dataDir), buckets: map[string]*bucket{}}
+	return &Service{identity: identity, shared: &shared{clock: c, blobs: newBlobStore(dataDir),
+		home: identity.Account, buckets: map[string]*bucket{}}}
+}
+
+// ForAccount returns the S3 service of another account of the same
+// emulator: it works on the same buckets, creates its own as that account
+// and lists only those.
+func (s *Service) ForAccount(account string) *Service {
+	return &Service{identity: awsapi.Identity{Account: account, Region: s.identity.Region}, shared: s.shared}
+}
+
+// BucketOwner is the account that owns the bucket.
+func (s *Service) BucketOwner(name string) (string, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	b, ok := s.buckets[name]
+	if !ok {
+		return "", false
+	}
+	return b.owner, true
+}
+
+// ResetAccount drops the buckets this Service's account owns.
+func (s *Service) ResetAccount() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for name, b := range s.buckets {
+		if b.owner == s.identity.Account {
+			delete(s.buckets, name)
+		}
+	}
 }
 
 func (s *Service) Name() string { return "s3" }
@@ -117,7 +162,7 @@ func (s *Service) Name() string { return "s3" }
 // TargetPrefix is empty: S3 requests carry no X-Amz-Target header.
 func (s *Service) TargetPrefix() string { return "" }
 
-// Reset drops every bucket. The queue notifier stays: it is wiring, not state.
+// Reset drops every bucket, of every account. The queue notifier stays: it is wiring, not state.
 func (s *Service) Reset() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -150,10 +195,14 @@ func (s *Service) CreateBucket(name string, opts BucketOptions) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if _, ok := s.buckets[name]; ok {
+	if have, ok := s.buckets[name]; ok {
+		if have.owner != s.identity.Account {
+			return errBucketTaken()
+		}
 		return errBucketExists()
 	}
 	b := newBucket(name, s.identity.Region, s.clock.Now())
+	b.owner = s.identity.Account
 	if opts.Versioning {
 		b.versioning = versioningEnabled
 	}
