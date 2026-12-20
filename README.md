@@ -38,6 +38,12 @@ all other state in memory.
   policy do not allow is denied with the service's own `AccessDenied` error; `-enforce-iam=log`
   denies nothing and lists the missing permissions. See
   [Enforcing IAM policies](https://stratus-emulator.github.io/stratus/guides/iam-enforcement/).
+- **Throttling and failures, when you want them.** By default nothing is throttled and nothing
+  fails on its own. With `-enforce-capacity` DynamoDB and Kinesis refuse what exceeds a table's
+  provisioned throughput or a shard's limits, as AWS does; and a fault, added by a test, over
+  `/_stratus/faults` or in the manifest, makes the calls it matches fail with the service's own
+  throttling or server error, or answer late. See
+  [Simulating throttling and failures](https://stratus-emulator.github.io/stratus/guides/throttling-and-failures/).
 - **Resources are declared, not scripted.** A YAML manifest lists what exists at start. The
   emulator is ready only once all of it exists, and a key it does not understand stops the start.
 - **Built for tests.** `POST /_stratus/reset` returns to the manifest's state between suites, and
@@ -275,6 +281,7 @@ saves at once; `POST /_stratus/reset` empties every resource, and the next save 
 | `POST /_stratus/save` | save the state to `-state-dir` now; does nothing without one |
 | `POST /_stratus/fire-schedules` | fire every enabled EventBridge scheduled rule and EventBridge Scheduler schedule now, or only the rule `?rule=<name>`; answers `{"fired": n}` |
 | `GET /_stratus/iam/denials` | the requests `-enforce-iam` denied, or with `-enforce-iam=log` would have denied; `DELETE` empties the list |
+| `GET /_stratus/faults` | the faults that make API calls fail or answer late; `POST` adds one, `DELETE` removes them all, `DELETE /_stratus/faults/<id>` one |
 | `GET /_localstack/health` | the same answer in LocalStack's shape, for existing health checks |
 | `GET /_stratus/ui` | the web panel, below |
 

@@ -36,6 +36,7 @@ accounts:                         # the resources of further accounts
   "111111111111": {...}
 accessKeys:                       # access keys that act in an account
   AKIAEXAMPLE: "111111111111"
+faults: [...]                     # API calls that fail or answer late
 ```
 
 Every section is optional. The sections above `accounts` are the default account's. Resources may be listed in any order: a queue may name a dead-letter
@@ -554,7 +555,7 @@ accounts:
 - Bucket names are shared by all accounts: a bucket declared in two accounts is an error.
 - The default account, `000000000000` or the one `-account` names, is not declared under
   `accounts`: its resources are the top-level sections. stratus refuses to start otherwise.
-- `accounts` and `accessKeys` cannot be nested inside an account.
+- `accounts`, `accessKeys` and `faults` cannot be nested inside an account.
 - An account's `persistence`, unset, follows the manifest's top-level `persistence`.
 
 An account the manifest does not declare still exists from its first use, empty.
@@ -573,6 +574,53 @@ accessKeys:
 A request signed with `AKIATEAMBLUE` acts in account `222222222222`. A key of 12 digits needs no
 entry, and may not have one: it is its own account. A key IAM or STS of the emulator issued acts
 in the account of its user or role, whatever this section says.
+
+## `faults`
+
+*Newer than 0.4.0.*
+
+The [faults](../guides/throttling-and-failures.md#fault-injection) the emulator starts with: each
+makes the API calls it matches fail, answer late, or both. `POST /_stratus/reset` brings them
+back, with their counts; faults added over `/_stratus/faults` are gone after it.
+
+```yaml
+faults:
+  - service: dynamodb             # required; "*" is every service
+    operation: PutItem            # default: every operation
+    resource: orders              # an ARN, a pattern of it with *, or a name; default: every call
+    account: "111111111111"       # default: every account
+    kind: throttling              # throttling, internal-error, service-unavailable or error
+    count: 5                      # default: until it is removed
+    probability: 0.2              # default: always
+  - service: s3
+    operation: GetObject
+    delay: 300ms                  # only slow: no kind and no code
+  - service: kinesis
+    code: KMSThrottlingException  # an error of its own, kind "error"
+    status: 400                   # default: 400
+    message: Rate exceeded        # default: a message of stratus
+```
+
+| Key | Meaning |
+|---|---|
+| `service` | `sqs`, `sns`, `s3`, `dynamodb`, `dynamodbstreams`, `kinesis`, `lambda`, `states`, `events`, `scheduler`, `secretsmanager`, `ssm`, `iam`, `sts`; the manifest's own section names `stepFunctions`, `eventBridge` and `secretsManager` are understood too. `*` is every service |
+| `operation` | the API operation: `PutItem`, `SendMessage`, `GetObject`, `Invoke` |
+| `resource` | a resource the call names: its ARN, a pattern of it with `*`, or its name |
+| `account` | the account the call acts in, 12 digits, quoted |
+| `kind` | `throttling`, `internal-error` or `service-unavailable`: the service's own error for it, listed in the [guide](../guides/throttling-and-failures.md#what-a-fault-does). `error`: the error `code` names |
+| `code`, `status`, `message` | the error's code, HTTP status (400 to 599) and message, in place of the kind's |
+| `count` | how many calls the fault applies to, after which it is gone |
+| `probability` | the chance, above 0 and up to 1, that the fault applies to a call it matches |
+| `delay` | how long the call waits before its answer, as a duration: `250ms`, `2s` |
+
+The start fails on a fault without a `service` or with one stratus does not serve, on one with
+neither a `kind`, a `code` nor a `delay`, and on a value out of its range. An operation or a
+resource that does not exist is not an error: the fault matches nothing.
+
+`faults` is a top-level section, for all accounts: it cannot be nested under `accounts`, where
+`account` in a fault says the same. Faults are not kept across restarts by `-state-dir`; the
+manifest declares them again. Whether capacity is enforced is not in the manifest: it is the
+`-enforce-capacity` flag.
 
 ## Applied over saved data
 

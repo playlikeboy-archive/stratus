@@ -53,6 +53,9 @@ sqs:
 | `WithIAMEnforcement()` | [enforces IAM policies](iam-enforcement.md) (`-enforce-iam`) |
 | `WithIAMLog()` | evaluates IAM policies and denies nothing (`-enforce-iam=log`) |
 | `ctr.IAMDenials(ctx)` | the requests IAM enforcement denied or would have denied |
+| `WithCapacityEnforcement()` | [throttles](throttling-and-failures.md#capacity-enforcement) what exceeds a DynamoDB table's provisioned throughput or a Kinesis shard's limits (`-enforce-capacity`) |
+| `ctr.InjectFault(ctx, f)` | makes the calls the [fault](throttling-and-failures.md#fault-injection) `f` matches fail, with throttling or any other error, or answer late; returns it with its `ID` |
+| `ctr.Faults(ctx)`, `ctr.RemoveFault(ctx, id)`, `ctr.ClearFaults(ctx)` | the faults there are; removes one; removes all |
 | `ctr.Accounts(ctx)` | the [accounts](accounts.md) the emulator holds, the default one first |
 | `ctr.BaseEndpoint(ctx)` | the endpoint for an AWS SDK (`BaseEndpoint`) or the AWS CLI (`--endpoint-url`) |
 | `ctr.Reset(ctx)` | drops all data and recreates the manifest's resources, without a restart |
@@ -66,6 +69,10 @@ key is the account id, 12 digits.
     `WithIAMEnforcement()` or `WithIAMLog()` it does not start; `Accounts` finds no account and
     `IAMDenials` fails. A module version that has these options starts an image that has them
     too, as long as you pass `DefaultImage`.
+
+    The same holds for `WithCapacityEnforcement()`, whose `-enforce-capacity` flag the 0.4.0
+    image does not know, and for `InjectFault` and the other fault methods, which fail against
+    it.
 
 Every Testcontainers option works as well, such as `testcontainers.WithEnv`,
 `testcontainers.WithCmdArgs` or a network.

@@ -55,6 +55,9 @@ Any credentials work: stratus does not check signatures.
 | `WithIAMEnforcement()` | enforce IAM policies (`-enforce-iam`): a request its caller's policies do not allow is denied |
 | `WithIAMLog()` | evaluate IAM policies and deny nothing (`-enforce-iam=log`) |
 | `ctr.IAMDenials(ctx)` | the requests IAM enforcement denied or would have denied |
+| `WithCapacityEnforcement()` | throttle what exceeds a DynamoDB table's provisioned throughput or a Kinesis shard's limits (`-enforce-capacity`), with `ProvisionedThroughputExceededException` and unprocessed batch items, as AWS does |
+| `ctr.InjectFault(ctx, f)` | make the API calls the fault `f` matches fail, with the service's own throttling, internal or unavailable error or any error code, or answer late; returns it with its `ID` |
+| `ctr.Faults(ctx)`, `ctr.RemoveFault(ctx, id)`, `ctr.ClearFaults(ctx)` | the faults there are; remove one; remove all |
 | `ctr.Accounts(ctx)` | the accounts the emulator holds, the default one first |
 | `ctr.BaseEndpoint(ctx)` | the endpoint for an AWS SDK (`BaseEndpoint`) or the AWS CLI (`--endpoint-url`) |
 | `ctr.Reset(ctx)` | drop all data and recreate the manifest's resources, for the next test, without a restart |
@@ -65,6 +68,20 @@ digits, works in that account, and the manifest declares resources per account u
 Accounts and IAM enforcement need stratus newer than 0.4.0: that image does not know
 `-enforce-iam`, so `WithIAMEnforcement()` and `WithIAMLog()` stop it from starting. A module version
 that has these options starts an image that has them too, as long as you pass `DefaultImage`.
+
+Capacity enforcement and fault injection need stratus newer than 0.4.0 as well. A fault tests the
+code that handles what a test cannot provoke:
+
+```go
+// The next two PutItem calls fail with ProvisionedThroughputExceededException;
+// the SDK's third attempt succeeds.
+fault, err := ctr.InjectFault(ctx, stratus.Fault{
+    Service: "dynamodb", Operation: "PutItem", Resource: "locks",
+    Kind: stratus.FaultThrottling, Count: 2,
+})
+```
+
+See [Simulating throttling and failures](https://stratus-emulator.github.io/stratus/guides/throttling-and-failures/).
 
 Every Testcontainers option works as well, such as `testcontainers.WithEnv` or a network.
 The manifest format is in the [stratus README](https://github.com/stratus-emulator/stratus#manifest).

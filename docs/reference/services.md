@@ -13,6 +13,11 @@ A request acts in the [account](../guides/accounts.md) its access key names: eve
 exists once per account, except that S3's bucket names are shared and STS serves every account.
 A queue URL or an ARN of another account of the emulator reaches that account's resource.
 
+Nothing is throttled and no call fails on its own, unless stratus runs with `-enforce-capacity`,
+which makes DynamoDB and Kinesis refuse what exceeds a table's or a shard's capacity, or a fault
+is injected, which makes the calls of any service fail with the error it names.
+[Simulating throttling and failures](../guides/throttling-and-failures.md) has both.
+
 An operation that is not listed answers with an error that names it, such as `NotImplemented` for
 `SelectObjectContent`. Some optional request settings are accepted and have no effect:
 server-side encryption and a DynamoDB table class.
@@ -123,8 +128,19 @@ without `-state-dir`) is refused with `InvalidArgumentException`, as Kinesis doe
   (`ShardLimit` is the emulator's 100000 open shards; `OnDemandStreamCountLimit` is Kinesis's
   default of 50, not enforced).
 
-**Not emulated:** throughput limits and throttling, CloudWatch metrics, KMS (encryption is a
-setting only), the 10-per-day limit of `UpdateShardCount`, warm throughput, maximum record size
+- **Throughput limits, with `-enforce-capacity`** (newer than 0.4.0). By default nothing is
+  throttled. With the flag, each shard of a stream in the `PROVISIONED` mode takes 1,000 records
+  and 1 MiB a second, and gives 2 MiB a second over at most 5 `GetRecords` calls a second, and 5
+  `GetShardIterator` calls a second. `PutRecord`, `GetRecords` and `GetShardIterator` beyond that
+  fail with `ProvisionedThroughputExceededException`; `PutRecords` answers 200 with `ErrorCode`
+  and `ErrorMessage` on the records that did not fit, and counts them in `FailedRecordCount`.
+  Streams in the `ON_DEMAND` mode, `SubscribeToShard` and the reads stratus makes itself are
+  never throttled. See
+  [Simulating throttling and failures](../guides/throttling-and-failures.md#kinesis).
+
+**Not emulated:** throttling of on-demand streams and of the control operations (their
+`LimitExceededException` can be [injected](../guides/throttling-and-failures.md#fault-injection)),
+CloudWatch metrics, KMS (encryption is a setting only), the 10-per-day limit of `UpdateShardCount`, warm throughput, maximum record size
 settings, account settings, and the newer channel and queue operations of the API.
 
 **Differences from Kinesis:**
@@ -312,6 +328,17 @@ enabling and disabling the stream and deletion protection, which `DeleteTable` h
 
 **Not emulated:** backups and point-in-time recovery, global tables (`ReplicaUpdates` is refused),
 Kinesis streaming destinations, imports and exports, resource policies.
+
+**Provisioned throughput, with `-enforce-capacity`** (newer than 0.4.0). By default a table's
+`ProvisionedThroughput` is stored and reported, and nothing is throttled. With the flag, a table
+in the `PROVISIONED` mode and each of its global secondary indexes take their read and write
+capacity units a second, with up to 300 seconds of unused capacity kept for bursts. Beyond that
+an item operation, a `Query` or a `Scan` fails with `ProvisionedThroughputExceededException` and
+its `ThrottlingReasons`; `BatchWriteItem` and `BatchGetItem` return what did not fit in
+`UnprocessedItems` and `UnprocessedKeys`, and fail only when nothing did; a transaction is
+cancelled with `ProvisionedThroughputExceeded` reasons. `PAY_PER_REQUEST` tables are never
+throttled, and partitions are not modelled. See
+[Simulating throttling and failures](../guides/throttling-and-failures.md#dynamodb).
 
 TTL deletes expired items every `-ttl-interval`, or on `POST /_stratus/expire-ttl`. Like DynamoDB,
 it ignores a TTL attribute that is not a number, and one more than five years in the past.
@@ -976,7 +1003,9 @@ to, are accepted, stored and returned, and never invoked.
   `DELETING` state. Tags exist on groups only, as in EventBridge Scheduler.
 - `ClientToken` is accepted and not used for idempotency; a second `CreateSchedule` with the same
   name is a `ConflictException`.
-- Quotas and `ServiceQuotaExceededException`, `ThrottlingException` are not emulated.
+- Quotas and `ServiceQuotaExceededException` are not emulated. Nothing is throttled on its own;
+  a [fault](../guides/throttling-and-failures.md#fault-injection) answers `ThrottlingException`
+  (HTTP 429) where a test needs it.
 
 ## Lambda
 

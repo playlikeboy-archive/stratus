@@ -84,6 +84,7 @@ nav:
       - Lambda functions: guides/lambda.md
       - Several accounts: guides/accounts.md
       - Enforcing IAM policies: guides/iam-enforcement.md
+      - Simulating throttling and failures: guides/throttling-and-failures.md
   - Reference:
       - reference/index.md
       - Manifest: reference/manifest.md
