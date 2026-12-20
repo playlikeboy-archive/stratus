@@ -87,7 +87,9 @@ type FlexibleTimeWindow struct {
 type Service struct {
 	identity awsapi.Identity
 	clock    clock.Clock
-	bus      *events.Service
+	// authz is set when IAM enforcement is on; nil checks nothing.
+	authz awsapi.Authorizer
+	bus   *events.Service
 
 	mu     sync.Mutex
 	groups map[string]*group

@@ -76,6 +76,8 @@ type TargetFunc func(ctx context.Context, d Delivery) error
 type Service struct {
 	identity awsapi.Identity
 	clock    clock.Clock
+	// authz is set when IAM enforcement is on; nil checks nothing.
+	authz awsapi.Authorizer
 
 	mu      sync.Mutex
 	buses   map[string]*bus

@@ -101,9 +101,11 @@ type Config struct {
 type Service struct {
 	identity awsapi.Identity
 	clock    clock.Clock
-	dir      string
-	cfg      Config
-	client   *http.Client
+	// authz is set when IAM enforcement is on; nil checks nothing.
+	authz  awsapi.Authorizer
+	dir    string
+	cfg    Config
+	client *http.Client
 
 	mu        sync.Mutex
 	functions map[string]*function // by name

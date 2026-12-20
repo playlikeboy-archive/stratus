@@ -112,6 +112,11 @@ func (s *Service) runQuery(w http.ResponseWriter, r *http.Request) (string, map[
 	if err != nil {
 		return action, nil, errInvalidParameter("The request parameters are malformed.")
 	}
+	if s.authz != nil {
+		if err := s.authorize(r, action, body, true); err != nil {
+			return action, nil, err
+		}
+	}
 	result, err := handle(s, r, body)
 	if err != nil {
 		return action, nil, err

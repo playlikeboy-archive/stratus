@@ -109,6 +109,11 @@ func (s *Service) serve(w http.ResponseWriter, r *http.Request) (any, error) {
 	if err != nil {
 		return nil, errInvalidParameter("The request body could not be read or is too large.")
 	}
+	if s.authz != nil {
+		if err := s.authorize(r, name, body, false); err != nil {
+			return nil, err
+		}
+	}
 	return handle(s, r, body)
 }
 

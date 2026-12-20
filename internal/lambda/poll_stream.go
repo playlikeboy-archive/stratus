@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/stratus-emulator/stratus/internal/awsapi"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -179,6 +180,9 @@ func (s *Service) kinesisCall(op string, in, out any) error {
 	}
 	req.Header.Set("X-Amz-Target", "Kinesis_20131202."+op)
 	req.Header.Set("Content-Type", "application/x-amz-json-1.1")
+	// The poller is the emulator's own caller: IAM enforcement lets it be.
+	req = req.WithContext(awsapi.WithCaller(req.Context(), awsapi.Caller{
+		Account: s.identity.Account, PrincipalARN: "arn:aws:iam::" + s.identity.Account + ":root", Internal: true}))
 	rec := httptest.NewRecorder()
 	s.cfg.Kinesis.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {

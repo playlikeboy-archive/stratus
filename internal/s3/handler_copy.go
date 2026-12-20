@@ -206,7 +206,14 @@ func (s *Service) deleteObjects(w http.ResponseWriter, r *http.Request, bucketNa
 	out := deleteResultXML{XMLName: xmlName("DeleteResult")}
 	src := sourceOf(w, r)
 	for _, o := range req.Objects {
-		res, err := s.deleteObject(bucketName, o.Key, o.VersionID, src)
+		var res deleteResult
+		err := error(nil)
+		if s.authz != nil {
+			err = s.authorizeDelete(r, bucketName, o.Key, o.VersionID)
+		}
+		if err == nil {
+			res, err = s.deleteObject(bucketName, o.Key, o.VersionID, src)
+		}
 		if err != nil {
 			if errorCode(err) == "NoSuchBucket" {
 				return err

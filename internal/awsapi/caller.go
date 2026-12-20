@@ -25,6 +25,10 @@ type Caller struct {
 	// Issued reports whether IAM or STS of this emulator issued the key:
 	// only then does PrincipalARN name more than the account.
 	Issued bool
+	// Internal marks a request the emulator makes itself: the web panel's,
+	// or a call one service makes on another's behalf. IAM enforcement
+	// never applies to it.
+	Internal bool
 }
 
 type callerKey struct{}

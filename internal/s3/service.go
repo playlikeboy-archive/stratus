@@ -40,6 +40,8 @@ type shared struct {
 	// home is the account the emulator started with: its buckets are saved
 	// without an owner, as before there were accounts.
 	home string
+	// authz is set when IAM enforcement is on; nil checks nothing.
+	authz awsapi.Authorizer
 
 	mu       sync.RWMutex
 	buckets  map[string]*bucket

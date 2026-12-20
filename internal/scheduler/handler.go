@@ -51,64 +51,61 @@ func (s *Service) serve(w http.ResponseWriter, r *http.Request) (any, error) {
 		return nil, errValidation("The request body could not be read or is too large.")
 	}
 	q := r.URL.Query()
-	switch {
-	case collection == "schedules" && name == "" && r.Method == http.MethodGet:
+	op := operationOf(collection, name, r.Method)
+	if op != "" && s.authz != nil {
+		if err := s.authorize(r, op, name, body); err != nil {
+			return nil, err
+		}
+	}
+	switch op {
+	case "ListSchedules":
 		return s.listSchedulesOp(q)
-	case collection == "schedules" && name != "":
-		switch r.Method {
-		case http.MethodPost:
-			return s.putScheduleOp(name, body, true)
-		case http.MethodPut:
-			return s.putScheduleOp(name, body, false)
-		case http.MethodGet:
-			return s.getScheduleOp(name, q.Get("groupName"))
-		case http.MethodDelete:
-			return struct{}{}, s.DeleteSchedule(name, q.Get("groupName"))
-		}
-	case collection == "schedule-groups" && name == "" && r.Method == http.MethodGet:
+	case "CreateSchedule":
+		return s.putScheduleOp(name, body, true)
+	case "UpdateSchedule":
+		return s.putScheduleOp(name, body, false)
+	case "GetSchedule":
+		return s.getScheduleOp(name, q.Get("groupName"))
+	case "DeleteSchedule":
+		return struct{}{}, s.DeleteSchedule(name, q.Get("groupName"))
+	case "ListScheduleGroups":
 		return s.listGroupsOp(q)
-	case collection == "schedule-groups" && name != "":
-		switch r.Method {
-		case http.MethodPost:
-			var in struct{ Tags []tag }
-			if err := decode(body, &in); err != nil {
-				return nil, err
-			}
-			arn, err := s.CreateScheduleGroup(name, tagMap(in.Tags))
-			if err != nil {
-				return nil, err
-			}
-			return map[string]string{"ScheduleGroupArn": arn}, nil
-		case http.MethodGet:
-			g, err := s.GetScheduleGroup(name)
-			if err != nil {
-				return nil, err
-			}
-			return groupWire(g), nil
-		case http.MethodDelete:
-			return struct{}{}, s.DeleteScheduleGroup(name)
+	case "CreateScheduleGroup":
+		var in struct{ Tags []tag }
+		if err := decode(body, &in); err != nil {
+			return nil, err
 		}
-	case collection == "tags" && name != "":
-		switch r.Method {
-		case http.MethodPost:
-			var in struct{ Tags []tag }
-			if err := decode(body, &in); err != nil {
-				return nil, err
-			}
-			return struct{}{}, s.TagResource(name, tagMap(in.Tags))
-		case http.MethodDelete:
-			return struct{}{}, s.UntagResource(name, q["TagKeys"])
-		case http.MethodGet:
-			tags, err := s.Tags(name)
-			if err != nil {
-				return nil, err
-			}
-			out := []tag{}
-			for k, v := range tags {
-				out = append(out, tag{k, v})
-			}
-			return map[string][]tag{"Tags": out}, nil
+		arn, err := s.CreateScheduleGroup(name, tagMap(in.Tags))
+		if err != nil {
+			return nil, err
 		}
+		return map[string]string{"ScheduleGroupArn": arn}, nil
+	case "GetScheduleGroup":
+		g, err := s.GetScheduleGroup(name)
+		if err != nil {
+			return nil, err
+		}
+		return groupWire(g), nil
+	case "DeleteScheduleGroup":
+		return struct{}{}, s.DeleteScheduleGroup(name)
+	case "TagResource":
+		var in struct{ Tags []tag }
+		if err := decode(body, &in); err != nil {
+			return nil, err
+		}
+		return struct{}{}, s.TagResource(name, tagMap(in.Tags))
+	case "UntagResource":
+		return struct{}{}, s.UntagResource(name, q["TagKeys"])
+	case "ListTagsForResource":
+		tags, err := s.Tags(name)
+		if err != nil {
+			return nil, err
+		}
+		out := []tag{}
+		for k, v := range tags {
+			out = append(out, tag{k, v})
+		}
+		return map[string][]tag{"Tags": out}, nil
 	}
 	return nil, &awsapi.Error{Status: http.StatusNotFound, Code: "UnknownOperationException",
 		Message: "stratus does not emulate the EventBridge Scheduler operation " + r.Method + " " + r.URL.Path + "."}

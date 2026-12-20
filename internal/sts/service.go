@@ -1,7 +1,8 @@
 // Package sts emulates the AWS Security Token Service over the query
 // protocol. It hands out temporary credentials and remembers whose they are,
 // so that GetCallerIdentity answers for the role a client assumed. It never
-// checks a signature or evaluates a policy: any caller may assume any role.
+// checks a signature. Unless IAM enforcement is on (see authz.go) it never
+// evaluates a policy either: any caller may assume any role.
 package sts
 
 import (
@@ -32,6 +33,9 @@ type Service struct {
 	iamOf        func(account string) *iam.Service
 	accountOfKey func(accessKeyID string) string
 
+	// authz is set when IAM enforcement is on; nil checks nothing.
+	authz awsapi.Authorizer
+
 	mu       sync.Mutex
 	sessions map[string]*session // by access key id
 }
@@ -45,6 +49,16 @@ type session struct {
 	// kind is how the credentials were obtained: "role" for an assumed role,
 	// "session" for GetSessionToken, "federated" for GetFederationToken.
 	kind string
+	// source is the identity the session was made from: the role, with its
+	// path, of an assumed role; the user (or the account's root user) who
+	// asked for a session or federation token.
+	source string
+	// policy and policyARNs are the session policies passed when the
+	// session was made.
+	policy     string
+	policyARNs []string
+	// tags are the session tags (aws:PrincipalTag).
+	tags map[string]string
 }
 
 // New returns the STS of an emulator whose roles and users are those of
@@ -89,6 +103,22 @@ type Session struct {
 	ARN string
 	// Expired reports whether the credentials are past their expiration.
 	Expired bool
+	// Kind is how the credentials were obtained: "role" for an assumed
+	// role, "session" for GetSessionToken, "federated" for
+	// GetFederationToken.
+	Kind string
+	// UserID is the session's unique id: "AROA...:session-name" for a role.
+	UserID string
+	// SourceARN is the identity the session was made from: the role, with
+	// its path, of an assumed role; the user, or the account's root user,
+	// who asked for a session or federation token.
+	SourceARN string
+	// Policy and PolicyARNs are the session policies passed when the
+	// session was made: an inline document and managed policies.
+	Policy     string
+	PolicyARNs []string
+	// Tags are the session tags.
+	Tags map[string]string
 }
 
 // Session finds the temporary credentials with the access key id.
@@ -99,7 +129,9 @@ func (s *Service) Session(accessKeyID string) (Session, bool) {
 	if !ok {
 		return Session{}, false
 	}
-	return Session{Account: sess.account, ARN: sess.arn, Expired: !s.clock.Now().Before(sess.expires)}, true
+	return Session{Account: sess.account, ARN: sess.arn, Expired: !s.clock.Now().Before(sess.expires),
+		Kind: sess.kind, UserID: sess.userID, SourceARN: sess.source, Policy: sess.policy,
+		PolicyARNs: sess.policyARNs, Tags: sess.tags}, true
 }
 
 func (s *Service) Name() string         { return "sts" }
@@ -151,6 +183,12 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
+	if s.authz != nil {
+		if err := s.authorize(q); err != nil {
+			awsquery.WriteError(w, namespace, err)
+			return
+		}
+	}
 	out, err := op(s, q)
 	if err != nil {
 		awsquery.WriteError(w, namespace, err)
@@ -199,9 +237,11 @@ type credentials struct {
 }
 
 // issue creates temporary credentials for the identity arn, valid for d.
-func (s *Service) issue(account, userID, arn, kind string, d time.Duration) credentials {
+// with holds what the session was made from and with.
+func (s *Service) issue(account, userID, arn, kind string, d time.Duration, with session) credentials {
 	sess := &session{secret: iam.NewSecret(), token: newSessionToken(), expires: s.clock.Now().Add(d),
-		userID: userID, arn: arn, kind: kind, account: account}
+		userID: userID, arn: arn, kind: kind, account: account,
+		source: with.source, policy: with.policy, policyARNs: with.policyARNs, tags: with.tags}
 	id := iam.NewAccessKeyID("ASIA")
 	s.mu.Lock()
 	s.sessions[id] = sess

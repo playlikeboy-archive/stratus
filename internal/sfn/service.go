@@ -32,6 +32,8 @@ const (
 type Service struct {
 	identity awsapi.Identity
 	clock    clock.Clock
+	// authz is set when IAM enforcement is on; nil checks nothing.
+	authz awsapi.Authorizer
 
 	mu           sync.Mutex
 	machines     map[string]*machine
