@@ -9,7 +9,7 @@ import (
 // EventBridge documentation.
 func TestInputTransformer(t *testing.T) {
 	event := []byte(`{"version":"0","id":"7bf73129","detail-type":"EC2 Instance State-change Notification","source":"aws.ec2","account":"123456789012","time":"2015-11-11T21:29:54Z","region":"us-east-1","resources":["arn:aws:ec2:us-east-1:123456789012:instance/i-abcd1111"],"detail":{"instance-id":"i-0123456789","state":"RUNNING","count":3,"quote":"say \"hi\"","tags":{"a":"b"}}}`)
-	paths := map[string]string{"instance": "$.detail.instance-id", "state": "$.detail.state", "count": "$.detail.count", "quote": "$.detail.quote", "tags": "$.detail.tags", "missing": "$.detail.nope", "resource": "$.resources[0]"}
+	paths := map[string]string{"instance": "$.detail.instance-id", "state": "$.detail.state", "count": "$.detail.count", "quote": "$.detail.quote", "tags": "$.detail.tags", "missing": "$.detail.nope", "resource": "$.resources[0]", "resources": "$.resources", "detail": "$.detail"}
 	ctx := transformContext{
 		ruleARN: "arn:aws:events:us-east-1:123456789012:rule/r", ruleName: "r",
 		ingested: time.Date(2015, 11, 11, 21, 29, 55, 123e6, time.UTC), event: event,
@@ -24,7 +24,10 @@ func TestInputTransformer(t *testing.T) {
 		{`<instance> is in state <state>`, `i-0123456789 is in state RUNNING`},
 		{`{"n": <count>, "s": "<count>"}`, `{"n": 3, "s": "3"}`},
 		{`{"q": <quote>, "inside": "<quote>"}`, `{"q": "say \"hi\"", "inside": "say \"hi\""}`},
-		{`{"tags": <tags>, "text": "<tags>"}`, `{"tags": {"a":"b"}, "text": "{\"a\":\"b\"}"}`},
+		// An object or array inside a string loses its quotes.
+		{`{"tags": <tags>, "text": "<tags>"}`, `{"tags": {"a":"b"}, "text": "{a:b}"}`},
+		{`"Detail is <detail>"`, `"Detail is {instance-id:i-0123456789,state:RUNNING,count:3,quote:say \"hi\",tags:{a:b}}"`},
+		{`{"list": "<resources>"}`, `{"list": "[arn:aws:ec2:us-east-1:123456789012:instance/i-abcd1111]"}`},
 		{`{"m": <missing>, "s": "<missing>"}`, `{"m": null, "s": ""}`},
 		{`{"r": <resource>}`, `{"r": "arn:aws:ec2:us-east-1:123456789012:instance/i-abcd1111"}`},
 		{`{"rule": <aws.events.rule-arn>, "name": "<aws.events.rule-name>", "at": <aws.events.event.ingestion-time>}`,
