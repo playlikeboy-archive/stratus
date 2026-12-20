@@ -211,7 +211,10 @@ func (s *Service) deleteBucketLifecycle(w http.ResponseWriter, name string) erro
 }
 
 // putBucketNotification replaces the notification configuration; an empty
-// one turns notifications off.
+// one turns notifications off. Unless x-amz-skip-destination-validation is
+// true, the destinations are validated first, as S3 does: an s3:TestEvent is
+// sent to every queue and topic, and every function must exist; if one fails
+// nothing is stored.
 func (s *Service) putBucketNotification(w http.ResponseWriter, r *http.Request, name string) error {
 	var cfg notificationConfiguration
 	if err := readXML(r, &cfg); err != nil {
@@ -219,6 +222,14 @@ func (s *Service) putBucketNotification(w http.ResponseWriter, r *http.Request, 
 	}
 	if err := validateNotifications(&cfg); err != nil {
 		return err
+	}
+	if _, err := withBucket(s, name, func(*bucket) bool { return true }); err != nil {
+		return err
+	}
+	if !strings.EqualFold(r.Header.Get("x-amz-skip-destination-validation"), "true") {
+		if err := s.validateDestinations(name, cfg, sourceOf(w, r)); err != nil {
+			return err
+		}
 	}
 	if err := s.updateBucket(name, func(b *bucket) error { b.notifications = cfg; return nil }); err != nil {
 		return err

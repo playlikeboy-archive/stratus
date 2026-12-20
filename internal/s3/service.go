@@ -37,6 +37,9 @@ type Service struct {
 	eventBridgeNotifier func(detailType, bucketARN, detail string) error
 	// functionNotifier invokes a Lambda function with an event message.
 	functionNotifier func(functionARN, messageBody string) error
+	// functionExists tells whether a Lambda destination exists; nil when
+	// Lambda is not wired, and then functions are not validated.
+	functionExists func(functionARN string) bool
 }
 
 // BucketOptions configures a bucket created through the Go API.

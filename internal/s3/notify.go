@@ -121,6 +121,60 @@ func validateTarget(t *notificationTarget) error {
 	return nil
 }
 
+// validateDestinations checks the destinations of a configuration before it
+// is stored: each SQS queue and SNS topic must accept the s3:TestEvent sent to
+// it, and each Lambda function must exist. A destination whose service is not
+// wired into this service (a bare s3.Service) is not checked. The lock must
+// not be held: the notifiers call into other services.
+func (s *Service) validateDestinations(bucketName string, cfg notificationConfiguration, src eventSource) error {
+	s.mu.RLock()
+	queues, topics, functionExists := s.notifier, s.topicNotifier, s.functionExists
+	now := s.clock.Now()
+	s.mu.RUnlock()
+
+	var failed []string
+	if functionExists != nil {
+		for _, f := range cfg.Functions {
+			if !functionExists(f.CloudFunction) {
+				failed = append(failed, f.CloudFunction)
+			}
+		}
+	}
+	if len(failed) > 0 {
+		return errUnableToValidate(failed)
+	}
+	body, _ := json.Marshal(map[string]string{ // plain strings always marshal
+		"Service": "Amazon S3", "Event": "s3:TestEvent", "Time": now.UTC().Format(timeFormatXML),
+		"Bucket": bucketName, "RequestId": src.requestID, "HostId": src.requestID,
+	})
+	sent := map[string]bool{}
+	send := func(notify func(string, string) error, arn string) {
+		if notify == nil || sent[arn] {
+			return
+		}
+		sent[arn] = true
+		if err := notify(arn, string(body)); err != nil {
+			failed = append(failed, arn)
+		}
+	}
+	for _, q := range cfg.Queues {
+		send(queues, q.Queue)
+	}
+	for _, t := range cfg.Topics {
+		send(topics, t.Topic)
+	}
+	if len(failed) > 0 {
+		return errUnableToValidate(failed)
+	}
+	return nil
+}
+
+// errUnableToValidate is S3's answer to a notification configuration with a
+// destination that does not exist or does not accept S3's messages.
+func errUnableToValidate(arns []string) error {
+	return errInvalidArgument("Unable to validate the following destination configurations: " + strings.Join(arns, ", "))
+}
+
 // matches tells whether a target wants an event about key.
 func (t notificationTarget) matches(eventName, key string) bool {
 	if !slices.ContainsFunc(t.Events, func(e string) bool {

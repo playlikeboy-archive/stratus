@@ -62,6 +62,7 @@ func wireLambda(functions *lambda.Service, topics *sns.Service, buckets *s3.Serv
 		_, err := functions.Invoke(functionARN, []byte(messageBody), true)
 		return err
 	})
+	buckets.SetFunctionValidator(functions.FunctionExists)
 	machines.RegisterIntegration(lambdaInvokeResource, lambdaInvoke(functions))
 	functions.OnFunctionARN(func(arn string) {
 		machines.RegisterIntegration(arn, lambdaTask(functions, arn))

@@ -159,6 +159,13 @@ multipart checksums; a multipart upload must name SHA-512, MD5 or an xxHash algo
 bucket and object tagging, event notifications to queues and to SNS topics, CORS, object lock, and the
 bucket configuration listed above.
 
+**Notification destinations are validated:** `PutBucketNotificationConfiguration` sends an
+`s3:TestEvent` message to every SQS queue and SNS topic of the configuration and checks that every
+Lambda function exists (its resource policy is not checked); if one is missing the call fails with
+`400 InvalidArgument` ("Unable to validate the following destination configurations") and nothing
+is stored. `x-amz-skip-destination-validation: true` skips the check and the test events.
+Notifications declared in the manifest are not validated.
+
 **Not emulated:** `SelectObjectContent`, `GetObjectTorrent` and `RenameObject` (each answers
 `NotImplemented` with its name); the website endpoint (the website configuration is only stored);
 actual replication.
