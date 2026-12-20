@@ -235,7 +235,10 @@ DynamoDB Streams (`X-Amz-Target: DynamoDBStreams_20120810.*`, signed for `dynamo
 
 **Covers:** the full expression language (conditions, filters, projections, updates), the legacy
 parameters (see below), local and global secondary indexes
-with every projection, pagination, batches, transactions, TTL; `UpdateTable` creating and deleting
+with every projection, global indexes with multi-attribute keys (see below), pagination, batches,
+transactions with `ClientRequestToken` idempotency, TTL; a table's ARN in place of its name; the
+key length limits (2048 bytes for a partition key value, 1024 for a sort key value, on tables and
+indexes); `UpdateTable` creating and deleting
 global indexes, changing the billing mode and the table's and indexes' provisioned throughput,
 enabling and disabling the stream and deletion protection, which `DeleteTable` honours; tags on
 `CreateTable` and through the tagging operations; streams with every view type (`KEYS_ONLY`,
@@ -248,6 +251,44 @@ Kinesis streaming destinations, imports and exports, resource policies.
 
 TTL deletes expired items every `-ttl-interval`, or on `POST /_stratus/expire-ttl`. Like DynamoDB,
 it ignores a TTL attribute that is not a number, and one more than five years in the past.
+
+**Table ARNs.** Every `TableName` takes the table's ARN as well as its name, as do the keys of
+`RequestItems` in `BatchGetItem` and `BatchWriteItem` and the actions of the transactions. A
+response names the table as the request did: `Responses` of `BatchGetItem` is keyed by the name or
+the ARN the request used, and `ConsumedCapacity.TableName` is the ARN when the request gave one.
+Naming one table twice in a batch, by its name and by its ARN, is a `ValidationException`. Where
+DynamoDB's documentation is silent, stratus answers so: a malformed ARN, the ARN of something that
+is not a table, and the ARN of a table in another region are a `ValidationException` (the wording
+is stratus's own); the ARN of a table in another account is a `ResourceNotFoundException`, as
+resource policies, which alone would give access to it, are not emulated. `ListStreams` of
+DynamoDB Streams takes a table name only.
+
+**Multi-attribute keys.** A global secondary index may have up to four partition key attributes
+and up to four sort key attributes (`KeySchema` lists the `HASH` elements, then the `RANGE`
+ones), on `CreateTable`, on `UpdateTable` creating an index, and in the manifest. As in DynamoDB:
+
+- An item is in the index only when it has every attribute of the key; each attribute keeps its
+  own type (`S`, `N` or `B`), which writes enforce.
+- A `Query` gives an equality for every partition key attribute, and conditions on the sort key
+  attributes from the left without a gap; a condition other than an equality (`<`, `<=`, `>`,
+  `>=`, `BETWEEN`, `begins_with`) must be the last. Anything else is a `ValidationException`.
+  `KeyConditions` follows the same rules.
+- Items sort by the sort key attributes in order, numbers by value. `LastEvaluatedKey` holds every
+  key attribute of the index and of the table.
+- `KEYS_ONLY` and `INCLUDE` projections hold every key attribute of the index and of the table.
+
+Tables and local secondary indexes have one partition key attribute and at most one sort key
+attribute. The length limits apply to each attribute of a multi-attribute key by itself, which
+DynamoDB's documentation does not spell out. The wording of the key schema errors (more than four
+attributes, a `HASH` element after a `RANGE` one, an attribute named twice) is stratus's own.
+
+**Transaction idempotency.** A `ClientRequestToken` on `TransactWriteItems` is remembered for 10
+minutes after the request that used it succeeded. The same request again within that time
+changes nothing and succeeds; with `ReturnConsumedCapacity` it reports read capacity units, those
+of a transactional read of each item, in place of the write units of the first call. The token on
+a request that differs in any other parameter is an `IdempotentParameterMismatchException`. After
+the 10 minutes the token is free again. A request that failed does not use its token up, and
+tokens are not kept across a restart; DynamoDB's documentation leaves both open.
 
 **Legacy parameters.** The parameters from before expressions work as in DynamoDB: `Expected`
 (both the `Value`/`Exists` form and the `ComparisonOperator`/`AttributeValueList` form) on
@@ -274,8 +315,8 @@ legacy and expression parameters is a `ValidationException`. Known differences:
 - Every change is complete when the call answers: the table stays `ACTIVE`, never `UPDATING`, and a
   new global index is `ACTIVE` at once, backfilled from the items already there, never `CREATING`.
   So `ResourceInUseException` for a table that is still updating never happens.
-- An item already in the table whose attribute has another type than the new index's key, or is an
-  empty string or binary, stays out of the index, as DynamoDB's backfill leaves it; DynamoDB also
+- An item already in the table whose attribute has another type than the new index's key, is an
+  empty string or binary, or is longer than a key may be, stays out of the index, as DynamoDB's backfill leaves it; DynamoDB also
   reports such items as index violations, which stratus does not.
 - As DynamoDB documents, one call changes one of the throughput (billing mode, table and index
   throughput), the global indexes (one created or deleted, else `LimitExceededException`) and the
