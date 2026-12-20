@@ -77,6 +77,23 @@ func readXML(r *http.Request, v any) error {
 	return nil
 }
 
+// readCompletionXML reads the body of CompleteMultipartUpload. Its
+// x-amz-checksum-* headers are the checksum of the whole object being
+// completed, not of the XML, so only Content-MD5 is checked against the body.
+func readCompletionXML(r *http.Request, v any) error {
+	data, _, err := readBody(r, maxXMLBody)
+	if err != nil {
+		return err
+	}
+	if err := verifyContentMD5(r.Header, data); err != nil {
+		return err
+	}
+	if err := xml.Unmarshal(data, v); err != nil {
+		return errMalformedXML()
+	}
+	return nil
+}
+
 // checksumFields are the checksum elements several results carry.
 type checksumFields struct {
 	ChecksumCRC32     string `xml:"ChecksumCRC32,omitempty"`
@@ -84,6 +101,11 @@ type checksumFields struct {
 	ChecksumCRC64NVME string `xml:"ChecksumCRC64NVME,omitempty"`
 	ChecksumSHA1      string `xml:"ChecksumSHA1,omitempty"`
 	ChecksumSHA256    string `xml:"ChecksumSHA256,omitempty"`
+	ChecksumSHA512    string `xml:"ChecksumSHA512,omitempty"`
+	ChecksumMD5       string `xml:"ChecksumMD5,omitempty"`
+	ChecksumXXHASH64  string `xml:"ChecksumXXHASH64,omitempty"`
+	ChecksumXXHASH3   string `xml:"ChecksumXXHASH3,omitempty"`
+	ChecksumXXHASH128 string `xml:"ChecksumXXHASH128,omitempty"`
 	ChecksumType      string `xml:"ChecksumType,omitempty"`
 }
 
@@ -100,6 +122,16 @@ func checksumXML(algorithm, value, typ string) checksumFields {
 		f.ChecksumSHA1 = value
 	case algoSHA256:
 		f.ChecksumSHA256 = value
+	case algoSHA512:
+		f.ChecksumSHA512 = value
+	case algoMD5:
+		f.ChecksumMD5 = value
+	case algoXXHASH64:
+		f.ChecksumXXHASH64 = value
+	case algoXXHASH3:
+		f.ChecksumXXHASH3 = value
+	case algoXXHASH128:
+		f.ChecksumXXHASH128 = value
 	default:
 		return f
 	}

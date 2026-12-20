@@ -142,13 +142,23 @@ type deleteResult struct {
 }
 
 // deleteObject deletes a key, or exactly one of its versions. Deleting
-// something that does not exist succeeds, as in S3.
-func (s *Service) deleteObject(bucketName, key, wireVersionID string, src eventSource) (deleteResult, error) {
+// something that does not exist succeeds, as in S3. A non-empty ifMatch makes
+// the delete conditional (If-Match on DeleteObject, ETag on a DeleteObjects
+// entry): it is evaluated, under the same lock as the delete, against the
+// key's current version, as S3 documents ("conditional delete evaluations only
+// apply to the current version of the object"), also when a version is named.
+func (s *Service) deleteObject(bucketName, key, wireVersionID, ifMatch string, src eventSource) (deleteResult, error) {
 	s.mu.Lock()
 	b, err := s.bucketOf(bucketName)
 	if err != nil {
 		s.mu.Unlock()
 		return deleteResult{}, err
+	}
+	if ifMatch != "" {
+		if err := checkDeleteCondition(b.latest(key), ifMatch); err != nil {
+			s.mu.Unlock()
+			return deleteResult{}, err
+		}
 	}
 	if wireVersionID != "" {
 		if o := b.version(key, wireVersionID); o != nil {
@@ -163,6 +173,20 @@ func (s *Service) deleteObject(bucketName, key, wireVersionID string, src eventS
 
 	s.deliver(deliveries)
 	return res, nil
+}
+
+// checkDeleteCondition evaluates the If-Match of a conditional delete against
+// the key's current version: a key with no version at all is NoSuchKey (404);
+// a delete marker is an object that does not exist, so it fails even "*"
+// (412); otherwise the ETag (or "*") must match.
+func checkDeleteCondition(current *object, ifMatch string) error {
+	if current == nil {
+		return errNoSuchKey()
+	}
+	if current.deleteMarker || !etagMatches(ifMatch, current.etag) {
+		return errPreconditionFailed()
+	}
+	return nil
 }
 
 func (s *Service) deleteLocked(b *bucket, key, wireVersionID string, now time.Time, src eventSource) (deleteResult, []delivery) {

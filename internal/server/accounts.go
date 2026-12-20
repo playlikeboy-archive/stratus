@@ -415,6 +415,9 @@ func (s *Server) wireBuckets() {
 		_, err := s.peer(functionARN).targets.Lambda.Invoke(functionARN, []byte(messageBody), true)
 		return err
 	})
+	s.buckets.SetFunctionValidator(func(functionARN string) bool {
+		return s.peer(functionARN).targets.Lambda.FunctionExists(functionARN)
+	})
 	s.buckets.SetEventBridgeNotifier(func(detailType, bucketARN, detail string) error {
 		owner := s.account
 		if id, ok := s.buckets.BucketOwner(lastARNPart(bucketARN)); ok {

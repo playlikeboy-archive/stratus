@@ -355,3 +355,54 @@ func TestSDKListBucketsAndLocation(t *testing.T) {
 	_, err = e.client.CreateBucket(t.Context(), &s3sdk.CreateBucketInput{Bucket: aws.String("Bad_Name")})
 	wantAPIError(t, err, "InvalidBucketName")
 }
+
+// A common prefix not lexicographically greater than marker, start-after or
+// key-marker is filtered out of all three listings.
+func TestSDKListingMarkerInsideCommonPrefix(t *testing.T) {
+	e := start(t, clock.System{})
+	ctx := t.Context()
+	e.mustCreateBucket(t, "bkt", s3.BucketOptions{})
+	for _, k := range []string{"a", "logs/1", "logs/2", "m", "z/1"} {
+		e.mustPut(t, "bkt", k, k)
+	}
+	const marker = "logs/1" // inside logs/, which sorts before the marker
+	v2, err := e.client.ListObjectsV2(ctx, &s3sdk.ListObjectsV2Input{
+		Bucket: aws.String("bkt"), Delimiter: aws.String("/"), StartAfter: aws.String(marker),
+	})
+	if err != nil {
+		t.Fatalf("ListObjectsV2: %v", err)
+	}
+	v1, err := e.client.ListObjects(ctx, &s3sdk.ListObjectsInput{
+		Bucket: aws.String("bkt"), Delimiter: aws.String("/"), Marker: aws.String(marker),
+	})
+	if err != nil {
+		t.Fatalf("ListObjects: %v", err)
+	}
+	vers, err := e.client.ListObjectVersions(ctx, &s3sdk.ListObjectVersionsInput{
+		Bucket: aws.String("bkt"), Delimiter: aws.String("/"), KeyMarker: aws.String(marker),
+	})
+	if err != nil {
+		t.Fatalf("ListObjectVersions: %v", err)
+	}
+	prefixes := func(ps []types.CommonPrefix) string {
+		var out []string
+		for _, p := range ps {
+			out = append(out, aws.ToString(p.Prefix))
+		}
+		return strings.Join(out, ",")
+	}
+	for name, got := range map[string]string{
+		"ListObjectsV2": prefixes(v2.CommonPrefixes), "ListObjects": prefixes(v1.CommonPrefixes),
+		"ListObjectVersions": prefixes(vers.CommonPrefixes),
+	} {
+		if got != "z/" {
+			t.Errorf("%s CommonPrefixes = %q, want z/", name, got)
+		}
+	}
+	if len(v2.Contents) != 1 || aws.ToString(v2.Contents[0].Key) != "m" || aws.ToInt32(v2.KeyCount) != 2 {
+		t.Errorf("ListObjectsV2 = %+v", v2)
+	}
+	if len(v1.Contents) != 1 || len(vers.Versions) != 1 {
+		t.Errorf("ListObjects contents %d, ListObjectVersions versions %d", len(v1.Contents), len(vers.Versions))
+	}
+}

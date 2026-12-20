@@ -140,9 +140,16 @@ func TestSDKQueueNotifications(t *testing.T) {
 		t.Fatalf("CopyObject: %v", err)
 	}
 
-	if len(got.msgs) != 2 {
-		t.Fatalf("got %d notifications, want 2: %v", len(got.msgs), got.msgs)
+	// The first message is the s3:TestEvent of PutBucketNotificationConfiguration.
+	if len(got.msgs) != 3 {
+		t.Fatalf("got %d notifications, want 3: %v", len(got.msgs), got.msgs)
 	}
+	var test map[string]string
+	if err := json.Unmarshal([]byte(got.msgs[0]), &test); err != nil || got.arns[0] != queue || test["Service"] != "Amazon S3" ||
+		test["Event"] != "s3:TestEvent" || test["Bucket"] != "events" || test["Time"] == "" || test["RequestId"] == "" {
+		t.Fatalf("test event %s: %v", got.msgs[0], err)
+	}
+	got.msgs, got.arns = got.msgs[1:], got.arns[1:]
 	var msg eventMessage
 	if err := json.Unmarshal([]byte(got.msgs[0]), &msg); err != nil || len(msg.Records) != 1 {
 		t.Fatalf("message %s: %v", got.msgs[0], err)

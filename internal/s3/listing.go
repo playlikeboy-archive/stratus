@@ -61,7 +61,11 @@ func listKeys(sorted []string, p listParams) listPage {
 			break // sorted: no later key has the prefix either
 		}
 		entry, isPrefix := p.rollup(key)
-		if isPrefix && (entry == lastPrefix || entry == p.marker) {
+		// A common prefix not greater than the marker is filtered out (S3
+		// documents this for marker, start-after and key-marker): it is
+		// either the one the previous page ended on, or one the marker
+		// points inside of.
+		if isPrefix && (entry == lastPrefix || entry <= p.marker) {
 			continue
 		}
 		if len(page.keys)+len(page.prefixes) == p.maxKeys {
@@ -112,7 +116,7 @@ func (b *bucket) listVersions(p listParams, versionMarker string) versionPage {
 			continue
 		}
 		if entry, isPrefix := p.rollup(key); isPrefix {
-			if entry == lastPrefix || entry == p.marker {
+			if entry == lastPrefix || entry <= p.marker { // as in listKeys
 				continue
 			}
 			if page.full(p.maxKeys) {

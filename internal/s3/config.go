@@ -26,6 +26,9 @@ type bucketConfig struct {
 	// metrics, inventory, intelligent-tiering) as XML, by subresource and id.
 	IDConfigs  map[string]map[string]string `json:"idConfigs,omitempty"`
 	ObjectLock *objectLockConfig            `json:"objectLock,omitempty"`
+	// TransitionMinSize is the x-amz-transition-default-minimum-object-size
+	// of the lifecycle configuration; empty is the default.
+	TransitionMinSize string `json:"transitionMinSize,omitempty"`
 }
 
 func (c *bucketConfig) setRaw(name, doc string) {

@@ -183,11 +183,37 @@ for `*`. `x-amz-expected-bucket-owner` is not checked.
 | `Get`/`PutObjectLockConfiguration` | | |
 | `Get`/`Put`/`Delete`/`List` of `BucketAnalytics`, `BucketMetrics`, `BucketInventory` and `BucketIntelligentTiering` configurations | | |
 
-**Covers:** versioning and delete markers, range and conditional requests, every checksum
-algorithm (CRC32, CRC32C, CRC64NVME, SHA-1, SHA-256) with full-object and composite multipart
-checksums, `aws-chunked` bodies with trailers, presigned URLs and their expiry, lifecycle expiry,
+**Covers:** versioning and delete markers, range and conditional requests (also conditional
+deletes: `If-Match` on `DeleteObject` and a per-object `ETag` on `DeleteObjects`, checked against
+the current version; a mismatch, or a delete marker as current version, is `412 PreconditionFailed`,
+a key without versions `404 NoSuchKey`, reported per object in a `DeleteObjects` `<Error>`), every checksum
+algorithm (CRC32, CRC32C, CRC64NVME, SHA-1, SHA-256, SHA-512, MD5, XXHASH64, XXHASH3, XXHASH128;
+xxHash with seed 0, big-endian) with full-object (CRCs only) and composite (all but CRC64NVME)
+multipart checksums; a multipart upload must name SHA-512, MD5 or an xxHash algorithm in
+`CreateMultipartUpload` for `CompleteMultipartUpload` to accept a checksum of it (else
+`InvalidRequest`), `aws-chunked` bodies with trailers, presigned URLs and their expiry, lifecycle expiry,
 bucket and object tagging, event notifications to queues and to SNS topics, CORS, object lock, and the
 bucket configuration listed above.
+
+**Notification destinations are validated:** `PutBucketNotificationConfiguration` sends an
+`s3:TestEvent` message to every SQS queue and SNS topic of the configuration and checks that every
+Lambda function exists (its resource policy is not checked); if one is missing the call fails with
+`400 InvalidArgument` ("Unable to validate the following destination configurations") and nothing
+is stored. `x-amz-skip-destination-validation: true` skips the check and the test events.
+Notifications declared in the manifest are not validated.
+
+**Lifecycle:** `PutBucketLifecycleConfiguration` takes the whole configuration: filters by prefix,
+tag (`Tag`, or `Tags` under `And`) and object size; `Expiration` (`Days`, `Date`,
+`ExpiredObjectDeleteMarker`), `NoncurrentVersionExpiration` (with `NewerNoncurrentVersions`,
+1–100, which needs a `Filter`), `AbortIncompleteMultipartUpload`, `Transition` and
+`NoncurrentVersionTransition` (storage class one of `GLACIER`, `STANDARD_IA`, `ONEZONE_IA`,
+`INTELLIGENT_TIERING`, `DEEP_ARCHIVE`, `GLACIER_IR`, else `InvalidStorageClass`; `Days` or a `Date` at
+midnight UTC, never mixed with `Days` in one rule), up to 1,000 rules, and
+`x-amz-transition-default-minimum-object-size`; `GetBucketLifecycleConfiguration` returns them.
+`ExpireLifecycle` (nothing expires in the background) applies the expiration and abort actions with
+their prefix, tag and size filters, keeping the `NewerNoncurrentVersions` newest noncurrent versions.
+**Transitions are stored but never applied:** there are no storage classes to move objects to, so
+every object stays `STANDARD`.
 
 **Not emulated:** `SelectObjectContent`, `GetObjectTorrent` and `RenameObject` (each answers
 `NotImplemented` with its name); the website endpoint (the website configuration is only stored);

@@ -181,21 +181,44 @@ func (s *Service) putBucketLifecycle(w http.ResponseWriter, r *http.Request, nam
 	if err != nil {
 		return err
 	}
-	if err := s.updateBucket(name, func(b *bucket) error { b.lifecycle = rules; return nil }); err != nil {
+	minSize := r.Header.Get(transitionMinSizeHeader)
+	if minSize == "" {
+		minSize = transitionMinSizeDefault
+	}
+	if minSize != transitionMinSizeDefault && minSize != "varies_by_storage_class" {
+		return errInvalidArgument("Invalid " + transitionMinSizeHeader + ": " + minSize)
+	}
+	if err := s.updateBucket(name, func(b *bucket) error {
+		b.lifecycle, b.cfg.TransitionMinSize = rules, minSize
+		return nil
+	}); err != nil {
 		return err
 	}
+	w.Header().Set(transitionMinSizeHeader, minSize)
 	w.WriteHeader(http.StatusOK)
 	return nil
 }
 
+// The header that says which objects too small to transition are kept, on
+// PutBucketLifecycleConfiguration and its GET; it is only stored here.
+const (
+	transitionMinSizeHeader  = "x-amz-transition-default-minimum-object-size"
+	transitionMinSizeDefault = "all_storage_classes_128K"
+)
+
 func (s *Service) getBucketLifecycle(w http.ResponseWriter, name string) error {
-	rules, err := withBucket(s, name, func(b *bucket) []LifecycleRule { return b.lifecycle })
+	var minSize string
+	rules, err := withBucket(s, name, func(b *bucket) []LifecycleRule { minSize = b.cfg.TransitionMinSize; return b.lifecycle })
 	if err != nil {
 		return err
 	}
 	if rules == nil {
 		return errNoSuchLifecycle()
 	}
+	if minSize == "" {
+		minSize = transitionMinSizeDefault
+	}
+	w.Header().Set(transitionMinSizeHeader, minSize)
 	cfg := rulesToXML(rules)
 	cfg.XMLName = xmlName("LifecycleConfiguration")
 	writeXML(w, cfg)
@@ -203,7 +226,7 @@ func (s *Service) getBucketLifecycle(w http.ResponseWriter, name string) error {
 }
 
 func (s *Service) deleteBucketLifecycle(w http.ResponseWriter, name string) error {
-	if err := s.updateBucket(name, func(b *bucket) error { b.lifecycle = nil; return nil }); err != nil {
+	if err := s.updateBucket(name, func(b *bucket) error { b.lifecycle, b.cfg.TransitionMinSize = nil, ""; return nil }); err != nil {
 		return err
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -211,7 +234,10 @@ func (s *Service) deleteBucketLifecycle(w http.ResponseWriter, name string) erro
 }
 
 // putBucketNotification replaces the notification configuration; an empty
-// one turns notifications off.
+// one turns notifications off. Unless x-amz-skip-destination-validation is
+// true, the destinations are validated first, as S3 does: an s3:TestEvent is
+// sent to every queue and topic, and every function must exist; if one fails
+// nothing is stored.
 func (s *Service) putBucketNotification(w http.ResponseWriter, r *http.Request, name string) error {
 	var cfg notificationConfiguration
 	if err := readXML(r, &cfg); err != nil {
@@ -219,6 +245,14 @@ func (s *Service) putBucketNotification(w http.ResponseWriter, r *http.Request, 
 	}
 	if err := validateNotifications(&cfg); err != nil {
 		return err
+	}
+	if _, err := withBucket(s, name, func(*bucket) bool { return true }); err != nil {
+		return err
+	}
+	if !strings.EqualFold(r.Header.Get("x-amz-skip-destination-validation"), "true") {
+		if err := s.validateDestinations(name, cfg, sourceOf(w, r)); err != nil {
+			return err
+		}
 	}
 	if err := s.updateBucket(name, func(b *bucket) error { b.notifications = cfg; return nil }); err != nil {
 		return err
