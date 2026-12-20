@@ -5,7 +5,6 @@ import (
 	"math"
 	"math/rand/v2"
 	"slices"
-	"strings"
 	"time"
 )
 
@@ -29,8 +28,9 @@ type catcher struct {
 }
 
 // errorMatches tells whether an ErrorEquals list covers the error called
-// name. States.ALL covers every error but States.Runtime, and
-// States.TaskFailed covers every error a task raised, but not a timeout.
+// name. States.ALL covers every error but States.Runtime, which nothing
+// but its own name covers, and States.TaskFailed is a wildcard for every
+// error but States.Timeout.
 func errorMatches(list []string, name string) bool {
 	for _, want := range list {
 		switch {
@@ -38,7 +38,7 @@ func errorMatches(list []string, name string) bool {
 			return true
 		case want == errAll && name != errRuntime:
 			return true
-		case want == errTaskFailed && name != errTimeout && !strings.HasPrefix(name, "States."):
+		case want == errTaskFailed && name != errTimeout && name != errRuntime:
 			return true
 		}
 	}

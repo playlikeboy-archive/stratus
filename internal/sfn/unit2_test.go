@@ -96,6 +96,9 @@ func TestErrorMatches(t *testing.T) {
 		{[]string{"States.Runtime"}, "States.Runtime", true},
 		{[]string{"States.TaskFailed"}, "Custom", true},
 		{[]string{"States.TaskFailed"}, "States.Timeout", false},
+		{[]string{"States.TaskFailed"}, "States.ExceedToleratedFailureThreshold", true},
+		{[]string{"States.TaskFailed"}, "States.NoChoiceMatched", true},
+		{[]string{"States.TaskFailed"}, "States.Runtime", false},
 		{[]string{"States.Timeout"}, "States.Timeout", true},
 		{[]string{"A", "B"}, "B", true},
 	}

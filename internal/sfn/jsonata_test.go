@@ -144,7 +144,7 @@ func TestJSONPathVariables(t *testing.T) {
 	      "Branches": [{"StartAt": "Inner", "States": {
 	        "Inner": {"Type": "Pass", "Assign": {"verdict": "inner"}, "Next": "Read"},
 	        "Read": {"Type": "Pass", "Parameters": {"seen.$": "$verdict", "limit.$": "$limit"}, "End": true}}}],
-	      "Assign": {"fan.$": "$.inner.seen"}, "Next": "Last"},
+	      "Assign": {"fan.$": "$[0].seen"}, "Next": "Last"},
 	    "Last": {"Type": "Pass", "Parameters": {"all.$": "$", "verdict.$": "$verdict", "fan.$": "$fan"}, "End": true}
 	  }
 	}`

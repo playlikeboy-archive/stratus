@@ -168,19 +168,20 @@ func finishJSONata(st *state, je *jenv, def any) (stepResult, error) {
 	return stepResult{output: out, assigned: assigned}, err
 }
 
-// finishPath runs the tail of a JSONPath state: ResultSelector, Assign
-// (which reads the selected result), ResultPath and OutputPath.
+// finishPath runs the tail of a JSONPath state: Assign, which reads the
+// result as the task, the branches or the iterations gave it, beside
+// ResultSelector, then ResultPath and OutputPath.
 func finishPath(st *state, rawInput, result any, ev *env) (stepResult, error) {
+	assigned, err := st.assign.eval(&env{input: result, ctx: ev.ctx, vars: ev.vars}, nil)
+	if err != nil {
+		return stepResult{}, err
+	}
 	if st.resultSelector != nil {
 		r, err := st.resultSelector.eval(&env{input: result, ctx: ev.ctx, vars: ev.vars})
 		if err != nil {
 			return stepResult{}, err
 		}
 		result = r
-	}
-	assigned, err := st.assign.eval(&env{input: result, ctx: ev.ctx, vars: ev.vars}, nil)
-	if err != nil {
-		return stepResult{}, err
 	}
 	merged := applyResultPath(st.resultPath, rawInput, result)
 	out, err := applyOutputPath(st.outputPath, merged, ev)
@@ -347,12 +348,11 @@ func (e *thread) runChoiceJSONata(st *state, input any, ev *env) (outcome, error
 			return outcome{}, &IntegrationError{Name: errQueryEvaluation, Cause: "a Condition must evaluate to a boolean, got " + encodeJSON(v)}
 		}
 		if ok {
-			next = r.next
+			// A rule that matched assigns its own variables or none: the
+			// state's Assign is for the Default.
+			next, assign = r.next, r.assign
 			if r.output != nil {
 				output = r.output
-			}
-			if r.assign != nil {
-				assign = r.assign
 			}
 			break
 		}
