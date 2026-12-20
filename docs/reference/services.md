@@ -666,12 +666,16 @@ JSON protocol (`AWSEvents.`), credential scope `events`.
 built by `PutPermission` or given whole (stored and returned, not enforced); rules with an event
 pattern, a schedule or both, `ENABLED` or `DISABLED`; event patterns with exact values (strings,
 numbers, `true`, `false`, `null`, `""`), `prefix` and `suffix` (also with `equals-ignore-case`),
-`anything-but` (values, a list, `prefix`, `suffix`, `equals-ignore-case`, `wildcard`), `numeric`,
+`anything-but` (values, a list, `prefix`, `suffix`, `equals-ignore-case`, `wildcard`), `numeric`
+(numbers compared as doubles, within -2^53 to 2^53: a bound outside that range is refused, and such
+a number in an event matches no numeric comparison),
 `exists`, `equals-ignore-case`, `wildcard`, `cidr` and `$or`, on nested fields and arrays, an
 invalid one refused with `InvalidEventPatternException`; `PutEvents` with the event envelope
 EventBridge delivers (`version`, `id`, `detail-type`, `source`, `account`, `time`, `region`,
 `resources`, `detail`, in that order), per-entry errors (`FailedEntryCount`, `ErrorCode`,
-`ErrorMessage`) and the 10-entry and 256 KiB limits; targets of SQS queues (FIFO with
+`ErrorMessage`) and the 10-entry limit and the 1 MB (1,048,576 bytes) limit on the entries' total
+size, counted as EventBridge counts it (the UTF-8 bytes of `Source`, `DetailType`, `Detail` and each
+resource, and 14 bytes for a `Time` that is given); targets of SQS queues (FIFO with
 `SqsParameters.MessageGroupId`), SNS topics, Kinesis streams (`KinesisParameters.PartitionKeyPath`),
 Step Functions state machines (an execution with the event as its input) and other buses of the
 emulator; `Input`, `InputPath` and `InputTransformer` with EventBridge's quoting rules and the
@@ -721,6 +725,10 @@ delivery, which sends the event to the target's dead-letter queue.
   bus fails its entry with `ResourceNotFoundException`.
 - A FIFO queue target gets the event's `id` as the deduplication id. An SNS FIFO topic target is
   not supported: its delivery fails. An `InputPath` that selects nothing fails the delivery.
+- An input transformer's variable that holds an object or array and is put inside a string is
+  written as compact JSON without its quotes (`"Detail is <detail>"` gives
+  `"Detail is {state:RUNNING}"`), as EventBridge documents; escapes inside its strings are kept, so
+  the output stays valid JSON. AWS does not document that last detail.
 - An input transformer's path that selects nothing gives `null` outside quotes and an empty string
   inside them; placeholders that are neither in `InputPathsMap` nor reserved stay as written.
 - In S3's events the key is not URL-encoded, the `reason` of a delete is `DeleteObject` (also for

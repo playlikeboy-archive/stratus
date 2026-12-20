@@ -13,8 +13,11 @@ import (
 )
 
 const (
-	contentType     = "application/x-amz-json-1.1"
-	maxRequestBytes = 1 << 20
+	contentType = "application/x-amz-json-1.1"
+	// maxRequestBytes bounds a request body. It is above the 1 MB that
+	// PutEvents entries may total, so that a request near that limit, with
+	// its JSON quoting, reaches the size check that answers as EventBridge.
+	maxRequestBytes = 8 << 20
 	defaultPageSize = 100
 )
 
