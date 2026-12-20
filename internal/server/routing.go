@@ -21,10 +21,10 @@ import (
 const maxPeek = 16 << 20
 
 // resourceFields are the parameters by which a request of a JSON-protocol
-// service names the resource it is for, where that may be an ARN.
+// service names the resource it is for, where that may be an ARN. DynamoDB
+// is not among them: its tables are named, not addressed by ARN, here.
 var resourceFields = map[string][]string{
 	"kinesis":        {"StreamARN", "ResourceARN", "ConsumerARN"},
-	"dynamodb":       {"TableName", "ResourceArn", "StreamArn"},
 	"secretsmanager": {"SecretId"},
 	"states":         {"stateMachineArn", "executionArn", "resourceArn"},
 	"events":         {"EventBusName"},
@@ -66,6 +66,15 @@ func resourceAccount(service string, r *http.Request) string {
 		var in map[string]json.RawMessage
 		if json.Unmarshal(body, &in) != nil {
 			return ""
+		}
+		if service == "events" {
+			// PutEvents names the bus in each entry: the first one decides.
+			var entries []struct{ EventBusName string }
+			if json.Unmarshal(in["Entries"], &entries) == nil && len(entries) > 0 {
+				if id := awsapi.ARNAccount(entries[0].EventBusName); id != "" {
+					return id
+				}
+			}
 		}
 		for _, name := range fields {
 			var arn string

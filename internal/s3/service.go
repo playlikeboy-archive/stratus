@@ -146,17 +146,6 @@ func (s *Service) BucketOwner(name string) (string, bool) {
 	return b.owner, true
 }
 
-// ResetAccount drops the buckets this Service's account owns.
-func (s *Service) ResetAccount() {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for name, b := range s.buckets {
-		if b.owner == s.identity.Account {
-			delete(s.buckets, name)
-		}
-	}
-}
-
 func (s *Service) Name() string { return "s3" }
 
 // TargetPrefix is empty: S3 requests carry no X-Amz-Target header.

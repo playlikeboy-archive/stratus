@@ -5,6 +5,9 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -17,6 +20,8 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/eventbridge"
 	ebtypes "github.com/aws/aws-sdk-go-v2/service/eventbridge/types"
 	"github.com/aws/aws-sdk-go-v2/service/iam"
+	"github.com/aws/aws-sdk-go-v2/service/kinesis"
+	"github.com/aws/aws-sdk-go-v2/service/lambda"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	s3types "github.com/aws/aws-sdk-go-v2/service/s3/types"
 	"github.com/aws/aws-sdk-go-v2/service/secretsmanager"
@@ -646,5 +651,176 @@ func TestManifestDeclaresResourcesPerAccount(t *testing.T) {
 	listed, err := c.queues.ListQueues(context.Background(), &sqs.ListQueuesInput{})
 	if err != nil || len(listed.QueueUrls) != 0 {
 		t.Errorf("the account made at runtime holds %v after the reset, %v", listed.QueueUrls, err)
+	}
+}
+
+// A request that names a resource of another account by its ARN is served
+// by that account, for every service that takes an ARN in place of a name.
+func TestAnARNReachesAnotherAccountsResource(t *testing.T) {
+	srv := stratustest.Start(t)
+	ctx := t.Context()
+	a, b := inAccount(srv, accountA), inAccount(srv, accountB)
+	arn := func(service, resource string) string {
+		return "arn:aws:" + service + ":" + stratustest.Region + ":" + accountB + ":" + resource
+	}
+
+	t.Run("SecretsManager", func(t *testing.T) {
+		created, err := b.secrets.CreateSecret(ctx, &secretsmanager.CreateSecretInput{Name: aws.String("shared"), SecretString: aws.String("of b")})
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := a.secrets.GetSecretValue(ctx, &secretsmanager.GetSecretValueInput{SecretId: created.ARN})
+		if err != nil || aws.ToString(got.SecretString) != "of b" {
+			t.Errorf("GetSecretValue by ARN from account A: %v, %v", aws.ToString(got.SecretString), err)
+		}
+		if _, err := a.secrets.GetSecretValue(ctx, &secretsmanager.GetSecretValueInput{SecretId: aws.String("shared")}); err == nil {
+			t.Error("account A reads account B's secret by its name")
+		}
+	})
+
+	t.Run("Kinesis", func(t *testing.T) {
+		streams := func(c aws.CredentialsProvider) *kinesis.Client {
+			return kinesis.New(kinesis.Options{Region: stratustest.Region, BaseEndpoint: aws.String(srv.URL), Credentials: c})
+		}
+		ka, kb := streams(stratustest.Credentials(accountA)), streams(stratustest.Credentials(accountB))
+		if _, err := kb.CreateStream(ctx, &kinesis.CreateStreamInput{StreamName: aws.String("clicks"), ShardCount: aws.Int32(1)}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ka.PutRecord(ctx, &kinesis.PutRecordInput{StreamARN: aws.String(arn("kinesis", "stream/clicks")),
+			PartitionKey: aws.String("k"), Data: []byte("from a")}); err != nil {
+			t.Fatalf("PutRecord by stream ARN from account A: %v", err)
+		}
+		if _, err := ka.DescribeStreamSummary(ctx, &kinesis.DescribeStreamSummaryInput{StreamName: aws.String("clicks")}); err == nil {
+			t.Error("account A sees account B's stream by its name")
+		}
+	})
+
+	t.Run("SNS", func(t *testing.T) {
+		topic, err := b.topics.CreateTopic(ctx, &sns.CreateTopicInput{Name: aws.String("news")})
+		if err != nil {
+			t.Fatal(err)
+		}
+		url := createQueue(t, b, "news-inbox")
+		if _, err := b.topics.Subscribe(ctx, &sns.SubscribeInput{TopicArn: topic.TopicArn, Protocol: aws.String("sqs"),
+			Endpoint: aws.String(queueARN(accountB, "news-inbox")), Attributes: map[string]string{"RawMessageDelivery": "true"}}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := a.topics.Publish(ctx, &sns.PublishInput{TopicArn: topic.TopicArn, Message: aws.String("from a")}); err != nil {
+			t.Fatalf("Publish to account B's topic from account A: %v", err)
+		}
+		eventually(t, "the message", func() bool { return slices.Equal(bodies(t, b, url), []string{"from a"}) })
+	})
+
+	t.Run("StepFunctions", func(t *testing.T) {
+		created, err := b.machines.CreateStateMachine(ctx, &sfn.CreateStateMachineInput{Name: aws.String("noop"),
+			RoleArn:    aws.String("arn:aws:iam::" + accountB + ":role/r"),
+			Definition: aws.String(`{"StartAt":"Done","States":{"Done":{"Type":"Pass","End":true}}}`)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		started, err := a.machines.StartExecution(ctx, &sfn.StartExecutionInput{StateMachineArn: created.StateMachineArn})
+		if err != nil {
+			t.Fatalf("StartExecution of account B's state machine from account A: %v", err)
+		}
+		if out := waitExecution(t, a.machines, started.ExecutionArn); out.Status != sfntypes.ExecutionStatusSucceeded {
+			t.Errorf("the execution %s", out.Status)
+		}
+		listed, err := b.machines.ListExecutions(ctx, &sfn.ListExecutionsInput{StateMachineArn: created.StateMachineArn})
+		if err != nil || len(listed.Executions) != 1 {
+			t.Errorf("account B's executions: %v, %v", listed, err)
+		}
+	})
+
+	t.Run("EventBridge", func(t *testing.T) {
+		url := createQueue(t, b, "bus-inbox")
+		if _, err := b.bus.PutRule(ctx, &eventbridge.PutRuleInput{Name: aws.String("all"), EventPattern: aws.String(`{"source":["partner"]}`)}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := b.bus.PutTargets(ctx, &eventbridge.PutTargetsInput{Rule: aws.String("all"),
+			Targets: []ebtypes.Target{{Id: aws.String("q"), Arn: aws.String(queueARN(accountB, "bus-inbox"))}}}); err != nil {
+			t.Fatal(err)
+		}
+		out, err := a.bus.PutEvents(ctx, &eventbridge.PutEventsInput{Entries: []ebtypes.PutEventsRequestEntry{{
+			EventBusName: aws.String(arn("events", "event-bus/default")),
+			Source:       aws.String("partner"), DetailType: aws.String("hello"), Detail: aws.String(`{}`),
+		}}})
+		if err != nil || out.FailedEntryCount != 0 {
+			t.Fatalf("PutEvents on account B's bus from account A: %v, %v", out, err)
+		}
+		eventually(t, "the event", func() bool { return len(bodies(t, b, url)) == 1 })
+	})
+}
+
+// Two accounts each run a function of the same name, declared in the
+// manifest with code named relative to it; one account invokes the other's
+// by its ARN.
+func TestAccountsRunFunctionsOfTheSameName(t *testing.T) {
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "bootstrap")
+	build := exec.Command("go", "build", "-o", bin, "../internal/lambda/testdata/bootstrap")
+	build.Env = append(os.Environ(), "CGO_ENABLED=0")
+	if msg, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("building the bootstrap: %v\n%s", err, msg)
+	}
+	writeZip(t, filepath.Join(dir, "function.zip"), bin)
+	manifestPath := filepath.Join(dir, "stratus.yaml")
+	function := func(greeting string) string {
+		return `
+    lambda:
+      functions:
+        - name: greet
+          runtime: provided.al2023
+          handler: greet
+          zipFile: function.zip
+          environment:
+            GREETING: ` + greeting
+	}
+	if err := os.WriteFile(manifestPath, []byte("accounts:\n  \""+accountA+"\":"+function("from a")+"\n  \""+accountB+"\":"+function("from b")+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	srv := stratustest.Start(t, stratustest.WithManifestFile(manifestPath))
+	functions := func(account string) *lambda.Client {
+		return lambda.New(lambda.Options{Region: stratustest.Region, BaseEndpoint: aws.String(srv.URL), Credentials: stratustest.Credentials(account)})
+	}
+	greeting := func(client *lambda.Client, name string) string {
+		t.Helper()
+		out, err := client.Invoke(t.Context(), &lambda.InvokeInput{FunctionName: aws.String(name), Payload: []byte(`{"name":"x"}`)})
+		if err != nil {
+			t.Fatalf("Invoke(%s): %v", name, err)
+		}
+		var got map[string]any
+		if err := json.Unmarshal(out.Payload, &got); err != nil {
+			t.Fatalf("Invoke(%s) = %s", name, out.Payload)
+		}
+		text, _ := got["greeting"].(string)
+		return text
+	}
+	la, lb := functions(accountA), functions(accountB)
+	if got := greeting(la, "greet"); got != "from a" {
+		t.Errorf("account A's function says %q", got)
+	}
+	if got := greeting(lb, "greet"); got != "from b" {
+		t.Errorf("account B's function says %q", got)
+	}
+	arnB := "arn:aws:lambda:" + stratustest.Region + ":" + accountB + ":function:greet"
+	if got := greeting(la, arnB); got != "from b" {
+		t.Errorf("account B's function, invoked by ARN from account A, says %q", got)
+	}
+	described, err := lb.GetFunction(t.Context(), &lambda.GetFunctionInput{FunctionName: aws.String("greet")})
+	if err != nil || aws.ToString(described.Configuration.FunctionArn) != arnB {
+		t.Errorf("GetFunction in account B: %v, %v", described, err)
+	}
+	// The code location of a function of another account than the default
+	// is served under that account's control path.
+	location := aws.ToString(described.Code.Location)
+	if !strings.Contains(location, "/_stratus/accounts/"+accountB+"/lambda/code/greet/") {
+		t.Fatalf("the code location: %s", location)
+	}
+	resp, err := http.Get(location)
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Errorf("GET the code location: %v, %v", resp, err)
+	}
+	if resp != nil {
+		_ = resp.Body.Close()
 	}
 }
