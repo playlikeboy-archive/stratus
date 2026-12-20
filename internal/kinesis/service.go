@@ -4,6 +4,7 @@
 package kinesis
 
 import (
+	"maps"
 	"math/big"
 	"regexp"
 	"sort"
@@ -142,10 +143,10 @@ func (st *stream) openCount() int { return len(st.open) }
 // 10000) that splits the hash key space evenly. It fails with
 // ResourceInUseException when the name is taken.
 func (s *Service) CreateStream(name string, shards int) error {
-	return s.createStream(name, shards, modeProvisioned)
+	return s.createStream(name, shards, modeProvisioned, nil)
 }
 
-func (s *Service) createStream(name string, shards int, mode string) error {
+func (s *Service) createStream(name string, shards int, mode string, tags map[string]string) error {
 	if !streamNamePattern.MatchString(name) {
 		return errConstraint("streamName", "Member must satisfy regular expression pattern: [a-zA-Z0-9_.-]+ and have length between 1 and 128")
 	}
@@ -181,6 +182,9 @@ func (s *Service) createStream(name string, shards int, mode string) error {
 		firstSeq:       first,
 		lastSeq:        first,
 		changed:        make(chan struct{}),
+	}
+	if len(tags) > 0 {
+		st.tags = maps.Clone(tags)
 	}
 	st.reindex()
 	s.streams[name] = st

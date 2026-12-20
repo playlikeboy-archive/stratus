@@ -88,6 +88,12 @@ without `-state-dir`) is refused with `InvalidArgumentException`, as Kinesis doe
 - **HTTP/2.** `SubscribeToShard` works over HTTP/1.1 and over HTTP/2: on the plain port with prior
   knowledge (h2c), and on the `-tls-listen` port both negotiated by ALPN and with prior knowledge
   over TLS, which is what the AWS SDK for Java v2's async client (and so the KCL) does by default.
+- **Limits and `DryRun`.** A record is at most 1 MiB with its partition key (the default
+  `MaxRecordSizeInKiB`, which cannot be raised here); a `PutRecords` request carries up to 500
+  records and 10 MiB. `CreateStream` stores its `Tags` (at most 50). `DryRun` on `PutRecord`,
+  `PutRecords`, `GetShardIterator`, `GetRecords` and `SubscribeToShard` checks the request and then
+  refuses it with `DryRunOperationException` without storing, reading or subscribing anything; a
+  request that is wrong fails with its own error.
 - **Accepted and reported back:** `UpdateStreamMode` (the shards stay as they are),
   enhanced monitoring metrics (none is published), resource policies of streams and consumers
   (stored, never enforced; `GetResourcePolicy` answers `{}` when there is none), `DescribeLimits`

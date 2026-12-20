@@ -15,7 +15,7 @@ const (
 	contentType = "application/x-amz-json-1.1"
 	cborType    = "application/x-amz-cbor-1.1"
 
-	// maxRequestBytes leaves room for a 5 MiB PutRecords batch in base64.
+	// maxRequestBytes leaves room for a 10 MiB PutRecords batch in base64.
 	maxRequestBytes = 16 << 20
 )
 

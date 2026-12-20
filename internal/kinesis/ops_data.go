@@ -5,8 +5,8 @@ import (
 )
 
 const (
-	maxRecordBytes     = 1 << 20 // Data alone, and Data plus the partition key
-	maxPutRecordsBytes = 5 << 20
+	maxRecordBytes     = 1 << 20  // Data alone, and Data plus the partition key
+	maxPutRecordsBytes = 10 << 20 // the whole request, partition keys included
 	maxPutRecords      = 500
 	maxPartitionKey    = 256
 )
@@ -36,12 +36,25 @@ func newEntry(data []byte, pk, explicitHashKey, ordering string) (entry, error) 
 	return e, nil
 }
 
+// dryRun is the answer to a write that asked for DryRun and would have
+// succeeded: the request is checked, the stream must still be there, and
+// nothing is stored.
+func (s *Service) dryRun(st *stream) error {
+	st.mu.RLock()
+	defer st.mu.RUnlock()
+	if st.deleted {
+		return s.gone(st)
+	}
+	return errDryRun()
+}
+
 type putRecordInput struct {
 	streamRef
 	Data                      []byte
 	PartitionKey              string
 	ExplicitHashKey           string
 	SequenceNumberForOrdering string
+	DryRun                    bool
 }
 
 func (s *Service) putRecord(in putRecordInput) (any, error) {
@@ -52,6 +65,9 @@ func (s *Service) putRecord(in putRecordInput) (any, error) {
 	st, err := s.resolve(in.streamRef)
 	if err != nil {
 		return nil, err
+	}
+	if in.DryRun {
+		return nil, s.dryRun(st)
 	}
 	placed, err := s.put(st, []entry{e})
 	if err != nil {
@@ -69,6 +85,7 @@ type putRecordsEntry struct {
 type putRecordsInput struct {
 	streamRef
 	Records []putRecordsEntry
+	DryRun  bool
 }
 
 type putRecordsResult struct {
@@ -94,11 +111,14 @@ func (s *Service) putRecords(in putRecordsInput) (any, error) {
 		total += len(r.Data) + len(r.PartitionKey)
 	}
 	if total > maxPutRecordsBytes {
-		return nil, errInvalidArgument("Records size exceeds the 5 MiB limit of one PutRecords request.")
+		return nil, errInvalidArgument("Records size exceeds the 10 MiB limit of one PutRecords request.")
 	}
 	st, err := s.resolve(in.streamRef)
 	if err != nil {
 		return nil, err
+	}
+	if in.DryRun {
+		return nil, s.dryRun(st)
 	}
 	placed, err := s.put(st, entries)
 	if err != nil {
@@ -117,6 +137,7 @@ type getShardIteratorInput struct {
 	ShardIteratorType      string
 	StartingSequenceNumber string
 	Timestamp              *float64
+	DryRun                 bool
 }
 
 func (s *Service) getShardIterator(in getShardIteratorInput) (any, error) {
@@ -152,6 +173,9 @@ func (s *Service) getShardIterator(in getShardIteratorInput) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	if in.DryRun {
+		return nil, errDryRun()
+	}
 	return map[string]string{"ShardIterator": token}, nil
 }
 
@@ -159,6 +183,7 @@ type getRecordsInput struct {
 	ShardIterator string
 	Limit         *int
 	StreamARN     string
+	DryRun        bool
 }
 
 type recordView struct {
@@ -182,6 +207,9 @@ func (s *Service) getRecordsOp(in getRecordsInput) (any, error) {
 	res, err := s.getRecords(in.ShardIterator, limit)
 	if err != nil {
 		return nil, err
+	}
+	if in.DryRun {
+		return nil, errDryRun()
 	}
 	out := map[string]any{
 		"Records":            recordViews(res.records),
