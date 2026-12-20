@@ -824,3 +824,62 @@ func TestAccountsRunFunctionsOfTheSameName(t *testing.T) {
 		_ = resp.Body.Close()
 	}
 }
+
+// A state machine of one account publishes to a topic of another, and an
+// S3 bucket notifies a topic of another account.
+func TestStateMachineAndBucketPublishToAnotherAccountsTopic(t *testing.T) {
+	srv := stratustest.Start(t)
+	ctx := t.Context()
+	a, b := inAccount(srv, accountA), inAccount(srv, accountB)
+	topic, err := b.topics.CreateTopic(ctx, &sns.CreateTopicInput{Name: aws.String("alerts")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	urlB := createQueue(t, b, "alerts-inbox")
+	if _, err := b.topics.Subscribe(ctx, &sns.SubscribeInput{TopicArn: topic.TopicArn, Protocol: aws.String("sqs"),
+		Endpoint: aws.String(queueARN(accountB, "alerts-inbox")), Attributes: map[string]string{"RawMessageDelivery": "true"}}); err != nil {
+		t.Fatal(err)
+	}
+
+	definition := `{"StartAt":"Publish","States":{"Publish":{"Type":"Task","Resource":"arn:aws:states:::sns:publish",
+		"Parameters":{"TopicArn":"` + aws.ToString(topic.TopicArn) + `","Message":"from the state machine"},"End":true}}}`
+	created, err := a.machines.CreateStateMachine(ctx, &sfn.CreateStateMachineInput{
+		Name: aws.String("alert"), RoleArn: aws.String("arn:aws:iam::" + accountA + ":role/r"), Definition: aws.String(definition)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	started, err := a.machines.StartExecution(ctx, &sfn.StartExecutionInput{StateMachineArn: created.StateMachineArn})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out := waitExecution(t, a.machines, started.ExecutionArn); out.Status != sfntypes.ExecutionStatusSucceeded {
+		t.Fatalf("the execution %s: %s", out.Status, aws.ToString(out.Cause))
+	}
+	eventually(t, "the state machine's message", func() bool {
+		return slices.Equal(bodies(t, b, urlB), []string{"from the state machine"})
+	})
+
+	if _, err := a.buckets.CreateBucket(ctx, &s3.CreateBucketInput{Bucket: aws.String("alerting"),
+		CreateBucketConfiguration: &s3types.CreateBucketConfiguration{LocationConstraint: s3types.BucketLocationConstraint(stratustest.Region)}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.buckets.PutBucketNotificationConfiguration(ctx, &s3.PutBucketNotificationConfigurationInput{
+		Bucket: aws.String("alerting"),
+		NotificationConfiguration: &s3types.NotificationConfiguration{TopicConfigurations: []s3types.TopicConfiguration{{
+			TopicArn: topic.TopicArn, Events: []s3types.Event{"s3:ObjectCreated:*"},
+		}}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.buckets.PutObject(ctx, &s3.PutObjectInput{Bucket: aws.String("alerting"), Key: aws.String("k"), Body: strings.NewReader("v")}); err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	eventually(t, "the bucket's event", func() bool {
+		got = append(got, bodies(t, b, urlB)...)
+		return len(got) > 0
+	})
+	if !strings.Contains(strings.Join(got, "\n"), `"name":"alerting"`) {
+		t.Errorf("the bucket's event: %v", got)
+	}
+}
