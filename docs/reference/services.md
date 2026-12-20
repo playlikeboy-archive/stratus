@@ -605,8 +605,9 @@ numbers); subscriptions of SQS queues of the same emulator, confirmed at once; H
 endpoints with the confirmation flow (`SubscriptionConfirmation`, `SubscribeURL`, the
 `x-amz-sns-*` headers, `UnsubscribeConfirmation`); the message envelope SNS delivers, field for
 field and signed; `RawMessageDelivery`; `MessageStructure: json`; filter policies on message
-attributes and on the body (`FilterPolicyScope`) with exact values, `anything-but`, `prefix`,
-`suffix`, `equals-ignore-case`, `numeric`, `exists`, `cidr` and `$or`; a subscription's
+attributes and on the body (`FilterPolicyScope`) with exact values, `anything-but` (values,
+`prefix`, `suffix`, `equals-ignore-case`, `wildcard`), `prefix`, `suffix`, `equals-ignore-case`,
+`wildcard`, `numeric`, `exists`, `cidr` and `$or`; a subscription's
 `RedrivePolicy` dead-letter queue for a message that could not be delivered; tags; S3 event
 notifications to topics; the Step Functions `sns:publish` integration.
 
@@ -635,8 +636,14 @@ refused.
   to queues and to the protocols of other services, not to HTTP(S) endpoints.
 - Confirmation tokens do not expire, and the `SubscribeURL` of an `UnsubscribeConfirmation` does not
   restore the subscription.
-- Filter policies are checked for their syntax and for the limit of 150 combinations; the limits on
-  the number of keys and of policies per account are not applied.
+- Filter policies are checked for their syntax, the limit of 150 combinations and the wildcard
+  limits (at most 3 wildcards in a pattern, no consecutive ones, a total wildcard complexity of 100:
+  for each key with a wildcard, the sum of its patterns' points times their number, a pattern with
+  one wildcard being 1 point, with several 3 points per wildcard, and `anything-but` 1 point or
+  the points of its wildcard); the limits on the number of keys and of policies per account are not
+  applied, and the nesting depth does not count towards the combinations.
+- `"exists": false` matches only a message that has at least one attribute (in the
+  `MessageBody` scope: a body that is a JSON object with at least one property), as SNS documents.
 
 ## EventBridge
 
