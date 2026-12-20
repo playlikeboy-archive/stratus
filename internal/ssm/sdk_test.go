@@ -357,12 +357,9 @@ func TestSDKSecureString(t *testing.T) {
 	if len(d.Parameters) != 2 || *d.Parameters[1].KeyId != "alias/aws/ssm" {
 		t.Fatalf("by Type = %+v", d.Parameters)
 	}
-	var mismatch bool
-	if _, err := e.client.PutParameter(ctx, &sdk.PutParameterInput{Name: aws.String("/db/pass"), Value: aws.String("v"), Type: types.ParameterTypeString, Overwrite: aws.Bool(true)}); code(err) == "ValidationException" {
-		mismatch = true
-	}
-	if !mismatch {
-		t.Fatal("changing the type of a parameter was accepted")
+	var mismatch *types.HierarchyTypeMismatchException
+	if _, err := e.client.PutParameter(ctx, &sdk.PutParameterInput{Name: aws.String("/db/pass"), Value: aws.String("v"), Type: types.ParameterTypeString, Overwrite: aws.Bool(true)}); !errors.As(err, &mismatch) {
+		t.Fatalf("changing the type of a parameter = %v, want HierarchyTypeMismatchException", err)
 	}
 	hist, _ := e.client.GetParameterHistory(ctx, &sdk.GetParameterHistoryInput{Name: aws.String("/db/pass")})
 	if *hist.Parameters[0].Value == "s3cret" {
@@ -660,5 +657,227 @@ func TestSDKReset(t *testing.T) {
 	var notFound *types.ParameterNotFound
 	if _, err := e.client.GetParameter(t.Context(), &sdk.GetParameterInput{Name: aws.String("/gone")}); !errors.As(err, &notFound) {
 		t.Fatalf("after Reset = %v", err)
+	}
+}
+
+func TestSDKPutParameterDataTypes(t *testing.T) {
+	e := newEnv(t)
+	ctx := t.Context()
+	n := 0
+	put := func(dataType, value string, typ types.ParameterType, tier types.ParameterTier) (*sdk.PutParameterOutput, error) {
+		n++
+		return e.client.PutParameter(ctx, &sdk.PutParameterInput{
+			Name: aws.String(fmt.Sprintf("/dt/%d", n)), Value: aws.String(value), Type: typ,
+			DataType: aws.String(dataType), Tier: tier,
+		})
+	}
+	for _, c := range []struct {
+		dataType string
+		good     []string
+		bad      []string
+	}{
+		{"aws:region", []string{"us-east-1", "ap-southeast-7"}, []string{"us-east-9", "US-EAST-1"}},
+		{"aws:account:id", []string{"111122223333"}, []string{"1111-2222-3333", "11112222333"}},
+		{"boolean", []string{"true", "True", "TRUE", "false", "FALSE", "0", "1"}, []string{"tRue", "yes", "2"}},
+		{"integer", []string{"443", "-42", "2147483647", "-2147483648", "0"}, []string{"007", "+7", "7.0", "5000000000", "abc"}},
+		{"float", []string{"3.14", "-0.5", "1e5", "0", "0.0"}, []string{"NaN", "Infinity", "1e999", "1e-999", "0x1p3", "abc"}},
+		{"binary", []string{"101101", "0011"}, []string{"102", "AQID"}},
+		{"hostname", []string{"www.example.com", "myhost", "xn--bcher-kva.example"}, []string{"_dmarc.example.com", "192.0.2.1", "-a.example", "a..b"}},
+		{"email", []string{"mary_major@example.com"}, []string{"Mary <mary@example.com>", `"mary"@example.com`, "mary@localhost", "mary"}},
+		{"ipv4-address", []string{"192.0.2.1"}, []string{"10.0.0.0/16", "192.0.2.1:80", "192.168.001.1", "2001:db8::1"}},
+		{"ipv6-address", []string{"2001:db8:0:0:0:0:0:1", "2001:db8::1"}, []string{"[2001:db8::1]", "2001:db8::/32", "fe80::1%eth0", "192.0.2.1"}},
+	} {
+		for _, v := range c.good {
+			if _, err := put(c.dataType, v, types.ParameterTypeString, ""); err != nil {
+				t.Errorf("%s %q = %v, want success", c.dataType, v, err)
+			}
+		}
+		for _, v := range c.bad {
+			if _, err := put(c.dataType, v, types.ParameterTypeString, ""); code(err) != "ValidationException" {
+				t.Errorf("%s %q = %v, want ValidationException", c.dataType, v, err)
+			}
+		}
+	}
+
+	// url, json and jsonc need the advanced tier.
+	for _, c := range []struct {
+		dataType string
+		good     []string
+		bad      []string
+	}{
+		{"url", []string{"https://example.com", "ftp://host/x"}, []string{"mailto:mary@example.com", "file:///etc/passwd", "https://user:pw@example.com", "example.com"}},
+		{"json", []string{`{"port": 443}`, `[1, 2]`}, []string{`42`, `"abc"`, `{"a": 1, "a": 2}`, `{"a": 1,}`, strings.Repeat("[", 65) + strings.Repeat("]", 65)}},
+		{"jsonc", []string{`{"port": 443 /* HTTPS */}`, "{\n// c\n\"a\": \"//not a comment\"}"}, []string{`{"a": 1,}`, `42 // c`, `{"a": 1 /* open`}},
+	} {
+		for _, v := range c.good {
+			if _, err := put(c.dataType, v, types.ParameterTypeString, types.ParameterTierAdvanced); err != nil {
+				t.Errorf("%s %q = %v, want success", c.dataType, v, err)
+			}
+		}
+		for _, v := range c.bad {
+			if _, err := put(c.dataType, v, types.ParameterTypeString, types.ParameterTierAdvanced); code(err) != "ValidationException" {
+				t.Errorf("%s %q = %v, want ValidationException", c.dataType, v, err)
+			}
+		}
+		if _, err := put(c.dataType, c.good[0], types.ParameterTypeString, types.ParameterTierStandard); code(err) != "ValidationException" {
+			t.Errorf("%s in the standard tier = %v, want ValidationException", c.dataType, err)
+		}
+		if _, err := put(c.dataType, c.good[0], types.ParameterTypeString, ""); code(err) != "ValidationException" {
+			t.Errorf("%s in the default tier = %v, want ValidationException", c.dataType, err)
+		}
+		out, err := put(c.dataType, c.good[0], types.ParameterTypeString, types.ParameterTierIntelligentTiering)
+		if err != nil || out.Tier != types.ParameterTierAdvanced {
+			t.Errorf("%s with Intelligent-Tiering = %+v, %v, want Advanced", c.dataType, out, err)
+		}
+	}
+
+	// Parameter types per data type; a StringList has each item checked.
+	if _, err := put("email", "a@example.com,b@example.org", types.ParameterTypeStringList, ""); err != nil {
+		t.Errorf("email StringList = %v", err)
+	}
+	if _, err := put("email", "a@example.com,nope", types.ParameterTypeStringList, ""); code(err) != "ValidationException" {
+		t.Errorf("email StringList with a bad item = %v", err)
+	}
+	if _, err := put("integer", "1,2", types.ParameterTypeStringList, ""); code(err) != "ValidationException" {
+		t.Errorf("integer StringList = %v, want ValidationException", err)
+	}
+	if _, err := put("integer", "7", types.ParameterTypeSecureString, ""); err != nil {
+		t.Errorf("integer SecureString = %v", err)
+	}
+	if _, err := put("aws:ssm:integration", `{"description": "hook"}`, types.ParameterTypeString, ""); code(err) != "ValidationException" {
+		t.Errorf("aws:ssm:integration String = %v, want ValidationException", err)
+	}
+	if _, err := put("aws:ssm:integration", `{"description": "hook"}`, types.ParameterTypeSecureString, ""); err != nil {
+		t.Errorf("aws:ssm:integration SecureString = %v", err)
+	}
+	if _, err := put("Integer", "7", types.ParameterTypeString, ""); code(err) != "ValidationException" {
+		t.Errorf("an unknown data type = %v", err)
+	}
+
+	// The data type of a parameter can change, except to or from
+	// aws:ec2:image and aws:ssm:integration.
+	e.put(t, "/change", "443", types.ParameterTypeString)
+	over := func(dataType, value string) error {
+		_, err := e.client.PutParameter(ctx, &sdk.PutParameterInput{Name: aws.String("/change"), Value: aws.String(value), DataType: aws.String(dataType), Overwrite: aws.Bool(true)})
+		return err
+	}
+	if err := over("integer", "443"); err != nil {
+		t.Fatalf("text to integer = %v", err)
+	}
+	if err := over("float", "4.5"); err != nil {
+		t.Fatalf("integer to float = %v", err)
+	}
+	if err := over("float", "x"); code(err) != "ValidationException" {
+		t.Fatalf("a bad float on overwrite = %v", err)
+	}
+	if err := over("", "x"); code(err) != "ValidationException" {
+		t.Fatalf("an overwrite keeps the data type float, so x = %v", err)
+	}
+	if err := over("aws:ec2:image", "ami-12345678"); code(err) != "ValidationException" {
+		t.Fatalf("float to aws:ec2:image = %v, want ValidationException", err)
+	}
+	if err := over("url", "https://example.com"); code(err) != "ValidationException" {
+		t.Fatalf("a standard parameter to url = %v, want ValidationException", err)
+	}
+}
+
+func TestSDKParameterFilterRules(t *testing.T) {
+	e := newEnv(t)
+	ctx := t.Context()
+	for _, p := range []struct {
+		name, env string
+		tier      types.ParameterTier
+		dataType  string
+	}{
+		{"/app/a", "production", types.ParameterTierStandard, "text"},
+		{"/app/b", "prod-eu", types.ParameterTierAdvanced, "integer"},
+		{"/app/c", "dev", types.ParameterTierStandard, "text"},
+	} {
+		_, err := e.client.PutParameter(ctx, &sdk.PutParameterInput{
+			Name: aws.String(p.name), Value: aws.String("1"), Type: types.ParameterTypeString, Tier: p.tier, DataType: aws.String(p.dataType),
+			Tags: []types.Tag{{Key: aws.String("env"), Value: aws.String(p.env)}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	f := func(key, option string, values ...string) types.ParameterStringFilter {
+		out := types.ParameterStringFilter{Key: aws.String(key), Values: values}
+		if option != "" {
+			out.Option = aws.String(option)
+		}
+		return out
+	}
+	describe := func(fs ...types.ParameterStringFilter) (string, error) {
+		out, err := e.client.DescribeParameters(ctx, &sdk.DescribeParametersInput{ParameterFilters: fs})
+		if err != nil {
+			return "", err
+		}
+		var names []string
+		for _, p := range out.Parameters {
+			names = append(names, *p.Name)
+		}
+		return fmt.Sprint(names), nil
+	}
+	for _, c := range []struct {
+		filter types.ParameterStringFilter
+		want   string
+	}{
+		{f("tag:env", "BeginsWith", "prod"), "[/app/a /app/b]"},
+		{f("tag:env", "", "dev"), "[/app/c]"},
+		{f("Tier", "BeginsWith", "Adv"), "[/app/b]"},
+		{f("DataType", "BeginsWith", "int"), "[/app/b]"},
+		{f("DataType", "Equals", "text"), "[/app/a /app/c]"},
+		{f("Type", "BeginsWith", "Str"), "[/app/a /app/b /app/c]"},
+	} {
+		got, err := describe(c.filter)
+		if err != nil || got != c.want {
+			t.Errorf("DescribeParameters %s %v %v = %s, %v, want %s", *c.filter.Key, c.filter.Option, c.filter.Values, got, err, c.want)
+		}
+	}
+	for _, c := range []struct {
+		filter types.ParameterStringFilter
+		code   string
+	}{
+		{f("Label", "Equals", "x"), "InvalidFilterKey"},
+		{f("tag:env", "Contains", "x"), "InvalidFilterOption"},
+		{f("Tier", "Contains", "x"), "InvalidFilterOption"},
+		{f("Path", "Equals", "/app"), "InvalidFilterOption"},
+		{f("Type", "Equals", strings.Repeat("x", 1025)), "ValidationException"},
+	} {
+		if _, err := describe(c.filter); code(err) != c.code {
+			t.Errorf("DescribeParameters %s %v = %v, want %s", *c.filter.Key, c.filter.Option, err, c.code)
+		}
+	}
+
+	byPath := func(fs ...types.ParameterStringFilter) (string, error) {
+		out, err := e.client.GetParametersByPath(ctx, &sdk.GetParametersByPathInput{Path: aws.String("/app"), ParameterFilters: fs})
+		if err != nil {
+			return "", err
+		}
+		var names []string
+		for _, p := range out.Parameters {
+			names = append(names, *p.Name)
+		}
+		return fmt.Sprint(names), nil
+	}
+	if got, err := byPath(f("Type", "BeginsWith", "Str")); err != nil || got != "[/app/a /app/b /app/c]" {
+		t.Errorf("GetParametersByPath Type BeginsWith = %s, %v", got, err)
+	}
+	for _, c := range []struct {
+		filter types.ParameterStringFilter
+		code   string
+	}{
+		{f("tag:env", "Equals", "dev"), "InvalidFilterKey"},
+		{f("DataType", "Equals", "text"), "InvalidFilterKey"},
+		{f("Name", "Equals", "/app/a"), "InvalidFilterKey"},
+		{f("Path", "Recursive", "/app"), "InvalidFilterKey"},
+		{f("Tier", "Equals", "Standard"), "InvalidFilterKey"},
+		{f("Label", "BeginsWith", "x"), "InvalidFilterOption"},
+		{f("KeyId", "Contains", "x"), "InvalidFilterOption"},
+	} {
+		if _, err := byPath(c.filter); code(err) != c.code {
+			t.Errorf("GetParametersByPath %s %v = %v, want %s", *c.filter.Key, c.filter.Option, err, c.code)
+		}
 	}
 }

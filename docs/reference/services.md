@@ -463,16 +463,24 @@ JSON protocol (`X-Amz-Target: AmazonSSM.*`). Only the Parameter Store is emulate
 (up to 15 levels, none starting with `aws` or `ssm`); `Overwrite`; versions (each overwrite is a new
 one, at most 100 are kept, and the oldest goes unless it carries a label); labels (up to 10 per
 version, moved between versions when reused); `GetParameter` by name, `name:version`, `name:label` or
-ARN, answering a `Selector`; `GetParametersByPath` with `Recursive`, `ParameterFilters` (`Type`,
-`KeyId`, `Label`, `Tier`, `DataType`) and paging (10 per page); `DescribeParameters` with
-`ParameterFilters` (`Name` with `Equals`, `BeginsWith` or `Contains`, `Type`, `KeyId`, `Path` with
-`OneLevel` or `Recursive`, `Label`, `Tier`, `DataType`, `tag:<key>`), the older `Filters`, and paging;
+ARN, answering a `Selector`; `GetParametersByPath` with `Recursive`, `ParameterFilters` (`Type` and
+`KeyId` with `Equals` or `BeginsWith`, `Label` with `Equals`; the other keys are an `InvalidFilterKey`)
+and paging (10 per page); `DescribeParameters` with `ParameterFilters` (`Name` with `Equals`,
+`BeginsWith` or `Contains`, `Path` with `OneLevel` or `Recursive`, and `Type`, `KeyId`, `Tier`,
+`DataType` and `tag:<key>` with `Equals` or `BeginsWith`; `Label` is an `InvalidFilterKey`), the older
+`Filters`, and paging;
 `GetParameterHistory`; tags on parameters (`ResourceType` `Parameter`, the name as `ResourceId`);
 tiers (`Standard`, `Advanced`, `Intelligent-Tiering`, which picks `Advanced` for a value over 4096
-characters), `AllowedPattern`, `DataType` `text` and `aws:ec2:image`. Errors are typed:
+characters), `AllowedPattern`, and every documented `DataType`: `text`, `aws:ec2:image`,
+`aws:ssm:integration`, `aws:region`, `aws:account:id`, `boolean`, `integer`, `float`, `binary`,
+`hostname`, `email`, `ipv4-address`, `ipv6-address`, `url`, `json` and `jsonc`, each checked against
+its value rules (every item of a `StringList`) and the parameter types it allows, with `url`, `json`
+and `jsonc` needing the advanced tier (`Intelligent-Tiering` picks it); the data type can change
+except to or from `aws:ec2:image` and `aws:ssm:integration`. Errors are typed:
 `ParameterNotFound`, `ParameterAlreadyExists`, `ParameterVersionNotFound`,
 `ParameterVersionLabelLimitExceeded`, `ParameterMaxVersionLimitExceeded`, `ParameterPatternMismatchException`,
-`InvalidAllowedPatternException`, `HierarchyLevelLimitExceededException`, `UnsupportedParameterType`,
+`InvalidAllowedPatternException`, `HierarchyLevelLimitExceededException`, `HierarchyTypeMismatchException`,
+`UnsupportedParameterType`,
 `InvalidFilterKey`, `InvalidFilterOption`, `InvalidFilterValue`, `InvalidNextToken`,
 `InvalidResourceId`, `InvalidResourceType`, `TooManyTagsError`, and `ValidationException`.
 
@@ -488,7 +496,14 @@ policies are stored and returned by `DescribeParameters` but never run, so nothi
   does against AWS (AWS answers ciphertext). `KeyId` defaults to `alias/aws/ssm`.
 - `PutParameter` without `Type` on a new parameter creates a `String`.
 - An overwrite that leaves out `Description`, `AllowedPattern`, `DataType`, `KeyId`, `Tier` or
-  `Policies` keeps the earlier version's. Changing the type of a parameter is a `ValidationException`.
+  `Policies` keeps the earlier version's. Changing the type of a parameter is a
+  `HierarchyTypeMismatchException`.
+- A value that does not suit its `DataType` is a `ValidationException` (the user guide does not name
+  the error), except `aws:ec2:image`, whose AMI ID format is checked at once and answers
+  `ParameterPatternMismatchException`; AWS checks that data type asynchronously, also checks that the
+  AMI exists, and reports a failure through EventBridge. `aws:ssm:integration` takes any JSON object,
+  as AWS does not document the definition's form; `aws:region` takes the Regions of the `aws`
+  partition.
 - `AllowedPattern` is a Go (RE2) regular expression that has to match the whole value; AWS uses Java
   regular expressions, so a pattern with lookahead or a backreference is an
   `InvalidAllowedPatternException` here.
