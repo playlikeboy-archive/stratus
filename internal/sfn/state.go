@@ -334,7 +334,7 @@ func parseResultPath(m map[string]any) (resultPath, error) {
 	if !ok {
 		return resultPath{}, fmt.Errorf("ResultPath must be a path string or null")
 	}
-	p, err := parsePath(s)
+	p, err := parseReferencePath(s)
 	if err != nil {
 		return resultPath{}, fmt.Errorf("ResultPath: %w", err)
 	}

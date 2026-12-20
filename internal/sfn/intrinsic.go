@@ -294,14 +294,17 @@ func unescape(raw string) string {
 
 // pathArg reads a path argument, which may hold commas inside brackets.
 func (p *iparser) pathArg() (expr, error) {
-	start, depth := p.i, 0
+	start := p.i
 	for ; p.i < len(p.s); p.i++ {
 		c := p.s[p.i]
 		if c == '[' {
-			depth++
-		} else if c == ']' {
-			depth--
-		} else if depth == 0 && (c == ',' || c == ')') {
+			// A bracket may hold commas, parentheses and quoted text.
+			closing := closingBracket(p.s, p.i, len(p.s))
+			if closing < 0 {
+				return nil, fmt.Errorf("missing ] in the path %s", p.s[start:])
+			}
+			p.i = closing
+		} else if c == ',' || c == ')' {
 			break
 		}
 	}

@@ -14,7 +14,7 @@ func optionalRef(m map[string]any, key string) (*ref, error) {
 	if !ok {
 		return nil, fmt.Errorf("%s must be a path string", key)
 	}
-	r, err := parseRef(s)
+	r, err := parseReferenceRef(s)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", key, err)
 	}
