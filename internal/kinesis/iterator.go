@@ -61,7 +61,9 @@ type iteratorSpec struct {
 }
 
 // shardIterator issues an iterator over shard id of st.
-func (s *Service) shardIterator(st *stream, id string, spec iteratorSpec) (string, error) {
+// With limited, the call counts against the shard's limit of
+// GetShardIterator calls.
+func (s *Service) shardIterator(st *stream, id string, spec iteratorSpec, limited bool) (string, error) {
 	idx, ok := parseShardID(id)
 	st.mu.RLock()
 	defer st.mu.RUnlock()
@@ -77,8 +79,12 @@ func (s *Service) shardIterator(st *stream, id string, spec iteratorSpec) (strin
 		return "", errInvalidArgument("StartingSequenceNumber " + formatSeq(spec.seq) + " used in GetShardIterator on shard " +
 			sh.id + " in stream " + st.name + " under account " + s.identity.Account + " is invalid.")
 	}
+	now := s.clock.Now()
+	if limited && s.throttles(st) && !s.admitIterator(sh, now) {
+		return "", s.errThroughputExceeded(st, sh.id)
+	}
 	next := spec.position(st, sh)
-	it := iterator{gen: st.gen, stream: st.name, shard: idx, next: next, issued: s.clock.Now()}
+	it := iterator{gen: st.gen, stream: st.name, shard: idx, next: next, issued: now}
 	return it.encode(), nil
 }
 
@@ -115,7 +121,8 @@ type recordsResult struct {
 // getRecords reads from the iterator's position. It returns at once and never
 // waits for data. It hands back a next iterator, except when the read reaches
 // the end of a closed shard: it then names the shard's children instead.
-func (s *Service) getRecords(token string, limit int) (recordsResult, error) {
+// With limited, the call counts against the shard's read limits.
+func (s *Service) getRecords(token string, limit int, limited bool) (recordsResult, error) {
 	it, err := decodeIterator(token)
 	if err != nil {
 		return recordsResult{}, err
@@ -135,7 +142,14 @@ func (s *Service) getRecords(token string, limit int) (recordsResult, error) {
 		return recordsResult{}, errExpiredIterator()
 	}
 	sh := st.shards[it.shard]
+	limited = limited && s.throttles(st)
+	if limited && !s.admitRead(sh, now) {
+		return recordsResult{}, s.errThroughputExceeded(st, sh.id)
+	}
 	r := readShard(st, sh, it.next, limit, maxResponseBytes)
+	if limited {
+		s.chargeRead(sh, r.records)
+	}
 	out := recordsResult{records: r.records, millisBehind: r.millisBehind}
 	if r.ended {
 		out.children = st.children(sh)

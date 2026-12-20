@@ -4,8 +4,9 @@
 // StreamsAPI, DynamoDB Streams.
 //
 // Every operation, and every transaction as a whole, runs under one lock, so
-// each is atomic. Tables are ACTIVE as soon as they are created and are never
-// throttled.
+// each is atomic. Tables are ACTIVE as soon as they are created. They are
+// throttled only with EnforceCapacity, and then at their provisioned
+// throughput.
 package dynamodb
 
 import (
@@ -23,6 +24,10 @@ type Service struct {
 	clock    clock.Clock
 	// authz is set when IAM enforcement is on; nil checks nothing.
 	authz awsapi.Authorizer
+	// faults is set when faults can be injected; nil injects none.
+	faults awsapi.FaultInjector
+	// capacity is set when provisioned throughput is enforced.
+	capacity bool
 
 	mu     sync.Mutex
 	tables map[string]*table

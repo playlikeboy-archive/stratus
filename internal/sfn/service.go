@@ -34,6 +34,8 @@ type Service struct {
 	clock    clock.Clock
 	// authz is set when IAM enforcement is on; nil checks nothing.
 	authz awsapi.Authorizer
+	// faults is set when faults can be injected; nil injects none.
+	faults awsapi.FaultInjector
 
 	mu           sync.Mutex
 	machines     map[string]*machine

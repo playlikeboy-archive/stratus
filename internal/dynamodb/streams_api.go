@@ -64,6 +64,9 @@ func (a *StreamsAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		} else if a.s.authz != nil {
 			err = a.s.authorize(r, streamAuthorizations, name, body)
 		}
+		if err == nil && a.s.faults != nil {
+			err = a.s.fault(r, a.Name(), streamAuthorizations, name, body)
+		}
 		if err == nil {
 			out, err = handle(a.s, body)
 		}

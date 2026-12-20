@@ -26,6 +26,8 @@ type apiError struct {
 	item attr.Item
 	// reasons are the TransactionCanceledException's CancellationReasons.
 	reasons []cancellationReason
+	// throttling are the ThrottlingReasons of an error that throttles.
+	throttling []throttlingReason
 }
 
 func (e *apiError) Error() string { return e.code + ": " + e.message }
@@ -185,6 +187,14 @@ func writeError(w http.ResponseWriter, e *apiError) {
 	}
 	if e.item != nil {
 		body["Item"] = e.item
+	}
+	if len(e.throttling) > 0 {
+		// ThrottlingException alone spells the member in lower case.
+		if e.code == "ThrottlingException" {
+			body["throttlingReasons"] = e.throttling
+		} else {
+			body["ThrottlingReasons"] = e.throttling
+		}
 	}
 	awsapi.WriteJSON(w, contentType, e.status, body)
 }

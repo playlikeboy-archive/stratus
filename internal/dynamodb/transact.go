@@ -111,6 +111,13 @@ func (s *Service) transactWriteItemsOp(in transactWriteItemsInput, request [sha2
 	if cancelled {
 		return nil, errTransactionCanceled(reasons)
 	}
+	if throttled := s.consume(ct); throttled != nil {
+		tables := make([]string, len(actions))
+		for i, a := range actions {
+			tables[i] = a.t.spec.Name
+		}
+		return nil, transactionThrottled(tables, throttled)
+	}
 	for _, w := range writes {
 		w.apply(s)
 	}
@@ -246,6 +253,7 @@ func (s *Service) transactGetItemsOp(in transactGetItemsInput) (any, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	responses := make([]itemResponse, len(in.TransactItems))
+	tables := make([]string, len(in.TransactItems))
 	seen := map[string]bool{}
 	ct := newCapacityTracker()
 	for i, item := range in.TransactItems {
@@ -280,6 +288,10 @@ func (s *Service) transactGetItemsOp(in transactGetItemsInput) (any, error) {
 		ct.named(t, g.TableName)
 		ct.addRead(t, nil, attr.ItemSize(found), true, 2.0)
 		responses[i] = itemResponse{project(found, paths)}
+		tables[i] = t.spec.Name
+	}
+	if throttled := s.consume(ct); throttled != nil {
+		return nil, transactionThrottled(tables, throttled)
 	}
 	return transactGetItemsOutput{
 		Responses:        responses,

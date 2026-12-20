@@ -147,6 +147,11 @@ func (s *Service) serve(w http.ResponseWriter, r *http.Request) (any, error) {
 			return nil, err
 		}
 	}
+	if s.faults != nil {
+		if err := s.fault(r, name, body); err != nil {
+			return nil, err
+		}
+	}
 	if isStreaming {
 		if err := streaming(s, w, r, body); err != nil {
 			return nil, err

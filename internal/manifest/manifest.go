@@ -83,6 +83,9 @@ type Manifest struct {
 	// themselves: a request signed with one of them acts in its account. It
 	// may be set at the top level only.
 	AccessKeys map[string]string `yaml:"accessKeys"`
+	// Faults are the fault rules the emulator starts with. They may be set
+	// at the top level only: a rule names the account it is for.
+	Faults []Fault `yaml:"faults"`
 }
 
 // AccountIDs lists the accounts the manifest declares besides the default
@@ -296,6 +299,8 @@ func (m Manifest) validateAccounts() error {
 			return fmt.Errorf("accounts.%s: accounts cannot be declared inside an account", id)
 		case len(account.AccessKeys) > 0:
 			return fmt.Errorf("accounts.%s: accessKeys is set at the top level of the manifest only", id)
+		case len(account.Faults) > 0:
+			return fmt.Errorf("accounts.%s: faults is set at the top level of the manifest only; a fault names its account", id)
 		}
 		if err := account.validate(); err != nil {
 			return fmt.Errorf("accounts.%s: %w", id, err)
@@ -317,7 +322,7 @@ func (m Manifest) validateAccounts() error {
 			return fmt.Errorf("accessKeys: %q maps to %q, which is not an account id: it must be 12 digits", key, id)
 		}
 	}
-	return nil
+	return validateFaults(m.Faults)
 }
 
 func (m Manifest) validate() error {

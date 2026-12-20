@@ -130,7 +130,7 @@ func TestGoAPIReadsThroughTheLineage(t *testing.T) {
 	if err != nil || len(empty.Records) != 0 || empty.ShardEnded {
 		t.Fatalf("LATEST read = %+v, %v", empty, err)
 	}
-	if _, err := s.put(mustStream(t, s), []entry{{data: []byte("c"), pk: "k", hash: big.NewInt(0)}}); err != nil {
+	if _, err := s.put(mustStream(t, s), []entry{{data: []byte("c"), pk: "k", hash: big.NewInt(0)}}, false); err != nil {
 		t.Fatal(err)
 	}
 	after, err := s.ReadShard("orders", "shardId-000000000001", empty.Next, 0)

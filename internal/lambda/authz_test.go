@@ -87,7 +87,7 @@ func routingCalls(t *testing.T) []string {
 	}
 	var names []string
 	for name := range seen {
-		if !strings.HasPrefix(name, "route") && name != "authorize" {
+		if !strings.HasPrefix(name, "route") && name != "authorize" && name != "fault" {
 			names = append(names, name)
 		}
 	}

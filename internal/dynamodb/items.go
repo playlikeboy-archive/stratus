@@ -98,6 +98,9 @@ func (s *Service) putItemOp(in putItemInput) (any, error) {
 	if err != nil {
 		return nil, asConditionalCheckFailed(err, in.ReturnValuesOnConditionCheckFailure)
 	}
+	if err := s.consumeWrite(t, w); err != nil {
+		return nil, err
+	}
 	w.apply(s)
 	out := attributesOutput{ConsumedCapacity: singleWriteCapacity(capMode, t, in.TableName, w)}
 	if in.ReturnValues == "ALL_OLD" {
@@ -128,6 +131,9 @@ func (s *Service) deleteItemOp(in deleteItemInput) (any, error) {
 	w, err := t.prepareDelete(in.Key, cond)
 	if err != nil {
 		return nil, asConditionalCheckFailed(err, in.ReturnValuesOnConditionCheckFailure)
+	}
+	if err := s.consumeWrite(t, w); err != nil {
+		return nil, err
 	}
 	w.apply(s)
 	out := attributesOutput{ConsumedCapacity: singleWriteCapacity(capMode, t, in.TableName, w)}
@@ -168,6 +174,9 @@ func (s *Service) updateItemOp(in updateItemInput) (any, error) {
 	w, err := t.prepareUpdate(in.Key, upd, cond)
 	if err != nil {
 		return nil, asConditionalCheckFailed(err, in.ReturnValuesOnConditionCheckFailure)
+	}
+	if err := s.consumeWrite(t, w); err != nil {
+		return nil, err
 	}
 	w.apply(s)
 	return attributesOutput{
@@ -245,6 +254,9 @@ func (s *Service) getItemOp(in getItemInput) (any, error) {
 		return nil, err
 	}
 	item := t.get(in.Key)
+	if err := s.consumeRead(t, nil, attr.ItemSize(item), in.ConsistentRead); err != nil {
+		return nil, err
+	}
 	var cc *consumedCapacity
 	if capMode != "" {
 		ct := newCapacityTracker()

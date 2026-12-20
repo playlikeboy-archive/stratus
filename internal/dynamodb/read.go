@@ -45,6 +45,7 @@ type reader struct {
 	forward    bool
 	consistent bool
 	capMode    string
+	svc        *Service
 }
 
 // page is the response of Query and Scan.
@@ -69,7 +70,7 @@ func (s *Service) prepare(o readOptions, ctx *expr.Context, filterParam string) 
 	if err != nil {
 		return nil, err
 	}
-	r := &reader{t: t, ref: o.TableName, ix: t.base(), forward: true, consistent: o.ConsistentRead, capMode: capMode}
+	r := &reader{t: t, ref: o.TableName, ix: t.base(), forward: true, consistent: o.ConsistentRead, capMode: capMode, svc: s}
 	if o.IndexName != "" {
 		if r.ix = t.index(o.IndexName); r.ix == nil {
 			return nil, errValidation("The table does not have the specified index: %s", o.IndexName)
@@ -180,6 +181,9 @@ func (r *reader) read(candidates []attr.Item, start attr.Item) (page, error) {
 			out.LastEvaluatedKey = r.t.keyOfIndex(r.ix, item)
 			break
 		}
+	}
+	if err := r.svc.consumeRead(r.t, r.ix, size, r.consistent); err != nil {
+		return page{}, err
 	}
 	if r.capMode != "" {
 		ct := newCapacityTracker()

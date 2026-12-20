@@ -13,6 +13,7 @@ import (
 
 	"github.com/stratus-emulator/stratus/internal/awsapi"
 	"github.com/stratus-emulator/stratus/internal/clock"
+	"github.com/stratus-emulator/stratus/internal/fault"
 	"github.com/stratus-emulator/stratus/internal/gateway"
 	"github.com/stratus-emulator/stratus/internal/lambda"
 	"github.com/stratus-emulator/stratus/internal/manifest"
@@ -49,6 +50,12 @@ type Config struct {
 	// the default), deny what they do not allow (IAMEnforce), or allow
 	// everything and keep what would have been denied (IAMLog).
 	IAM IAMMode
+	// EnforceCapacity makes the services refuse what exceeds the capacity
+	// of a resource, as AWS does: DynamoDB the reads and writes beyond the
+	// provisioned throughput of a table or a global secondary index,
+	// Kinesis those beyond the limits of a shard of a stream in the
+	// provisioned mode. Off, the default, nothing is ever throttled.
+	EnforceCapacity bool
 }
 
 // Server is one emulator. It is ready as soon as New returns: the manifest's
@@ -89,6 +96,11 @@ type Server struct {
 	// enforcer authorizes the requests when IAM is not off; nil when it is,
 	// and then no service checks anything.
 	enforcer *enforcer
+	// faults holds the fault rules; every service asks it before it runs
+	// an operation.
+	faults *fault.Injector
+	// capacity reports whether the services enforce capacity limits.
+	capacity bool
 
 	// mu guards accounts.
 	mu       sync.RWMutex
@@ -131,7 +143,10 @@ func New(cfg Config) (*Server, error) {
 		buckets:    s3.New(cfg.Identity, cfg.Clock, dataDir),
 		accessKeys: cfg.Manifest.AccessKeys,
 		accounts:   map[string]*account{},
+		faults:     fault.NewInjector(),
+		capacity:   cfg.EnforceCapacity,
 	}
+	s.buckets.SetFaultInjector(s.faults)
 	if cfg.IAM != IAMOff {
 		s.enforcer = newEnforcer(s, cfg.IAM)
 		s.buckets.SetAuthorizer(s.enforcer)
@@ -142,6 +157,7 @@ func New(cfg Config) (*Server, error) {
 	if s.enforcer != nil {
 		s.tokens.SetAuthorizer(s.enforcer)
 	}
+	s.tokens.SetFaultInjector(s.faults)
 	s.tokens.SetAccounts(s.iamOf, func(key string) string { return s.callerOfKey(key).Account })
 	s.wireBuckets()
 	s.gateway = s.newGateway()
@@ -156,6 +172,10 @@ func New(cfg Config) (*Server, error) {
 	s.control.HandleFunc("POST /_stratus/expire-ttl", s.handleExpireTTL)
 	s.control.HandleFunc("GET /_stratus/iam/denials", s.handleIAMDenials)
 	s.control.HandleFunc("DELETE /_stratus/iam/denials", s.handleIAMDenials)
+	s.control.HandleFunc("GET /_stratus/faults", s.handleFaults)
+	s.control.HandleFunc("POST /_stratus/faults", s.handleFaults)
+	s.control.HandleFunc("DELETE /_stratus/faults", s.handleFaults)
+	s.control.HandleFunc("DELETE /_stratus/faults/{id}", s.handleFault)
 	// Kept so that health checks written for LocalStack keep working.
 	s.control.HandleFunc("GET /_localstack/health", s.handleLocalStackHealth)
 
@@ -316,6 +336,7 @@ func (s *Server) Reset() error {
 	s.buckets.Reset()
 	s.tokens.Reset()
 	s.ClearIAMDenials()
+	s.ClearFaults()
 	return s.applyManifest()
 }
 
@@ -331,7 +352,7 @@ func (s *Server) applyManifest() error {
 			return fmt.Errorf("account %s: %w", id, err)
 		}
 	}
-	return nil
+	return s.applyManifestFaults()
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -357,6 +378,9 @@ func (s *Server) handleReady(w http.ResponseWriter, _ *http.Request) {
 	}
 	if mode := s.IAMMode(); mode != IAMOff {
 		ready["iam"] = mode.String()
+	}
+	if s.capacity {
+		ready["capacity"] = "enforce"
 	}
 	awsapi.WriteJSON(w, "application/json", http.StatusOK, ready)
 }

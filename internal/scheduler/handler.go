@@ -57,6 +57,11 @@ func (s *Service) serve(w http.ResponseWriter, r *http.Request) (any, error) {
 			return nil, err
 		}
 	}
+	if op != "" && s.faults != nil {
+		if err := s.fault(r, op, name, body); err != nil {
+			return nil, err
+		}
+	}
 	switch op {
 	case "ListSchedules":
 		return s.listSchedulesOp(q)

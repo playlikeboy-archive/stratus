@@ -117,6 +117,11 @@ func (s *Service) runQuery(w http.ResponseWriter, r *http.Request) (string, map[
 			return action, nil, err
 		}
 	}
+	if s.faults != nil {
+		if err := s.fault(r, action, body); err != nil {
+			return action, nil, err
+		}
+	}
 	result, err := handle(s, r, body)
 	if err != nil {
 		return action, nil, err

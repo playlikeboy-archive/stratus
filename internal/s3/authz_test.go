@@ -112,7 +112,7 @@ func routingCalls(t *testing.T) map[string]bool {
 		}
 	}
 	for name := range seen {
-		if strings.HasPrefix(name, "route") || name == "authorize" || name == "checkPresignedExpiry" {
+		if strings.HasPrefix(name, "route") || name == "authorize" || name == "fault" || name == "checkPresignedExpiry" {
 			delete(seen, name)
 		}
 	}

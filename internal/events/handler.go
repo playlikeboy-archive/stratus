@@ -93,6 +93,11 @@ func (s *Service) serve(w http.ResponseWriter, r *http.Request) (any, error) {
 			return nil, err
 		}
 	}
+	if s.faults != nil {
+		if err := s.fault(r, name, body); err != nil {
+			return nil, err
+		}
+	}
 	return handle(s, body)
 }
 

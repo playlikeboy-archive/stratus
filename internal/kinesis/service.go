@@ -41,6 +41,12 @@ type Service struct {
 	clock    clock.Clock
 	// authz is set when IAM enforcement is on; nil checks nothing.
 	authz awsapi.Authorizer
+	// faults is set when faults can be injected; nil injects none.
+	faults awsapi.FaultInjector
+	// capacity is set when the limits of a shard are enforced; limitsMu
+	// guards every shard's limits.
+	capacity bool
+	limitsMu sync.Mutex
 
 	mu      sync.RWMutex
 	streams map[string]*stream
@@ -296,10 +302,15 @@ type entry struct {
 type placement struct {
 	shard string
 	seq   uint64
+	// throttled is a record its shard had no capacity left for: it was
+	// not stored.
+	throttled bool
 }
 
-// put appends the entries to st, in order, under one write lock.
-func (s *Service) put(st *stream, entries []entry) ([]placement, error) {
+// put appends the entries to st, in order, under one write lock. With
+// limited, a record beyond the limits of its shard is not stored but
+// marked throttled; the others are.
+func (s *Service) put(st *stream, entries []entry, limited bool) ([]placement, error) {
 	now := s.clock.Now().Truncate(time.Millisecond)
 	out := make([]placement, len(entries))
 	st.mu.Lock()
@@ -315,6 +326,10 @@ func (s *Service) put(st *stream, entries []entry) ([]placement, error) {
 		sh := st.route(h)
 		if sh == nil {
 			return nil, errInternal("No open shard holds the hash key " + h.String() + ".")
+		}
+		if limited && s.throttles(st) && !s.admitWrite(sh, len(e.data)+len(e.pk), now) {
+			out[i] = placement{shard: sh.id, throttled: true}
+			continue
 		}
 		st.lastSeq++
 		sh.append(record{seq: st.lastSeq, arrival: now, data: e.data, pk: e.pk})

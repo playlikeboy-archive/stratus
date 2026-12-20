@@ -49,6 +49,7 @@ func run(args []string) error {
 	scheduleInterval := flags.Duration("schedule-interval", 0, "how often to fire the EventBridge scheduled rules and the Scheduler schedules whose time has come, for example 10s; 0 only on POST /_stratus/fire-schedules")
 	var iam iamFlag
 	flags.Var(&iam, "enforce-iam", "evaluate IAM policies on every request: -enforce-iam denies what they do not allow, -enforce-iam=log allows it and logs what would be denied; off by default")
+	enforceCapacity := flags.Bool("enforce-capacity", false, "throttle what exceeds a resource's capacity, as AWS does: the provisioned throughput of a DynamoDB table or global secondary index, the limits of a shard of a provisioned Kinesis stream; off by default, when nothing is throttled")
 	var https tlsOptions
 	tlsListen := flags.String("tls-listen", "", "address to also serve HTTPS on, for example :4567")
 	flags.StringVar(&https.certFile, "tls-cert", "", "certificate file for -tls-listen; a self-signed one is generated when empty")
@@ -87,6 +88,7 @@ func run(args []string) error {
 
 		ScheduleInterval: *scheduleInterval,
 		IAM:              iam.mode,
+		EnforceCapacity:  *enforceCapacity,
 	})
 	if err != nil {
 		return fmt.Errorf("creating the manifest's resources: %w", err)

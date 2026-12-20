@@ -93,6 +93,13 @@ func (s *Service) route(q request, method string, segs []string) (int, any, erro
 			return 0, nil, err
 		}
 	}
+	if s.faults != nil {
+		if operation, resource, id := operationOf(method, segs); operation != "" {
+			if err := s.fault(q, operation, resource, id); err != nil {
+				return 0, nil, err
+			}
+		}
+	}
 	api, rest := segs[0], segs[1:]
 	switch {
 	case rest[0] == "functions" && len(rest) >= 2:

@@ -145,6 +145,7 @@ func (s *Service) updateTableOp(in updateTableInput) (any, error) {
 		t.payPerRequestAt = now
 	}
 	t.spec = norm
+	s.rebudget(t, now)
 	t.types = map[string]attr.Type{}
 	for _, k := range norm.keyAttributes() {
 		t.types[k.Name] = attr.Type(k.Type)

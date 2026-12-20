@@ -20,7 +20,8 @@ const (
 	ProjectInclude  = "INCLUDE"
 )
 
-// Billing modes. Neither is ever throttled.
+// Billing modes. A Provisioned table is throttled at its throughput only
+// with Service.EnforceCapacity; a PayPerRequest one never is.
 const (
 	PayPerRequest = "PAY_PER_REQUEST"
 	Provisioned   = "PROVISIONED"

@@ -23,7 +23,9 @@ type Service struct {
 	identity awsapi.Identity
 	clock    clock.Clock
 	// authz is set when IAM enforcement is on; nil checks nothing.
-	authz   awsapi.Authorizer
+	authz awsapi.Authorizer
+	// faults is set when faults can be injected; nil injects none.
+	faults  awsapi.FaultInjector
 	started time.Time
 
 	mu sync.Mutex
@@ -143,6 +145,12 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if s.authz != nil {
 		if err := s.authorize(q); err != nil {
+			awsquery.WriteError(w, namespace, err)
+			return
+		}
+	}
+	if s.faults != nil {
+		if err := s.fault(q); err != nil {
 			awsquery.WriteError(w, namespace, err)
 			return
 		}

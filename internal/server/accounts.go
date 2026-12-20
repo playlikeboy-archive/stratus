@@ -114,6 +114,15 @@ func (s *Server) newAccount(identity awsapi.Identity) *account {
 		}
 	}
 
+	for _, svc := range []interface{ SetFaultInjector(awsapi.FaultInjector) }{queues, streams, tables, secrets,
+		parameters, machines, identities, topics, bus, functions, a.schedules} {
+		svc.SetFaultInjector(s.faults)
+	}
+	if s.capacity {
+		tables.EnforceCapacity()
+		streams.EnforceCapacity()
+	}
+
 	machines.RegisterIntegration(sqsSendMessageResource, sqsSendMessage(a))
 	wireSNS(a)
 	// The AWS SDK integrations go through the account's routing, so that a

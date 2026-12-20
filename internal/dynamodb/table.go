@@ -30,6 +30,9 @@ type table struct {
 	payPerRequestAt time.Time
 	// throughput records the changes of the table's provisioned throughput.
 	throughput throughputChanges
+	// budgets are the capacity units left of the table and of its global
+	// secondary indexes, when capacity is enforced: see Service.budgetOf.
+	budgets map[string]*budget
 
 	parts map[string]*partition
 	order []string // the encoded partition keys, sorted
