@@ -46,14 +46,15 @@ func main() {
 			os.Exit(3)
 		}
 		out, _ := json.Marshal(map[string]any{
-			"input":    in,
-			"count":    count,
-			"greeting": os.Getenv("GREETING"),
-			"handler":  os.Getenv("_HANDLER"),
-			"function": os.Getenv("AWS_LAMBDA_FUNCTION_NAME"),
-			"version":  os.Getenv("AWS_LAMBDA_FUNCTION_VERSION"),
-			"arn":      resp.Header.Get("Lambda-Runtime-Invoked-Function-Arn"),
-			"deadline": resp.Header.Get("Lambda-Runtime-Deadline-Ms"),
+			"input":         in,
+			"count":         count,
+			"greeting":      os.Getenv("GREETING"),
+			"handler":       os.Getenv("_HANDLER"),
+			"function":      os.Getenv("AWS_LAMBDA_FUNCTION_NAME"),
+			"version":       os.Getenv("AWS_LAMBDA_FUNCTION_VERSION"),
+			"arn":           resp.Header.Get("Lambda-Runtime-Invoked-Function-Arn"),
+			"deadline":      resp.Header.Get("Lambda-Runtime-Deadline-Ms"),
+			"clientContext": resp.Header.Get("Lambda-Runtime-Client-Context"),
 		})
 		post(api+"/invocation/"+id+"/response", string(out))
 	}

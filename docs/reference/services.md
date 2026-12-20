@@ -823,4 +823,8 @@ EventBridge and S3 destinations (stored, a record for them is logged and dropped
 - An SQS mapping reads one batch at a time; Lambda scales to several pollers.
 - The DynamoDB on-failure record names its shard `stream`, as the emulated stream has one shard.
 - Weighted alias routing picks a version at random for each invocation.
+- `ClientContext` must be base64 of a JSON object (`InvalidRequestContentException` otherwise). A
+  native function gets it decoded, as JSON, in `Lambda-Runtime-Client-Context`, which is what the
+  runtime interface clients parse; an endpoint function gets the base64 in `X-Amz-Client-Context`,
+  as the Runtime Interface Emulator expects.
 - Permissions and function URL authentication are not enforced.
