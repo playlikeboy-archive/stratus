@@ -28,10 +28,16 @@ type Service struct {
 	// disabled ones included; seq is the latest sequence number given.
 	streams map[string]*stream
 	seq     uint64
+	// tokens are the ClientRequestTokens of the TransactWriteItems requests
+	// that succeeded in the last ten minutes.
+	tokens map[string]usedToken
 }
 
 func New(identity awsapi.Identity, c clock.Clock) *Service {
-	return &Service{identity: identity, clock: c, tables: map[string]*table{}, streams: map[string]*stream{}}
+	return &Service{
+		identity: identity, clock: c, tables: map[string]*table{}, streams: map[string]*stream{},
+		tokens: map[string]usedToken{},
+	}
 }
 
 func (s *Service) Name() string         { return "dynamodb" }
@@ -46,6 +52,7 @@ func (s *Service) Reset() {
 		st.wake()
 	}
 	s.streams = map[string]*stream{}
+	s.tokens = map[string]usedToken{}
 }
 
 // CreateTable creates a table, ACTIVE at once. It fails with a

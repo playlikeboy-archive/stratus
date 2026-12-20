@@ -1,6 +1,7 @@
 package dynamodb
 
 import (
+	"crypto/sha256"
 	"errors"
 
 	"github.com/stratus-emulator/stratus/internal/dynamodb/attr"
@@ -33,8 +34,9 @@ type transactWriteItem struct {
 
 type transactWriteItemsInput struct {
 	capacityInput
-	TransactItems      []transactWriteItem
-	ClientRequestToken string // accepted; idempotency is not emulated
+	TransactItems []transactWriteItem
+	// ClientRequestToken makes the request idempotent for ten minutes.
+	ClientRequestToken *string
 }
 
 type transactWriteItemsOutput struct {
@@ -52,8 +54,13 @@ type txAction struct {
 
 // transactWriteItemsOp checks every action, then applies all of them or, when
 // a condition fails or a change is invalid, none, cancelling the transaction
-// with one reason per action.
-func (s *Service) transactWriteItemsOp(in transactWriteItemsInput) (any, error) {
+// with one reason per action. request identifies the request, for one with
+// a ClientRequestToken: repeated within ten minutes of its success it changes
+// nothing and succeeds again, reporting the capacity of reading its items,
+// and the token of a successful request on any other request is an
+// IdempotentParameterMismatchException. A request that failed leaves its
+// token free.
+func (s *Service) transactWriteItemsOp(in transactWriteItemsInput, request [sha256.Size]byte) (any, error) {
 	capMode, err := in.wantCapacity()
 	if err != nil {
 		return nil, err
@@ -61,8 +68,18 @@ func (s *Service) transactWriteItemsOp(in transactWriteItemsInput) (any, error) 
 	if err := checkTransactSize(len(in.TransactItems)); err != nil {
 		return nil, err
 	}
+	if err := checkClientRequestToken(in.ClientRequestToken); err != nil {
+		return nil, err
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	replay, err := s.usedBefore(in.ClientRequestToken, request)
+	if err != nil {
+		return nil, err
+	}
+	if replay {
+		return transactWriteItemsOutput{ConsumedCapacity: s.replayCapacity(in, capMode)}, nil
+	}
 	actions := make([]txAction, len(in.TransactItems))
 	seen := map[string]bool{}
 	for i, item := range in.TransactItems {
@@ -97,6 +114,7 @@ func (s *Service) transactWriteItemsOp(in transactWriteItemsInput) (any, error) 
 	for _, w := range writes {
 		w.apply(s)
 	}
+	s.remember(in.ClientRequestToken, request)
 	return transactWriteItemsOutput{ConsumedCapacity: ct.list(capMode)}, nil
 }
 
