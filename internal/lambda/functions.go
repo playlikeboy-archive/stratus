@@ -355,7 +355,7 @@ func (s *Service) getFunction(ref, qualifierParam, baseURL string) (getFunctionO
 	if v.Code.ImageURI != "" {
 		out.Code = codeLocation{RepositoryType: "ECR", ImageUri: v.Code.ImageURI, ResolvedImageUri: v.Code.ImageURI}
 	} else {
-		out.Code = codeLocation{RepositoryType: "S3", Location: baseURL + ControlPath + "code/" + f.name + "/" + v.Code.File + ".zip"}
+		out.Code = codeLocation{RepositoryType: "S3", Location: baseURL + s.controlPath() + "code/" + f.name + "/" + v.Code.File + ".zip"}
 	}
 	if qualifier == "" {
 		out.Tags = maps.Clone(f.tags)

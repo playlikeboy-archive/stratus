@@ -2,6 +2,7 @@ package lambda
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"debug/elf"
 	"encoding/json"
@@ -328,7 +329,7 @@ func (s *Service) environment(t target, dir, api string) []string {
 		"AWS_LAMBDA_LOG_GROUP_NAME=/aws/lambda/" + t.name,
 		"AWS_LAMBDA_LOG_STREAM_NAME=" + now.Format("2006/01/02") + "/[" + t.version + "]" + strings.ReplaceAll(t.revision, "-", ""),
 		"AWS_LAMBDA_INITIALIZATION_TYPE=on-demand",
-		"AWS_ACCESS_KEY_ID=stratus",
+		"AWS_ACCESS_KEY_ID=" + cmp.Or(s.cfg.AccessKeyID, "stratus"),
 		"AWS_SECRET_ACCESS_KEY=stratus",
 		"AWS_SESSION_TOKEN=stratus",
 		"TZ=:UTC",

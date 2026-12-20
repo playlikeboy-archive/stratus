@@ -12,6 +12,7 @@
 package lambda
 
 import (
+	"cmp"
 	"context"
 	"net/http"
 	"os"
@@ -80,6 +81,14 @@ type Config struct {
 	// Dir is an existing directory the service owns: function code is kept
 	// in it, and native functions are unpacked under it.
 	Dir string
+	// AccessKeyID is the access key a function's process gets as
+	// AWS_ACCESS_KEY_ID, so that its calls back to the emulator act in the
+	// function's account. Empty: "stratus", which is the default account.
+	AccessKeyID string
+	// ControlPath is the path the service's ControlHandler is served at,
+	// which the function URLs and code locations it hands out start with.
+	// Empty: ControlPath, the default account's.
+	ControlPath string
 
 	SQS      *sqs.Service
 	Kinesis  *kinesis.Service
@@ -259,6 +268,9 @@ func New(cfg Config) *Service {
 	_ = os.RemoveAll(filepath.Join(s.dir, "run"))
 	return s
 }
+
+// controlPath is the path ControlHandler is served at.
+func (s *Service) controlPath() string { return cmp.Or(s.cfg.ControlPath, ControlPath) }
 
 func (s *Service) Name() string         { return "lambda" }
 func (s *Service) TargetPrefix() string { return "" }

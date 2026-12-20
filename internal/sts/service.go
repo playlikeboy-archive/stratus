@@ -20,11 +20,17 @@ import (
 
 const namespace = "https://sts.amazonaws.com/doc/2011-06-15/"
 
-// Service issues and remembers the temporary credentials of one emulator.
+// Service issues and remembers the temporary credentials of one emulator,
+// for every account of it: a role is assumed in the account its ARN names,
+// whichever account the caller is in.
 type Service struct {
-	identity awsapi.Identity
+	identity awsapi.Identity // the default account
 	clock    clock.Clock
-	iam      *iam.Service
+	iam      *iam.Service // the default account's IAM
+	// iamOf and accountOfKey are set by SetAccounts in an emulator with
+	// several accounts.
+	iamOf        func(account string) *iam.Service
+	accountOfKey func(accessKeyID string) string
 
 	mu       sync.Mutex
 	sessions map[string]*session // by access key id
@@ -35,6 +41,7 @@ type session struct {
 	secret, token string
 	expires       time.Time
 	userID, arn   string
+	account       string // the account the credentials act in
 	// kind is how the credentials were obtained: "role" for an assumed role,
 	// "session" for GetSessionToken, "federated" for GetFederationToken.
 	kind string
@@ -44,6 +51,55 @@ type session struct {
 // identities.
 func New(identity awsapi.Identity, c clock.Clock, identities *iam.Service) *Service {
 	return &Service{identity: identity, clock: c, iam: identities, sessions: map[string]*session{}}
+}
+
+// SetAccounts tells the service about the emulator's accounts: iamOf returns
+// the IAM of an account, nil when the emulator has no such account, and
+// accountOfKey the account an access key acts in. The account of a request
+// itself is its awsapi.Caller's.
+func (s *Service) SetAccounts(iamOf func(account string) *iam.Service, accountOfKey func(accessKeyID string) string) {
+	s.iamOf, s.accountOfKey = iamOf, accountOfKey
+}
+
+// identities is the IAM of account; nil when the emulator has none.
+func (s *Service) identities(account string) *iam.Service {
+	if s.iamOf != nil {
+		return s.iamOf(account)
+	}
+	if account == s.identity.Account {
+		return s.iam
+	}
+	return nil
+}
+
+// accountOf is the account the request acts in.
+func (s *Service) accountOf(q *awsquery.Request) string {
+	if c, ok := awsapi.CallerOf(q.HTTP.Context()); ok && c.Account != "" {
+		return c.Account
+	}
+	return s.identity.Account
+}
+
+// Session describes temporary credentials this service issued.
+type Session struct {
+	// Account is the account the credentials act in.
+	Account string
+	// ARN is the assumed-role or federated session, or, for GetSessionToken,
+	// the user the session is of.
+	ARN string
+	// Expired reports whether the credentials are past their expiration.
+	Expired bool
+}
+
+// Session finds the temporary credentials with the access key id.
+func (s *Service) Session(accessKeyID string) (Session, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	sess, ok := s.sessions[accessKeyID]
+	if !ok {
+		return Session{}, false
+	}
+	return Session{Account: sess.account, ARN: sess.arn, Expired: !s.clock.Now().Before(sess.expires)}, true
 }
 
 func (s *Service) Name() string         { return "sts" }
@@ -107,6 +163,7 @@ func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 type caller struct {
 	userID, arn string
 	kind        string // "root", "user", or a session's kind
+	account     string
 }
 
 // callerOf finds who signed q: a session of this STS, an IAM user's access
@@ -120,15 +177,18 @@ func (s *Service) callerOf(q *awsquery.Request) (caller, error) {
 		if !s.clock.Now().Before(sess.expires) {
 			return caller{}, errExpiredToken()
 		}
-		return caller{userID: sess.userID, arn: sess.arn, kind: sess.kind}, nil
+		return caller{userID: sess.userID, arn: sess.arn, kind: sess.kind, account: sess.account}, nil
 	}
-	if p, ok := s.iam.AccessKeyOwner(id); ok {
-		if !p.Active {
-			return caller{}, errInvalidClientTokenID()
+	account := s.accountOf(q)
+	if identities := s.identities(account); identities != nil {
+		if p, ok := identities.AccessKeyOwner(id); ok {
+			if !p.Active {
+				return caller{}, errInvalidClientTokenID()
+			}
+			return caller{userID: p.ID, arn: p.ARN, kind: "user", account: account}, nil
 		}
-		return caller{userID: p.ID, arn: p.ARN, kind: "user"}, nil
 	}
-	return caller{userID: s.identity.Account, arn: "arn:aws:iam::" + s.identity.Account + ":root", kind: "root"}, nil
+	return caller{userID: account, arn: "arn:aws:iam::" + account + ":root", kind: "root", account: account}, nil
 }
 
 type credentials struct {
@@ -139,9 +199,9 @@ type credentials struct {
 }
 
 // issue creates temporary credentials for the identity arn, valid for d.
-func (s *Service) issue(userID, arn, kind string, d time.Duration) credentials {
+func (s *Service) issue(account, userID, arn, kind string, d time.Duration) credentials {
 	sess := &session{secret: iam.NewSecret(), token: newSessionToken(), expires: s.clock.Now().Add(d),
-		userID: userID, arn: arn, kind: kind}
+		userID: userID, arn: arn, kind: kind, account: account}
 	id := iam.NewAccessKeyID("ASIA")
 	s.mu.Lock()
 	s.sessions[id] = sess
@@ -179,15 +239,16 @@ func (s *Service) getCallerIdentity(q *awsquery.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return callerIdentityResult{UserID: c.userID, Account: s.identity.Account, Arn: c.arn}, nil
+	return callerIdentityResult{UserID: c.userID, Account: c.account, Arn: c.arn}, nil
 }
 
 type accessKeyInfoResult struct {
 	Account string `xml:"Account"`
 }
 
-// getAccessKeyInfo answers the emulator's account for every key: there is
-// no other account.
+// getAccessKeyInfo answers the account the key acts in: that of the user or
+// session it belongs to, the key itself when it is an account id, else the
+// default account.
 func (s *Service) getAccessKeyInfo(q *awsquery.Request) (any, error) {
 	id := q.String("AccessKeyId")
 	if id == "" {
@@ -196,6 +257,15 @@ func (s *Service) getAccessKeyInfo(q *awsquery.Request) (any, error) {
 	if len(id) < 16 || len(id) > 128 {
 		return nil, errValidation("1 validation error detected: Value '" + id +
 			"' at 'accessKeyId' failed to satisfy constraint: Member must have length between 16 and 128")
+	}
+	s.mu.Lock()
+	sess, ok := s.sessions[id]
+	s.mu.Unlock()
+	switch {
+	case ok:
+		return accessKeyInfoResult{Account: sess.account}, nil
+	case s.accountOfKey != nil:
+		return accessKeyInfoResult{Account: s.accountOfKey(id)}, nil
 	}
 	return accessKeyInfoResult{Account: s.identity.Account}, nil
 }

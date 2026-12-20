@@ -1,5 +1,5 @@
-// Package awsapi holds what every emulated service shares: the fixed identity
-// of the emulator, the AWS error shape and the JSON-protocol response writers.
+// Package awsapi holds what every emulated service shares: the identity of an
+// account of the emulator, who a request comes from, the AWS error shape and the JSON-protocol response writers.
 package awsapi
 
 import (
@@ -16,7 +16,9 @@ const (
 	RequestIDHeader = "x-amzn-RequestId"
 )
 
-// Identity is the account and region every resource of one emulator lives in.
+// Identity is the account and region the resources of one account of an
+// emulator live in. An emulator has one Identity per account; the account a
+// request acts in is its Caller's.
 type Identity struct {
 	Account string
 	Region  string

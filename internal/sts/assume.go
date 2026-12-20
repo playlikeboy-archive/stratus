@@ -75,8 +75,10 @@ func (s *Service) readAssumption(q *awsquery.Request, needSessionName bool) (ass
 	}
 	maxDuration := roleMaxDuration
 	a.roleID = stableID("AROA", a.roleARN)
-	if role, ok := s.iam.Role(a.roleARN); ok {
-		a.roleID, a.roleName, maxDuration = role.ID, role.Name, role.MaxSessionDuration
+	if identities := s.identities(a.account); identities != nil {
+		if role, ok := identities.Role(a.roleARN); ok {
+			a.roleID, a.roleName, maxDuration = role.ID, role.Name, role.MaxSessionDuration
+		}
 	}
 	var err error
 	if a.duration, err = durationParam(q, defaultDuration, minDuration, roleMaxDuration); err != nil {
@@ -130,7 +132,7 @@ func (s *Service) grant(a assumption) (credentials, assumedRoleUser) {
 		AssumedRoleID: a.roleID + ":" + a.session,
 		Arn:           "arn:aws:sts::" + a.account + ":assumed-role/" + a.roleName + "/" + a.session,
 	}
-	return s.issue(user.AssumedRoleID, user.Arn, "role", time.Duration(a.duration)*time.Second), user
+	return s.issue(a.account, user.AssumedRoleID, user.Arn, "role", time.Duration(a.duration)*time.Second), user
 }
 
 type assumeRoleResult struct {
@@ -269,7 +271,7 @@ func (s *Service) getSessionToken(q *awsquery.Request) (any, error) {
 		return nil, err
 	}
 	d = min(d, maxDuration)
-	return sessionTokenResult{s.issue(c.userID, c.arn, "session", time.Duration(d)*time.Second)}, nil
+	return sessionTokenResult{s.issue(c.account, c.userID, c.arn, "session", time.Duration(d)*time.Second)}, nil
 }
 
 type federatedUser struct {
@@ -312,8 +314,8 @@ func (s *Service) getFederationToken(q *awsquery.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	user := federatedUser{FederatedUserID: s.identity.Account + ":" + name,
-		Arn: "arn:aws:sts::" + s.identity.Account + ":federated-user/" + name}
-	creds := s.issue(user.FederatedUserID, user.Arn, "federated", time.Duration(d)*time.Second)
+	user := federatedUser{FederatedUserID: c.account + ":" + name,
+		Arn: "arn:aws:sts::" + c.account + ":federated-user/" + name}
+	creds := s.issue(c.account, user.FederatedUserID, user.Arn, "federated", time.Duration(d)*time.Second)
 	return federationTokenResult{Credentials: creds, FederatedUser: user, PackedPolicySize: packed}, nil
 }
