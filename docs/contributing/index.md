@@ -35,9 +35,11 @@ The site's colours are the web panel's (`internal/server/ui/style.css`). When yo
 | Path | What |
 |---|---|
 | `cmd/stratus` | the binary: flags, signals, HTTPS |
-| `internal/server` | puts the services, the manifest, the state and the control endpoints together; the web panel |
+| `internal/server` | puts the services, the manifest, the state and the control endpoints together; the accounts, the IAM authorizer and the web panel |
 | `internal/gateway` | routes a request to its service |
-| `internal/<service>` | one AWS service: `sqs`, `kinesis`, `s3`, `dynamodb` (with `attr` and `expr`), `sfn` |
+| `internal/<service>` | one AWS service: `sqs`, `sns`, `kinesis`, `s3`, `dynamodb` (with `attr` and `expr`), `sfn`, `lambda`, `events` (EventBridge), `scheduler`, `secretsmanager`, `ssm`, `iam`, `sts`; each with an `authz.go` saying what IAM authorizes for every operation |
+| `internal/iampolicy` | evaluates IAM policies, for `-enforce-iam` |
+| `internal/awsquery`, `internal/eventstream` | the AWS query protocol (XML) and the event stream encoding, shared by the services that use them |
 | `internal/manifest` | reads, checks and applies the manifest; resolves `persistence` |
 | `internal/awsapi` | what the services share: identities, ARNs, errors, JSON |
 | `internal/clock` | the clock services read, faked in tests |
