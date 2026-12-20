@@ -32,6 +32,14 @@ is `InvalidParameterValue`, as is a missing one on removal. A policy set with `S
 or `CreateQueue` is kept as written and statements are added to it; removing the last statement
 removes the attribute. Both work in the JSON and the query protocol.
 
+**Validation.** A message body with a character outside the set SQS allows (`#x9`, `#xA`, `#xD`,
+`#x20`–`#xD7FF`, `#xE000`–`#xFFFD`, `#x10000`–`#x10FFFF`) is `InvalidMessageContents`; in
+`SendMessageBatch` it fails that entry only. A receipt handle the queue could never have issued
+(made up, or from another queue) is `ReceiptHandleIsInvalid` for `DeleteMessage`,
+`ChangeMessageVisibility` and their batches; a genuine but stale handle is accepted by
+`DeleteMessage` and deletes nothing, and is `MessageNotInflight` for `ChangeMessageVisibility`.
+`GetQueueAttributes` with a name SQS does not define is `InvalidAttributeName`.
+
 **Message move tasks** differ from SQS in a few ways:
 
 - A task moves every available message at once and is recorded as `COMPLETED`; it is never

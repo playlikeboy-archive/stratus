@@ -45,6 +45,14 @@ func errInvalidParameter(message string) *awsapi.Error {
 	return &awsapi.Error{Status: http.StatusBadRequest, Code: "InvalidParameterValue", Message: message}
 }
 
+func errInvalidMessageContents() *awsapi.Error {
+	return &awsapi.Error{
+		Status:  http.StatusBadRequest,
+		Code:    "InvalidMessageContents",
+		Message: "Invalid binary character in the message body. The message can contain only XML, JSON and unformatted text: #x9 | #xA | #xD | #x20 to #xD7FF | #xE000 to #xFFFD | #x10000 to #x10FFFF.",
+	}
+}
+
 func errMissingParameter(name string) *awsapi.Error {
 	return &awsapi.Error{
 		Status:  http.StatusBadRequest,

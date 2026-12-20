@@ -87,12 +87,22 @@ func TestQueryProtocol(t *testing.T) {
 
 	_, body = call("/", "Action", "ReceiveMessage", "QueueUrl", queueURL, "MaxNumberOfMessages", "10",
 		"AttributeName.1", "All", "MessageAttributeName.1", "All")
+	body0 := body
 	wantContains(t, body, "<Body>a &lt; b</Body>", "<ReceiptHandle>", "<Attribute><Name>SentTimestamp</Name>",
 		"<MessageAttribute><Name>k</Name><Value><DataType>String</DataType><StringValue>v</StringValue></Value></MessageAttribute>")
 
-	status, body = call("/", "Action", "DeleteMessage", "QueueUrl", queueURL, "ReceiptHandle", "stale")
-	if status != http.StatusOK || strings.Contains(body, "Result") {
-		t.Fatalf("DeleteMessage = %d %s", status, body)
+	status, body = call("/", "Action", "DeleteMessage", "QueueUrl", queueURL, "ReceiptHandle", "made-up")
+	wantContains(t, body, "<ErrorResponse", "<Code>ReceiptHandleIsInvalid</Code>")
+	if status != http.StatusBadRequest {
+		t.Fatalf("DeleteMessage with a made-up handle = %d %s", status, body)
+	}
+	_, after, _ := strings.Cut(body0, "<ReceiptHandle>")
+	receipt, _, _ := strings.Cut(after, "</ReceiptHandle>")
+	for range 2 { // the second delete is of a handle no longer current
+		status, body = call("/", "Action", "DeleteMessage", "QueueUrl", queueURL, "ReceiptHandle", receipt)
+		if status != http.StatusOK || strings.Contains(body, "Result") {
+			t.Fatalf("DeleteMessage = %d %s", status, body)
+		}
 	}
 
 	status, body = call("/", "Action", "GetQueueUrl", "QueueName", "missing")
