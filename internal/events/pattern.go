@@ -6,6 +6,7 @@ import (
 	"math"
 	"net/netip"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -17,8 +18,10 @@ import (
 
 const (
 	patternOr = "$or"
-	// maxNumeric bounds the numbers of numeric matching, as EventBridge does.
-	maxNumeric      = 5e9
+	// maxNumeric bounds the numbers of numeric matching: EventBridge compares
+	// them as doubles and matches integers exactly from -2^53 to 2^53
+	// (eb-event-patterns-content-based-filtering.html, "Numeric matching").
+	maxNumeric      = 1 << 53
 	maxPatternDepth = 32
 )
 
@@ -272,9 +275,9 @@ func compileNumeric(arg any) (matcher, error) {
 		if !ok {
 			return matcher{}, patternError("Value of %s must be numeric", op)
 		}
-		f, err := num.Float64()
-		if err != nil || math.Abs(f) > maxNumeric {
-			return matcher{}, patternError("Value of number must be between -5.0E9 and 5.0E9 inclusive")
+		f, ok := exactNumber(num)
+		if !ok {
+			return matcher{}, patternError("Value of number must be between -9007199254740992 and 9007199254740992 inclusive and exactly representable as a double: %s", num)
 		}
 		m.ranges = append(m.ranges, numericCmp{op: op, value: f})
 	}
@@ -499,7 +502,8 @@ func (m matcher) matchValue(v any) bool {
 		s, ok := v.(string)
 		return ok && wildcardMatch(m.str, s)
 	case matchNumeric:
-		n, ok := numberOf(v)
+		// A number EventBridge cannot hold exactly is not a number to it.
+		n, ok := exactNumberOf(v)
 		if !ok {
 			return false
 		}
@@ -540,6 +544,27 @@ func (r numericCmp) holds(n float64) bool {
 	default:
 		return n >= r.value
 	}
+}
+
+// exactNumber reads a number of numeric matching: one within ±2^53 that a
+// double holds, an integer written out exactly.
+func exactNumber(num json.Number) (float64, bool) {
+	f, err := num.Float64()
+	if err != nil || math.IsInf(f, 0) || math.IsNaN(f) || math.Abs(f) > maxNumeric {
+		return 0, false
+	}
+	if i, err := strconv.ParseInt(string(num), 10, 64); err == nil && int64(f) != i {
+		return 0, false
+	}
+	return f, true
+}
+
+func exactNumberOf(v any) (float64, bool) {
+	n, ok := v.(json.Number)
+	if !ok {
+		return 0, false
+	}
+	return exactNumber(n)
 }
 
 func numberOf(v any) (float64, bool) {
