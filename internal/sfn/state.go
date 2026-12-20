@@ -52,6 +52,7 @@ type state struct {
 	// Task
 	resource, baseResource string
 	waitToken              bool
+	jobRun                 bool // a .sync or .sync:2 resource: run a job
 	retry                  []*retrier
 	catch                  []*catcher
 	timeout, heartbeat     *float64

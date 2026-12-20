@@ -95,6 +95,8 @@ func classify(err error) error {
 	switch {
 	case errors.As(err, &ie):
 		return ie
+	case errors.Is(err, errCancelled), errors.Is(err, errExecTimeout), errors.Is(err, errHistoryFull):
+		return err // the end of the execution, not a failure of the task
 	case errors.Is(err, context.Canceled):
 		return errCancelled
 	default:

@@ -141,8 +141,9 @@ func (s *state) parseTaskTimersJSONata(m map[string]any) error {
 	if err := s.jsonataField(m, "HeartbeatSeconds", checkNumber(1, 99999999, true)); err != nil {
 		return err
 	}
-	if _, has := m["HeartbeatSeconds"]; has && !s.waitToken && !isActivityResource(s.baseResource) {
-		return fmt.Errorf("HeartbeatSeconds is supported only with the .waitForTaskToken pattern and activities")
+	timeout, hasTimeout := toFloat(m["TimeoutSeconds"])
+	if heartbeat, has := toFloat(m["HeartbeatSeconds"]); has && hasTimeout && heartbeat >= timeout {
+		return fmt.Errorf("HeartbeatSeconds must be smaller than TimeoutSeconds")
 	}
 	return nil
 }

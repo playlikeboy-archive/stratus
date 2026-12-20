@@ -55,13 +55,15 @@ func (s *Service) startExecutionTask(mode syncMode) Integration {
 		if err != nil {
 			return nil, stepFunctionsError(err)
 		}
-		if mode == syncNone {
-			v, err := s.describeExecution(arn)
-			if err != nil {
-				return nil, stepFunctionsError(err)
-			}
-			return json.Marshal(map[string]any{"ExecutionArn": arn, "StartDate": v.started.UnixMilli()})
+		v, err := s.describeExecution(arn)
+		if err != nil {
+			return nil, stepFunctionsError(err)
 		}
+		started, err := json.Marshal(map[string]any{"ExecutionArn": arn, "StartDate": v.started.UnixMilli()})
+		if err != nil || mode == syncNone {
+			return started, err
+		}
+		TaskSubmitted(ctx, started)
 		return s.awaitExecution(ctx, arn, mode)
 	}
 }

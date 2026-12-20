@@ -210,7 +210,7 @@ func TestDefinitionValidation(t *testing.T) {
 		{"ALL not alone", task(`,"Retry":[{"ErrorEquals":["States.ALL","X"]}]`), "States.ALL"},
 		{"ALL not last", task(`,"Retry":[{"ErrorEquals":["States.ALL"]},{"ErrorEquals":["X"]}]`), "last"},
 		{"bad backoff", task(`,"Retry":[{"ErrorEquals":["X"],"BackoffRate":0.5}]`), "BackoffRate"},
-		{"heartbeat without token", task(`,"HeartbeatSeconds":5`), "waitForTaskToken"},
+		{"heartbeat not under timeout", task(`,"HeartbeatSeconds":5,"TimeoutSeconds":5`), "smaller than TimeoutSeconds"},
 		{"Retry unknown field", task(`,"Retry":[{"ErrorEquals":["X"],"Foo":1}]`), "Foo"},
 		{"fail both error forms", `{"StartAt":"F","States":{"F":{"Type":"Fail","Error":"a","ErrorPath":"$.e"}}}`, "mutually exclusive"},
 		{"bad intrinsic", `{"StartAt":"A","States":{"A":{"Type":"Pass","Parameters":{"a.$":"States.Nope()"},"End":true}}}`, "States.Nope"},
