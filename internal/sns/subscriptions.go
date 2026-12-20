@@ -92,6 +92,9 @@ func (s *Service) subscribeLocked(in SubscribeInput) (string, func(), error) {
 		}
 		return pendingConfirmation, send, nil
 	}
+	if err := s.checkLargeSubscriptionLocked(t, in.Protocol); err != nil {
+		return "", nil, err
+	}
 	sub := &subscription{
 		arn: t.arn + ":" + awsapi.NewID(), topicARN: t.arn, protocol: in.Protocol, endpoint: in.Endpoint,
 		owner: s.identity.Account, authenticated: true, attrs: map[string]string{},

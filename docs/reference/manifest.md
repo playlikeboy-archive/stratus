@@ -345,6 +345,7 @@ put and its managed policies attached; those added through the API stay.
 | `name` | string | required | the topic name; ending in `.fifo` makes a FIFO topic |
 | `displayName` | string | `""` | `DisplayName` |
 | `contentBasedDeduplication` | bool | `false` | FIFO topics only |
+| `maximumMessageSize` | int | SNS's 262144 | `MaximumMessageSize`, 1024 to 1048576 bytes; above 262144 the topic takes only queue, Lambda and Firehose subscriptions, at most 100 |
 | `subscriptions[].queue` | string | required | a queue of the manifest; a FIFO queue only on a FIFO topic |
 | `subscriptions[].rawMessageDelivery` | bool | `false` | deliver the message itself, with its attributes, instead of SNS's JSON envelope |
 | `subscriptions[].filterPolicy` | map | none | the filter policy, written in YAML |

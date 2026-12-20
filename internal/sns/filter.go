@@ -18,6 +18,8 @@ import (
 
 const (
 	maxFilterCombinations = 150
+	maxWildcardComplexity = 100
+	maxWildcardsInPattern = 3
 	maxNumericMagnitude   = 1e9
 	filterOr              = "$or"
 )
@@ -47,6 +49,7 @@ const (
 	condNumeric
 	condExists
 	condCIDR
+	condWildcard
 )
 
 type condition struct {
@@ -94,6 +97,9 @@ func parseFilterPolicy(text string, body bool) (*filterPolicy, error) {
 	}
 	if n := p.combinations(); n > maxFilterCombinations {
 		return nil, filterError("Filter policy is too complex: %d combinations, at most %d", n, maxFilterCombinations)
+	}
+	if n := p.wildcardComplexity(); n > maxWildcardComplexity {
+		return nil, filterError("Rule is too complex - try using fewer wildcard characters or fewer repeating character sequences after a wildcard character: complexity %d, at most %d", n, maxWildcardComplexity)
 	}
 	return p, nil
 }
@@ -204,6 +210,15 @@ func parseOperator(key, op string, arg any) (condition, error) {
 		}
 		kind := map[string]condKind{"prefix": condPrefix, "suffix": condSuffix, "equals-ignore-case": condEqualsIgnoreCase}[op]
 		return condition{kind: kind, str: s}, nil
+	case "wildcard":
+		s, ok := arg.(string)
+		if !ok {
+			return condition{}, filterError("wildcard match pattern must be a string (key %q)", key)
+		}
+		if err := checkWildcard(key, s); err != nil {
+			return condition{}, err
+		}
+		return condition{kind: condWildcard, str: s}, nil
 	case "exists":
 		b, ok := arg.(bool)
 		if !ok {
@@ -288,7 +303,7 @@ func parseAnythingBut(key string, arg any) (condition, error) {
 			return condition{}, filterError("anything-but takes one operator (key %q)", key)
 		}
 		for op, inner := range v {
-			if op != "prefix" && op != "suffix" && op != "equals-ignore-case" {
+			if op != "prefix" && op != "suffix" && op != "equals-ignore-case" && op != "wildcard" {
 				return condition{}, filterError("Unsupported anything-but pattern: %s (key %q)", op, key)
 			}
 			parsed, err := parseOperator(key, op, inner)
@@ -298,7 +313,7 @@ func parseAnythingBut(key string, arg any) (condition, error) {
 			c.but = []condition{parsed}
 		}
 	default:
-		return condition{}, filterError("anything-but takes a string, a number, a list of them or a prefix or suffix (key %q)", key)
+		return condition{}, filterError("anything-but takes a string, a number, a list of them or a prefix, suffix, equals-ignore-case or wildcard (key %q)", key)
 	}
 	return c, nil
 }
@@ -323,6 +338,98 @@ func (p *filterPolicy) combinations() int {
 	return total
 }
 
+// checkWildcard refuses consecutive wildcards, escapes other than \* and \\,
+// and more than three wildcards in one pattern.
+func checkWildcard(key, pattern string) error {
+	stars, prevStar := 0, false
+	for i := 0; i < len(pattern); i++ {
+		switch pattern[i] {
+		case '*':
+			if prevStar {
+				return filterError("Consecutive wildcard characters at pos %d (key %q)", i, key)
+			}
+			prevStar = true
+			stars++
+			continue
+		case '\\':
+			if i+1 >= len(pattern) || (pattern[i+1] != '*' && pattern[i+1] != '\\') {
+				return filterError("Invalid escape character at pos %d (key %q)", i, key)
+			}
+			i++
+		}
+		prevStar = false
+	}
+	if stars > maxWildcardsInPattern {
+		return filterError("A wildcard pattern may have at most %d wildcard characters (key %q)", maxWildcardsInPattern, key)
+	}
+	return nil
+}
+
+// wildcardCount counts the unescaped wildcards of a checked pattern.
+func wildcardCount(pattern string) int {
+	n := 0
+	for i := 0; i < len(pattern); i++ {
+		switch pattern[i] {
+		case '\\':
+			i++
+		case '*':
+			n++
+		}
+	}
+	return n
+}
+
+// wildcardPoints is what a pattern adds to the complexity of its key: one
+// wildcard is 1 point, several 3 points each; anything-but is 1 point, or
+// the points of its wildcard if more.
+func (c condition) wildcardPoints() (int, bool) {
+	switch c.kind {
+	case condWildcard:
+		n := wildcardCount(c.str)
+		if n > 1 {
+			return 3 * n, true
+		}
+		return n, true
+	case condAnythingBut:
+		points, wild := 1, false
+		for _, inner := range c.but {
+			if p, ok := inner.wildcardPoints(); ok {
+				wild = true
+				points = max(points, p)
+			}
+		}
+		return points, wild
+	}
+	return 0, false
+}
+
+// wildcardComplexity adds up, over the keys with a wildcard pattern, the sum
+// of the points of their patterns times the number of their patterns.
+func (p *filterPolicy) wildcardComplexity() int {
+	total := 0
+	for _, f := range p.fields {
+		if f.nested != nil {
+			total += f.nested.wildcardComplexity()
+			continue
+		}
+		points, wild := 0, false
+		for _, c := range f.conds {
+			n, ok := c.wildcardPoints()
+			points += n
+			wild = wild || ok
+		}
+		if wild {
+			total += points * len(f.conds)
+		}
+	}
+	for _, group := range p.or {
+		for _, sub := range group {
+			total += sub.wildcardComplexity()
+		}
+	}
+	return total
+}
+
 func saturatingMul(a, b int) int {
 	if a > 1<<20 || b > 1<<20 {
 		return 1 << 30
@@ -333,18 +440,24 @@ func saturatingMul(a, b int) int {
 // matchAttributes tells whether a message with these attributes passes a
 // policy of the MessageAttributes scope.
 func (p *filterPolicy) matchAttributes(attrs map[string]MessageAttribute) bool {
+	return p.matchAttrs(attrs, len(attrs) > 0)
+}
+
+// matchAttrs matches attrs; nonEmpty tells whether the message has an attribute
+// at all, without which "exists": false matches nothing.
+func (p *filterPolicy) matchAttrs(attrs map[string]MessageAttribute, nonEmpty bool) bool {
 	for _, f := range p.fields {
 		a, ok := attrs[f.name]
 		var values []filterValue
 		if ok {
 			values = attributeValues(a)
 		}
-		if !matchField(f.conds, ok, values) {
+		if !matchField(f.conds, ok, nonEmpty, values) {
 			return false
 		}
 	}
 	for _, group := range p.or {
-		if !slices.ContainsFunc(group, func(sub *filterPolicy) bool { return sub.matchAttributes(attrs) }) {
+		if !slices.ContainsFunc(group, func(sub *filterPolicy) bool { return sub.matchAttrs(attrs, nonEmpty) }) {
 			return false
 		}
 	}
@@ -403,7 +516,9 @@ func jsonScalar(v any) (filterValue, bool) {
 }
 
 // matchBody tells whether a message passes a policy of the MessageBody
-// scope; a body that is not a JSON object passes no policy with a key.
+// scope; a body that is not a JSON object passes no policy with a key. A
+// body without any property matches no "exists": false, as a message without
+// attributes does not in the MessageAttributes scope.
 func (p *filterPolicy) matchBody(message string) bool {
 	dec := json.NewDecoder(strings.NewReader(message))
 	dec.UseNumber()
@@ -411,14 +526,14 @@ func (p *filterPolicy) matchBody(message string) bool {
 	if err := dec.Decode(&object); err != nil {
 		object = nil
 	}
-	return p.matchObject(object)
+	return p.matchObject(object, len(object) > 0)
 }
 
-func (p *filterPolicy) matchObject(object map[string]any) bool {
+func (p *filterPolicy) matchObject(object map[string]any, nonEmpty bool) bool {
 	for _, f := range p.fields {
 		value, ok := object[f.name]
 		if f.nested != nil {
-			if !matchNested(f.nested, value) {
+			if !matchNested(f.nested, value, nonEmpty) {
 				return false
 			}
 			continue
@@ -435,12 +550,12 @@ func (p *filterPolicy) matchObject(object map[string]any) bool {
 				values = []filterValue{v}
 			}
 		}
-		if !matchField(f.conds, ok, values) {
+		if !matchField(f.conds, ok, nonEmpty, values) {
 			return false
 		}
 	}
 	for _, group := range p.or {
-		if !slices.ContainsFunc(group, func(sub *filterPolicy) bool { return sub.matchObject(object) }) {
+		if !slices.ContainsFunc(group, func(sub *filterPolicy) bool { return sub.matchObject(object, nonEmpty) }) {
 			return false
 		}
 	}
@@ -449,25 +564,26 @@ func (p *filterPolicy) matchObject(object map[string]any) bool {
 
 // matchNested matches a nested policy against an object, or against any
 // object of an array.
-func matchNested(p *filterPolicy, value any) bool {
+func matchNested(p *filterPolicy, value any, nonEmpty bool) bool {
 	switch v := value.(type) {
 	case map[string]any:
-		return p.matchObject(v)
+		return p.matchObject(v, nonEmpty)
 	case []any:
 		return slices.ContainsFunc(v, func(item any) bool {
 			object, ok := item.(map[string]any)
-			return ok && p.matchObject(object)
+			return ok && p.matchObject(object, nonEmpty)
 		})
 	}
-	return p.matchObject(nil)
+	return p.matchObject(nil, nonEmpty)
 }
 
 // matchField tells whether a key passes: one of its conditions matches the
-// key's presence or one of its values.
-func matchField(conds []condition, present bool, values []filterValue) bool {
+// key's presence or one of its values. nonEmpty tells whether the message has an
+// attribute (or body property) at all: "exists": false needs one.
+func matchField(conds []condition, present, nonEmpty bool, values []filterValue) bool {
 	for _, c := range conds {
 		if c.kind == condExists {
-			if c.flag == present {
+			if c.flag == present && (present || nonEmpty) {
 				return true
 			}
 			continue
@@ -495,6 +611,8 @@ func (c condition) matches(v filterValue) bool {
 		return v.kind == condString && strings.HasPrefix(v.str, c.str)
 	case condSuffix:
 		return v.kind == condString && strings.HasSuffix(v.str, c.str)
+	case condWildcard:
+		return v.kind == condString && wildcardMatch(c.str, v.str)
 	case condEqualsIgnoreCase:
 		return v.kind == condString && strings.EqualFold(v.str, c.str)
 	case condNumeric:
@@ -529,6 +647,42 @@ func (c condition) inRange(n float64) bool {
 		if !ok {
 			return false
 		}
+	}
+	return true
+}
+
+// wildcardMatch matches s against a wildcard pattern, in which * matches any
+// run of characters and \* and \\ stand for * and \.
+func wildcardMatch(pattern, s string) bool {
+	var parts []string // the literal runs between the wildcards
+	var cur strings.Builder
+	for i := 0; i < len(pattern); i++ {
+		switch c := pattern[i]; {
+		case c == '\\' && i+1 < len(pattern):
+			i++
+			cur.WriteByte(pattern[i])
+		case c == '*':
+			parts = append(parts, cur.String())
+			cur.Reset()
+		default:
+			cur.WriteByte(c)
+		}
+	}
+	parts = append(parts, cur.String())
+	if len(parts) == 1 {
+		return s == parts[0]
+	}
+	first, last := parts[0], parts[len(parts)-1]
+	if len(s) < len(first)+len(last) || !strings.HasPrefix(s, first) || !strings.HasSuffix(s, last) {
+		return false
+	}
+	s = s[len(first) : len(s)-len(last)]
+	for _, mid := range parts[1 : len(parts)-1] {
+		i := strings.Index(s, mid)
+		if i < 0 {
+			return false
+		}
+		s = s[i+len(mid):]
 	}
 	return true
 }

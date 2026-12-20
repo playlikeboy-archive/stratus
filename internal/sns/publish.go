@@ -6,12 +6,13 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/stratus-emulator/stratus/internal/awsapi"
 )
 
 const (
-	maxMessageBytes = 256 * 1024
 	maxSubjectChars = 100
 	maxAttrName     = 256
 	structureJSON   = "json"
@@ -200,7 +201,7 @@ func checkPublish(t *topic, in *PublishInput) (messageSet, error) {
 	if err := checkMessageAttributes(in.Attributes); err != nil {
 		return messageSet{}, err
 	}
-	if messageSize(in.Message, in.Attributes) > maxMessageBytes {
+	if messageSize(in.Message, in.Attributes) > t.maxMessageBytes() {
 		return messageSet{}, errInvalidParameter("Message too long")
 	}
 	messages := messageSet{fallback: in.Message}
@@ -250,13 +251,18 @@ func checkPublish(t *topic, in *PublishInput) (messageSet, error) {
 	return messages, nil
 }
 
+// checkSubject applies SNS's rules for a subject: UTF-8 text with no line
+// breaks or control characters, at most 100 characters (not bytes) long.
 func checkSubject(subject string) error {
-	if len(subject) > maxSubjectChars {
-		return errInvalidParameter("Subject")
+	if !utf8.ValidString(subject) {
+		return errInvalidParameter("Subject Reason: must be UTF-8 text")
+	}
+	if utf8.RuneCountInString(subject) > maxSubjectChars {
+		return errInvalidParameter("Subject Reason: must be at most " + strconv.Itoa(maxSubjectChars) + " characters long")
 	}
 	for _, r := range subject {
-		if r < 0x20 || r > 0x7e {
-			return errInvalidParameter("Subject")
+		if unicode.IsControl(r) || r == '\u2028' || r == '\u2029' {
+			return errInvalidParameter("Subject Reason: must not contain line breaks or control characters")
 		}
 	}
 	return nil

@@ -91,6 +91,9 @@ type SendInput struct {
 	// DeduplicationID is required on a FIFO queue without content-based
 	// deduplication and rejected on a standard queue.
 	DeduplicationID string
+	// FromTopic marks a message SNS delivers: the queue's MaximumMessageSize
+	// does not apply to it, only the most SQS takes.
+	FromTopic bool
 }
 
 // SendOutput describes a sent message.

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"maps"
+	"regexp"
 	"slices"
 	"strconv"
 
@@ -17,14 +18,37 @@ const (
 
 	maxDisplayName = 100
 	listPageSize   = 100
+
+	attrMaxMessageSize = "MaximumMessageSize"
+	// defaultMaxMessageBytes is the limit of a topic without MaximumMessageSize;
+	// a topic may set it from minTopicMessageBytes to maxTopicMessageBytes.
+	defaultMaxMessageBytes = 256 * 1024
+	minTopicMessageBytes   = 1024
+	maxTopicMessageBytes   = 1024 * 1024
+	// maxLargeTopicSubscriptions is the most subscriptions a topic whose
+	// MaximumMessageSize is above the default may have.
+	maxLargeTopicSubscriptions = 100
 )
+
+// feedbackProtocols are the endpoint kinds whose delivery status a topic can
+// log: <kind>SuccessFeedbackRoleArn, <kind>FailureFeedbackRoleArn and
+// <kind>SuccessFeedbackSampleRate.
+var feedbackProtocols = []string{"HTTP", "Firehose", "Lambda", "Application", "SQS"}
+
+// largeMessageProtocols are the protocols a topic with a MaximumMessageSize
+// above the default delivers to.
+var largeMessageProtocols = map[string]bool{protocolSQS: true, "firehose": true, "lambda": true}
+
+var validRoleARN = regexp.MustCompile(`^arn:aws[a-z-]*:iam::\d{12}:role/[\w+=,.@/-]{1,512}$`)
+
+type topicAttribute struct {
+	fifoOnly bool
+	check    func(string) bool
+}
 
 // topicAttributes are the attributes CreateTopic and SetTopicAttributes take,
 // with the check of a value; fifoOnly ones are refused on a standard topic.
-var topicAttributes = map[string]struct {
-	fifoOnly bool
-	check    func(string) bool
-}{
+var topicAttributes = map[string]topicAttribute{
 	"DisplayName":               {check: func(v string) bool { return len(v) <= maxDisplayName }},
 	"Policy":                    {check: isJSONObjectOrEmpty},
 	"DeliveryPolicy":            {check: isJSONObjectOrEmpty},
@@ -34,6 +58,27 @@ var topicAttributes = map[string]struct {
 	"ContentBasedDeduplication": {fifoOnly: true, check: isBool},
 	"FifoThroughputScope":       {fifoOnly: true, check: func(v string) bool { return v == "Topic" || v == "MessageGroup" }},
 	"ArchivePolicy":             {fifoOnly: true, check: isJSONObjectOrEmpty},
+	attrMaxMessageSize:          {check: isTopicMessageSize},
+}
+
+func init() {
+	for _, kind := range feedbackProtocols {
+		topicAttributes[kind+"SuccessFeedbackRoleArn"] = topicAttribute{check: isRoleARNOrEmpty}
+		topicAttributes[kind+"FailureFeedbackRoleArn"] = topicAttribute{check: isRoleARNOrEmpty}
+		topicAttributes[kind+"SuccessFeedbackSampleRate"] = topicAttribute{check: isSampleRate}
+	}
+}
+
+func isRoleARNOrEmpty(v string) bool { return v == "" || validRoleARN.MatchString(v) }
+
+func isSampleRate(v string) bool {
+	n, err := strconv.Atoi(v)
+	return err == nil && n >= 0 && n <= 100
+}
+
+func isTopicMessageSize(v string) bool {
+	n, err := strconv.Atoi(v)
+	return err == nil && n >= minTopicMessageBytes && n <= maxTopicMessageBytes
 }
 
 func isBool(v string) bool { return v == "true" || v == "false" }
@@ -61,6 +106,10 @@ func checkTopicAttributes(attrs map[string]string, fifo, create bool) error {
 			return errInvalidParameter("Attributes Reason: " + name + " is only valid for FIFO topics")
 		}
 		if !spec.check(value) {
+			if name == attrMaxMessageSize {
+				return errInvalidParameter("Attributes Reason: MaximumMessageSize must be an integer from " +
+					strconv.Itoa(minTopicMessageBytes) + " to " + strconv.Itoa(maxTopicMessageBytes))
+			}
 			return errInvalidParameter("Attributes Reason: invalid value for " + name)
 		}
 	}
@@ -233,7 +282,59 @@ func (s *Service) SetTopicAttribute(arn, name, value string) error {
 	if err := checkTopicAttributes(map[string]string{name: value}, t.fifo, false); err != nil {
 		return err
 	}
+	if name == attrMaxMessageSize {
+		if err := s.checkLargeMessagesLocked(t, value); err != nil {
+			return err
+		}
+	}
 	t.attrs[name] = value
+	return nil
+}
+
+// maxMessageBytes is the most a message published to the topic may hold, in
+// its body and attributes together.
+func (t *topic) maxMessageBytes() int {
+	if n, err := strconv.Atoi(t.attrs[attrMaxMessageSize]); err == nil {
+		return n
+	}
+	return defaultMaxMessageBytes
+}
+
+// checkLargeMessagesLocked checks that the topic can take a MaximumMessageSize
+// of value: above the default it must have at most 100 subscriptions, all of
+// protocols that take large messages.
+func (s *Service) checkLargeMessagesLocked(t *topic, value string) error {
+	if n, _ := strconv.Atoi(value); n <= defaultMaxMessageBytes {
+		return nil
+	}
+	subs := s.subsOfLocked(t)
+	if len(subs) > maxLargeTopicSubscriptions {
+		return errInvalidParameter("Attributes Reason: a topic with a MaximumMessageSize above 262144 may have at most " +
+			strconv.Itoa(maxLargeTopicSubscriptions) + " subscriptions")
+	}
+	for _, sub := range subs {
+		if !largeMessageProtocols[sub.protocol] {
+			return errInvalidParameter("Attributes Reason: a topic with a MaximumMessageSize above 262144 supports only sqs, " +
+				"firehose and lambda subscriptions; it has a " + sub.protocol + " subscription")
+		}
+	}
+	return nil
+}
+
+// checkLargeSubscriptionLocked checks that a topic with a MaximumMessageSize
+// above the default can take one more subscription of the protocol.
+func (s *Service) checkLargeSubscriptionLocked(t *topic, protocol string) error {
+	if t.maxMessageBytes() <= defaultMaxMessageBytes {
+		return nil
+	}
+	if !largeMessageProtocols[protocol] {
+		return errInvalidParameter("Invalid protocol type: " + protocol + " for a topic with a MaximumMessageSize above 262144; " +
+			"it supports sqs, firehose and lambda")
+	}
+	if len(s.subsOfLocked(t)) >= maxLargeTopicSubscriptions {
+		return errInvalidParameter("a topic with a MaximumMessageSize above 262144 may have at most " +
+			strconv.Itoa(maxLargeTopicSubscriptions) + " subscriptions")
+	}
 	return nil
 }
 

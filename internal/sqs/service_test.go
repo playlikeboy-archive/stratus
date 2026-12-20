@@ -180,7 +180,8 @@ func TestChangeVisibility(t *testing.T) {
 	}
 	fake.Advance(defaultVisibility)
 	wantCode(t, s.ChangeVisibility("jobs", again[0].Receipt, time.Minute), "MessageNotInflight")
-	wantCode(t, s.ChangeVisibility("jobs", "unknown", time.Minute), "MessageNotInflight")
+	wantCode(t, s.ChangeVisibility("jobs", got[0].Receipt, time.Minute), "MessageNotInflight") // superseded
+	wantCode(t, s.ChangeVisibility("jobs", "unknown", time.Minute), "ReceiptHandleIsInvalid")
 }
 
 func TestUnknownQueue(t *testing.T) {

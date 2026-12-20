@@ -3,8 +3,6 @@ package sqs
 import (
 	"context"
 	"time"
-
-	"github.com/stratus-emulator/stratus/internal/awsapi"
 )
 
 // Receive returns up to in.Max visible messages and hides them for the
@@ -114,7 +112,7 @@ func (q *queue) deliver(m *message, visibility time.Duration, now time.Time) Rec
 	if m.receipt != "" {
 		delete(q.receipts, m.receipt)
 	}
-	m.receipt = awsapi.NewID()
+	m.receipt = q.newReceipt(m)
 	q.receipts[m.receipt] = m
 	m.visibleAt = now.Add(visibility)
 	return Received{
@@ -169,7 +167,8 @@ func nextVisible(q *queue, now time.Time) time.Time {
 }
 
 // Delete removes the message the receipt handle was issued for. A handle that
-// is no longer current deletes nothing, as in SQS.
+// is no longer current deletes nothing, as in SQS; one this queue could never
+// have issued is ReceiptHandleIsInvalid.
 func (s *Service) Delete(name, receipt string) error {
 	if receipt == "" {
 		return errReceiptHandleInvalid()
@@ -186,13 +185,15 @@ func (s *Service) Delete(name, receipt string) error {
 // deleteLocked removes the message with the receipt handle. Removing an
 // in-flight message frees its FIFO group, so waiting receivers look again.
 func deleteLocked(q *queue, receipt string) error {
-	if receipt == "" {
-		return errReceiptHandleInvalid()
+	m, ok := q.receipts[receipt]
+	if !ok {
+		if !q.issued(receipt) {
+			return errReceiptHandleInvalid()
+		}
+		return nil
 	}
-	if m, ok := q.receipts[receipt]; ok {
-		q.remove(m)
-		wake(q)
-	}
+	q.remove(m)
+	wake(q)
 	return nil
 }
 
@@ -211,14 +212,14 @@ func (s *Service) ChangeVisibility(name, receipt string, timeout time.Duration) 
 }
 
 func (s *Service) changeVisibilityLocked(q *queue, receipt string, timeout time.Duration) error {
-	if receipt == "" {
-		return errReceiptHandleInvalid()
-	}
 	if timeout < 0 || timeout > maxVisibility {
 		return errInvalidParameter("Value " + seconds(timeout) + " for parameter VisibilityTimeout is invalid. " +
 			"Reason: Must be between 0 and " + seconds(maxVisibility) + ", if provided.")
 	}
 	m, ok := q.receipts[receipt]
+	if !ok && !q.issued(receipt) {
+		return errReceiptHandleInvalid()
+	}
 	now := s.clock.Now()
 	if !ok || !m.visibleAt.After(now) {
 		return errMessageNotInflight()

@@ -173,6 +173,19 @@ func (s *Service) listQueues(r *http.Request, in listQueuesInput) (any, error) {
 	return s.queueURLs(r, names, next), nil
 }
 
+// queueAttributeNames are the names GetQueueAttributes takes; any other is
+// InvalidAttributeName. A name the queue has no value for (a FIFO attribute
+// of a standard queue) is simply not returned.
+var queueAttributeNames = map[string]bool{
+	"All": true, "ApproximateNumberOfMessages": true, "ApproximateNumberOfMessagesDelayed": true,
+	"ApproximateNumberOfMessagesNotVisible": true, "ContentBasedDeduplication": true, "CreatedTimestamp": true,
+	"DeduplicationScope": true, "DelaySeconds": true, "FifoQueue": true, "FifoThroughputLimit": true,
+	"KmsDataKeyReusePeriodSeconds": true, "KmsMasterKeyId": true, "LastModifiedTimestamp": true,
+	"MaximumMessageSize": true, "MessageRetentionPeriod": true, "Policy": true, "QueueArn": true,
+	"ReceiveMessageWaitTimeSeconds": true, "RedriveAllowPolicy": true, "RedrivePolicy": true,
+	"SqsManagedSseEnabled": true, "VisibilityTimeout": true,
+}
+
 type getQueueAttributesInput struct {
 	QueueUrl       string //nolint:revive // the wire name
 	AttributeNames []string
@@ -182,6 +195,11 @@ func (s *Service) getQueueAttributes(_ *http.Request, in getQueueAttributesInput
 	all, err := s.Attributes(queueName(in.QueueUrl))
 	if err != nil {
 		return nil, err
+	}
+	for _, name := range in.AttributeNames {
+		if !queueAttributeNames[name] {
+			return nil, errInvalidAttributeName(name)
+		}
 	}
 	if len(in.AttributeNames) == 0 {
 		return empty{}, nil

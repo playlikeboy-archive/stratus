@@ -24,8 +24,11 @@ type Topic struct {
 	Name        string `yaml:"name"`
 	DisplayName string `yaml:"displayName"`
 	// ContentBasedDeduplication applies to a FIFO topic.
-	ContentBasedDeduplication bool                `yaml:"contentBasedDeduplication"`
-	Subscriptions             []TopicSubscription `yaml:"subscriptions"`
+	ContentBasedDeduplication bool `yaml:"contentBasedDeduplication"`
+	// MaximumMessageSize is the topic's MaximumMessageSize in bytes, 1024 to
+	// 1048576; 0 leaves SNS's default of 262144.
+	MaximumMessageSize int                 `yaml:"maximumMessageSize"`
+	Subscriptions      []TopicSubscription `yaml:"subscriptions"`
 	// Persistence keeps the data of this topic and its subscriptions across a
 	// restart of an emulator given -state-dir; unset, it follows the service's.
 	Persistence *bool `yaml:"persistence"`
@@ -52,6 +55,8 @@ func (s SNS) validate(queues map[string]bool) error {
 			return fmt.Errorf("sns.topics: %q is declared twice", t.Name)
 		case t.ContentBasedDeduplication && !strings.HasSuffix(t.Name, ".fifo"):
 			return fmt.Errorf("sns.topics: %q sets contentBasedDeduplication but is not a FIFO topic: its name must end in .fifo", t.Name)
+		case t.MaximumMessageSize != 0 && (t.MaximumMessageSize < 1024 || t.MaximumMessageSize > 1048576):
+			return fmt.Errorf("sns.topics: %q has maximumMessageSize %d; it is 1024 to 1048576 bytes", t.Name, t.MaximumMessageSize)
 		}
 		topics[t.Name] = true
 		for j, sub := range t.Subscriptions {
@@ -90,7 +95,10 @@ func (s SNS) checkBucketTopic(bucket string, n BucketNotification) error {
 // exist, as after a restore, the manifest's settings.
 func (s SNS) apply(identity awsapi.Identity, topics *sns.Service) error {
 	for _, t := range s.Topics {
-		attrs := map[string]string{"DisplayName": t.DisplayName}
+		attrs := map[string]string{"DisplayName": t.DisplayName, "MaximumMessageSize": ""}
+		if t.MaximumMessageSize != 0 {
+			attrs["MaximumMessageSize"] = strconv.Itoa(t.MaximumMessageSize)
+		}
 		if strings.HasSuffix(t.Name, ".fifo") {
 			attrs["ContentBasedDeduplication"] = strconv.FormatBool(t.ContentBasedDeduplication)
 		}

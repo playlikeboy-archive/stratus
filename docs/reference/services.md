@@ -47,6 +47,14 @@ is `InvalidParameterValue`, as is a missing one on removal. A policy set with `S
 or `CreateQueue` is kept as written and statements are added to it; removing the last statement
 removes the attribute. Both work in the JSON and the query protocol.
 
+**Validation.** A message body with a character outside the set SQS allows (`#x9`, `#xA`, `#xD`,
+`#x20`–`#xD7FF`, `#xE000`–`#xFFFD`, `#x10000`–`#x10FFFF`) is `InvalidMessageContents`; in
+`SendMessageBatch` it fails that entry only. A receipt handle the queue could never have issued
+(made up, or from another queue) is `ReceiptHandleIsInvalid` for `DeleteMessage`,
+`ChangeMessageVisibility` and their batches; a genuine but stale handle is accepted by
+`DeleteMessage` and deletes nothing, and is `MessageNotInflight` for `ChangeMessageVisibility`.
+`GetQueueAttributes` with a name SQS does not define is `InvalidAttributeName`.
+
 **Message move tasks** differ from SQS in a few ways:
 
 - A task moves every available message at once and is recorded as `COMPLETED`; it is never
@@ -635,13 +643,17 @@ numbers); subscriptions of SQS queues of the same emulator, confirmed at once; H
 endpoints with the confirmation flow (`SubscriptionConfirmation`, `SubscribeURL`, the
 `x-amz-sns-*` headers, `UnsubscribeConfirmation`); the message envelope SNS delivers, field for
 field and signed; `RawMessageDelivery`; `MessageStructure: json`; filter policies on message
-attributes and on the body (`FilterPolicyScope`) with exact values, `anything-but`, `prefix`,
-`suffix`, `equals-ignore-case`, `numeric`, `exists`, `cidr` and `$or`; a subscription's
+attributes and on the body (`FilterPolicyScope`) with exact values, `anything-but` (values,
+`prefix`, `suffix`, `equals-ignore-case`, `wildcard`), `prefix`, `suffix`, `equals-ignore-case`,
+`wildcard`, `numeric`, `exists`, `cidr` and `$or`; a subscription's
 `RedrivePolicy` dead-letter queue for a message that could not be delivered; tags; S3 event
 notifications to topics; the Step Functions `sns:publish` integration.
 
 **Not emulated:** email, SMS and mobile push (`PhoneNumber`, platform applications and endpoints),
-Firehose, delivery retries and delivery policies (stored and returned, not applied), message data
+Firehose, delivery retries and delivery policies (stored and returned, not applied), delivery status
+logging (the `<kind>SuccessFeedbackRoleArn`, `<kind>FailureFeedbackRoleArn` and
+`<kind>SuccessFeedbackSampleRate` attributes of `HTTP`, `Firehose`, `Lambda`, `Application` and
+`SQS` are checked, stored and returned, but nothing is written to CloudWatch Logs), message data
 protection, archiving and replay, `AddPermission` and `RemovePermission`. The protocols are `sqs`,
 `http`, `https` and `lambda` (a function of the emulator, see [Lambda](#lambda)); any other is
 refused.
@@ -665,8 +677,21 @@ refused.
   to queues and to the protocols of other services, not to HTTP(S) endpoints.
 - Confirmation tokens do not expire, and the `SubscribeURL` of an `UnsubscribeConfirmation` does not
   restore the subscription.
-- Filter policies are checked for their syntax and for the limit of 150 combinations; the limits on
-  the number of keys and of policies per account are not applied.
+- A message, its attributes included, may be as large as the topic's `MaximumMessageSize` (1024 to
+  1048576 bytes, 262144 when unset; `GetTopicAttributes` returns it only once set); a `PublishBatch`
+  may be that large in total. A topic set above 262144 takes at most 100 subscriptions, of `sqs`,
+  `firehose` and `lambda` only, and cannot be raised there while it has others; the queue's own
+  `MaximumMessageSize` does not apply to what SNS delivers to it.
+- `Subject` is UTF-8 text of at most 100 characters (counted in characters, not bytes) with no line
+  breaks or control characters.
+- Filter policies are checked for their syntax, the limit of 150 combinations and the wildcard
+  limits (at most 3 wildcards in a pattern, no consecutive ones, a total wildcard complexity of 100:
+  for each key with a wildcard, the sum of its patterns' points times their number, a pattern with
+  one wildcard being 1 point, with several 3 points per wildcard, and `anything-but` 1 point or
+  the points of its wildcard); the limits on the number of keys and of policies per account are not
+  applied, and the nesting depth does not count towards the combinations.
+- `"exists": false` matches only a message that has at least one attribute (in the
+  `MessageBody` scope: a body that is a JSON object with at least one property), as SNS documents.
 
 ## EventBridge
 
