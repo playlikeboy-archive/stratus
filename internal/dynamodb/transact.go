@@ -88,6 +88,7 @@ func (s *Service) transactWriteItemsOp(in transactWriteItemsInput) (any, error) 
 			cancelled = true
 		}
 		writes[i] = w
+		ct.named(a.t, a.in.TableName)
 		ct.addWrite(a.t, w, 2.0)
 	}
 	if cancelled {
@@ -252,12 +253,13 @@ func (s *Service) transactGetItemsOp(in transactGetItemsInput) (any, error) {
 		if err := t.checkKey(g.Key); err != nil {
 			return nil, err
 		}
-		id := g.TableName + "\x00" + t.keyID(g.Key)
+		id := t.spec.Name + "\x00" + t.keyID(g.Key)
 		if seen[id] {
 			return nil, errValidation("Transaction request cannot include multiple operations on one item")
 		}
 		seen[id] = true
 		found := t.get(g.Key)
+		ct.named(t, g.TableName)
 		ct.addRead(t, nil, attr.ItemSize(found), true, 2.0)
 		responses[i] = itemResponse{project(found, paths)}
 	}

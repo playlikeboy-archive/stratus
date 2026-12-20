@@ -74,11 +74,16 @@ func (s *Service) createTable(spec TableSpec) (*table, error) {
 	return t, nil
 }
 
-// table returns the named table; the caller holds the lock.
-func (s *Service) table(name string) (*table, error) {
-	if name == "" {
+// table returns the table a request names, by its name or its ARN; the
+// caller holds the lock.
+func (s *Service) table(ref string) (*table, error) {
+	if ref == "" {
 		return nil, errValidation("1 validation error detected: Value null at 'tableName' failed to satisfy " +
 			"constraint: Member must not be null")
+	}
+	name, err := s.tableName(ref)
+	if err != nil {
+		return nil, err
 	}
 	t, ok := s.tables[name]
 	if !ok {

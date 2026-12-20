@@ -30,6 +30,15 @@ type tableOutput struct {
 }
 
 func (s *Service) createTableOp(in createTableInput) (any, error) {
+	name, err := s.tableName(in.TableName)
+	if err != nil {
+		if asAPIError(err).code != "ValidationException" {
+			return nil, errValidation("Invalid table ARN: %s is of another account, and a table is created "+
+				"in the account of the caller", in.TableName)
+		}
+		return nil, err
+	}
+	in.TableName = name
 	spec, err := in.spec()
 	if err != nil {
 		return nil, err
@@ -182,7 +191,7 @@ func (s *Service) deleteTableOp(in tableNameInput) (any, error) {
 	}
 	now := s.clock.Now()
 	d := t.describe("DELETING", now)
-	delete(s.tables, in.TableName)
+	delete(s.tables, t.spec.Name)
 	if t.stream != nil {
 		t.stream.disable(now)
 	}

@@ -36,6 +36,7 @@ type readOptions struct {
 // reader is a parsed Query or Scan, ready to page through items.
 type reader struct {
 	t          *table
+	ref        string // the request's TableName: the table's name or ARN
 	ix         *index
 	filter     *expr.Condition
 	paths      []expr.Path
@@ -68,7 +69,7 @@ func (s *Service) prepare(o readOptions, ctx *expr.Context, filterParam string) 
 	if err != nil {
 		return nil, err
 	}
-	r := &reader{t: t, ix: t.base(), forward: true, consistent: o.ConsistentRead, capMode: capMode}
+	r := &reader{t: t, ref: o.TableName, ix: t.base(), forward: true, consistent: o.ConsistentRead, capMode: capMode}
 	if o.IndexName != "" {
 		if r.ix = t.index(o.IndexName); r.ix == nil {
 			return nil, errValidation("The table does not have the specified index: %s", o.IndexName)
@@ -182,6 +183,7 @@ func (r *reader) read(candidates []attr.Item, start attr.Item) (page, error) {
 	}
 	if r.capMode != "" {
 		ct := newCapacityTracker()
+		ct.named(r.t, r.ref)
 		ct.addRead(r.t, r.ix, size, r.consistent, 1.0)
 		out.ConsumedCapacity = ct.single(r.capMode)
 	}
