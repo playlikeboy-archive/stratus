@@ -7,7 +7,7 @@ emulates thirteen, in one Go binary. This page compares their scope and design. 
 
 | | LocalStack (Community) | stratus |
 |---|---|---|
-| Services | over a hundred | SQS, S3, DynamoDB, Kinesis, Step Functions |
+| Services | over a hundred | SQS, SNS, S3, DynamoDB, Kinesis, Lambda, Step Functions, EventBridge, EventBridge Scheduler, Secrets Manager, SSM Parameter Store, IAM, STS |
 | Process | Python, with DynamoDB Local (Java), kinesis-mock and others | one Go binary |
 | Image | 1.81 GB | 16 MB |
 | Resources at start | init scripts (`ready.d`) | a declarative [manifest](../reference/manifest.md), checked at start |
@@ -20,8 +20,9 @@ emulates thirteen, in one Go binary. This page compares their scope and design. 
 ## When LocalStack is the better choice
 
 - Your application uses services stratus does not emulate, such as API Gateway, CloudWatch, KMS or RDS.
-- You rely on behaviour stratus leaves out, such as `Parallel` and `Map` states, DynamoDB
-  streams or Kinesis enhanced fan-out. See [Services and operations](../reference/services.md).
+- You rely on behaviour stratus leaves out, such as Lambda's built-in language runtimes, a
+  distributed `Map` that reads its items from S3, DynamoDB backups and global tables, or SNS email
+  and SMS. See [Services and operations](../reference/services.md).
 
 ## When stratus is
 
@@ -30,6 +31,8 @@ emulates thirteen, in one Go binary. This page compares their scope and design. 
 - You want resources declared and checked, rather than created by scripts that run in the
   background.
 - You want a local stack that keeps its data across restarts, all of it.
+- You want to test that a role's or a user's IAM policies allow what your code does, or find the
+  permissions they lack: [`-enforce-iam`](../guides/iam-enforcement.md).
 
 ## Behaviour
 

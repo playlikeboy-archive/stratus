@@ -1,7 +1,8 @@
 # Moving from LocalStack
 
-stratus emulates a smaller set of services than LocalStack: SQS, S3, DynamoDB, Kinesis and Step
-Functions. If those are what your project uses, the move is mostly mechanical. This page follows
+stratus emulates a smaller set of services than LocalStack: SQS, SNS, S3, DynamoDB, Kinesis,
+Lambda, Step Functions, EventBridge, EventBridge Scheduler, Secrets Manager, SSM Parameter Store, IAM
+and STS. If those are what your project uses, the move is mostly mechanical. This page follows
 the order that worked when a large project moved: about 60 resources and 30 services in Compose.
 
 ## 1. Check that your operations are covered
@@ -10,14 +11,15 @@ List the AWS operations your code calls and compare them with
 [Services and operations](../reference/services.md). In Go, the input types name them:
 
 ```sh
-grep -rhoE '&(sqs|s3|dynamodb|kinesis|sfn)\.[A-Z][A-Za-z]+Input' --include='*.go' . | sort -u
+grep -rhoE '&(sqs|sns|s3|dynamodb|kinesis|lambda|sfn|eventbridge|scheduler|secretsmanager|ssm|iam|sts)\.[A-Z][A-Za-z]+Input' --include='*.go' . | sort -u
 ```
 
-Check two things beyond the operations:
+Check a few things beyond the operations:
 
-- **Step Functions state types.** `Parallel` and `Map` are not emulated.
-- **Kinesis enhanced fan-out.** `SubscribeToShard` is not emulated. The Kinesis Client Library's
-  polling mode works.
+- **Lambda runtimes.** stratus ships none: a function runs behind an endpoint, such as an AWS base
+  image, or as a `provided.*` binary. See [Lambda functions](lambda.md).
+- **Step Functions.** A distributed `Map` runs inline, without item readers or result writers.
+- **The "Not emulated" part** of each service in [Services and operations](../reference/services.md).
 
 ## 2. Turn init scripts into a manifest
 
@@ -36,6 +38,12 @@ from a [manifest](../reference/manifest.md) and is ready only once they all exis
 | `--local-secondary-indexes` | `localIndexes` with `projection` and `nonKeyAttributes` |
 | `--stream-specification StreamEnabled=true,StreamViewType=…` | `stream: NEW_AND_OLD_IMAGES` |
 | `stepfunctions create-state-machine --definition "$(sed …)"` | `definitionFile` + `substitutions` |
+| `sns create-topic` + `subscribe` of a queue | `sns.topics` with `subscriptions: [{queue: …}]` |
+| `events put-rule` + `put-targets` | `eventBridge.buses` with `rules` and `targets` |
+| `secretsmanager create-secret`, `ssm put-parameter` | `secretsManager.secrets`, `ssm.parameters` |
+| `iam create-role` + `put-role-policy` | `iam.roles` with `assumeRolePolicy` and `policies` |
+| `lambda create-function` | `lambda.functions` with an `endpoint` or a `zipFile` |
+| resources created with another account's credentials | `accounts: {"111111111111": {…}}` |
 
 Objects (`awslocal s3 cp`) are data, not resources. Put them with a one-shot `curl` container,
 [as shown here](docker.md#seeding-objects). Comments in the scripts are worth keeping in the
@@ -51,7 +59,7 @@ manifest; YAML takes them.
 
 ```yaml
   stratus:
-    image: stratusemulator/stratus:0.2.0
+    image: stratusemulator/stratus:0.4.0
     command: ["-manifest", "/manifest/manifest.yaml"]
     ports: ["4566:4566"]
     volumes: ["./stratus:/manifest:ro"]
@@ -80,6 +88,9 @@ Docker socket mount: stratus needs none of them.
 | an HTTPS certificate under `/var/lib/localstack/cache` | `-tls-listen :4567 -tls-cert-out /data/tls.pem` |
 | Testcontainers LocalStack module | [the stratus module](testcontainers.md), or a plain `testcontainers.Run` |
 | `PERSISTENCE=1` | `-state-dir` ([Keeping data across restarts](persistence.md)) |
+
+stratus can also check that your roles' policies allow what the code does: run it with
+`-enforce-iam=log` and read what it would deny. See [Enforcing IAM policies](iam-enforcement.md).
 
 ## 5. Decide about state
 
