@@ -90,6 +90,46 @@ func WithTTLInterval(interval time.Duration) testcontainers.CustomizeRequestOpti
 	}
 }
 
+// WithAccount sets the id of the default account, 12 digits: the account of
+// every request whose access key names no other account. Without it the
+// default account is 000000000000.
+//
+// stratus holds any number of accounts side by side. A request acts in the
+// account its access key names: an access key id of 12 digits is the
+// account id, so two clients with the access keys "111111111111" and
+// "222222222222" work in two accounts. The manifest declares the resources
+// of further accounts under "accounts:".
+func WithAccount(id string) testcontainers.CustomizeRequestOption {
+	return func(req *testcontainers.GenericContainerRequest) error {
+		req.Cmd = append(req.Cmd, "-account", id)
+		return nil
+	}
+}
+
+// Accounts lists the accounts the emulator holds, the default one first: it
+// and those the manifest declares, and every account used since. A stratus
+// from before there were accounts answers with none.
+func (c *Container) Accounts(ctx context.Context) ([]string, error) {
+	endpoint, err := c.BaseEndpoint(ctx)
+	if err != nil {
+		return nil, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint+"/_stratus/ready", nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("GET /_stratus/ready: %w", err)
+	}
+	defer resp.Body.Close()
+	var body struct{ Accounts []string }
+	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+		return nil, fmt.Errorf("accounts: %w", err)
+	}
+	return body.Accounts, nil
+}
+
 // BaseEndpoint is the URL to give an AWS SDK as its endpoint (BaseEndpoint in
 // the AWS SDK for Go v2), or the AWS CLI as --endpoint-url.
 func (c *Container) BaseEndpoint(ctx context.Context) (string, error) {

@@ -40,7 +40,7 @@ func run(args []string) error {
 	listen := flags.String("listen", ":4566", "address to listen on")
 	manifestPath := flags.String("manifest", "", "YAML file with the resources to create at start")
 	region := flags.String("region", awsapi.DefaultRegion, "region of every resource")
-	account := flags.String("account", awsapi.DefaultAccount, "account id of every resource")
+	account := flags.String("account", awsapi.DefaultAccount, "id of the default account, 12 digits: the account of every request whose access key names no other account")
 	healthcheck := flags.Bool("healthcheck", false, "check that a running stratus on -listen is ready, then exit")
 	ttlInterval := flags.Duration("ttl-interval", 0, "how often to delete expired DynamoDB items in the background, for example 1m; 0 only on POST /_stratus/expire-ttl")
 	dataDir := flags.String("data-dir", "", "existing directory to keep S3 object bytes in, under a directory removed on exit; when empty the user's cache directory, else /var/tmp (never /tmp, often a tmpfs held in memory)")
