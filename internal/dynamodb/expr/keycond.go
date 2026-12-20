@@ -8,11 +8,24 @@ import (
 
 const keyKind = "KeyConditionExpression"
 
-// KeyCondition is a parsed KeyConditionExpression: an equality on the
-// partition key and at most one condition on the sort key.
+// KeyCondition is a parsed KeyConditionExpression: an equality on every
+// attribute of the partition key, and conditions on the first attributes of
+// the sort key, of which only the last may be other than an equality. A
+// table and a local index have one attribute of each; a global index may
+// have up to four.
 type KeyCondition struct {
-	Partition KeyPart
-	Sort      *KeyPart // nil: every sort key matches
+	Partition []KeyPart // one per partition key attribute, in the key's order
+	Sort      []KeyPart // in the sort key's order; empty: every sort key matches
+}
+
+// Match reports whether item satisfies the conditions on the sort key.
+func (kc KeyCondition) Match(item attr.Item) bool {
+	for _, p := range kc.Sort {
+		if !p.Match(item[p.Name]) {
+			return false
+		}
+	}
+	return true
 }
 
 // KeyPart is the condition on one key attribute.
@@ -41,8 +54,9 @@ func (k KeyPart) Match(v attr.Value) bool {
 }
 
 // ParseKeyCondition parses s against the key schema of the table or index
-// queried: partitionKey and sortKey (empty when there is none).
-func ParseKeyCondition(s string, ctx *Context, partitionKey, sortKey string) (KeyCondition, error) {
+// queried: the attributes of its partition key and those of its sort key
+// (none when it has no sort key).
+func ParseKeyCondition(s string, ctx *Context, partitionKey, sortKey []string) (KeyCondition, error) {
 	c, err := ParseCondition(keyKind, s, ctx)
 	if err != nil {
 		return KeyCondition{}, err
@@ -121,35 +135,67 @@ func errKeyOperator(op string) error {
 	return attr.Errorf("Invalid operator used in KeyConditionExpression: %s", op)
 }
 
-func assignKeyParts(parts []KeyPart, partitionKey, sortKey string) (KeyCondition, error) {
-	if len(parts) > 2 {
+// assignKeyParts gives each condition to the key attribute it is on and
+// checks DynamoDB's rules: an equality on every partition key attribute; the
+// sort key attributes left to right without a gap; nothing after a condition
+// that is not an equality.
+func assignKeyParts(parts []KeyPart, partitionKey, sortKey []string) (KeyCondition, error) {
+	if len(parts) > len(partitionKey)+len(sortKey) {
 		return KeyCondition{}, attr.Errorf("KeyConditionExpressions must only contain one condition per key")
 	}
-	var kc KeyCondition
-	found := false
-	hasPartition := slices.ContainsFunc(parts, func(p KeyPart) bool { return p.Name == partitionKey })
+	partition := make([]*KeyPart, len(partitionKey))
+	sort := make([]*KeyPart, len(sortKey))
+	conditioned := func(name string) bool {
+		return slices.ContainsFunc(parts, func(p KeyPart) bool { return p.Name == name })
+	}
 	for _, p := range parts {
+		pi, si := slices.Index(partitionKey, p.Name), slices.Index(sortKey, p.Name)
 		switch {
-		case p.Name == partitionKey && !found:
+		case pi >= 0 && partition[pi] == nil:
 			if p.Op != "=" {
 				return KeyCondition{}, attr.Errorf("Query key condition not supported")
 			}
-			kc.Partition, found = p, true
-		case p.Name == sortKey && sortKey != "" && kc.Sort == nil:
-			kc.Sort = &p
-		case p.Name == partitionKey || p.Name == sortKey:
+			partition[pi] = &p
+		case si >= 0 && sort[si] == nil:
+			sort[si] = &p
+		case pi >= 0 || si >= 0:
 			return KeyCondition{}, attr.Errorf("KeyConditionExpressions must only contain one condition per key")
 		default:
 			// A condition on a non-key attribute: name the key it should be on.
-			missing := sortKey
-			if !hasPartition || sortKey == "" {
-				missing = partitionKey
+			missing := partitionKey[0]
+			for _, name := range slices.Concat(partitionKey, sortKey) {
+				if !conditioned(name) {
+					missing = name
+					break
+				}
 			}
 			return KeyCondition{}, attr.Errorf("Query condition missed key schema element: %s", missing)
 		}
 	}
-	if !found {
-		return KeyCondition{}, attr.Errorf("Query condition missed key schema element: %s", partitionKey)
+	var kc KeyCondition
+	for i, p := range partition {
+		if p == nil {
+			return KeyCondition{}, attr.Errorf("Query condition missed key schema element: %s", partitionKey[i])
+		}
+		kc.Partition = append(kc.Partition, *p)
+	}
+	last := -1
+	for i, p := range sort {
+		if p != nil {
+			last = i
+		}
+	}
+	for i := 0; i <= last; i++ {
+		switch {
+		case sort[i] == nil:
+			// A later attribute has a condition: this one was skipped.
+			return KeyCondition{}, attr.Errorf("Query condition missed key schema element: %s", sortKey[i])
+		case i < last && sort[i].Op != "=":
+			return KeyCondition{}, attr.Errorf("Query key condition not supported: a condition other than an "+
+				"equality must be the last one on the sort key, and %s has a condition after that on %s",
+				sortKey[i+1], sortKey[i])
+		}
+		kc.Sort = append(kc.Sort, *sort[i])
 	}
 	return kc, nil
 }

@@ -29,6 +29,9 @@ const (
 const (
 	maxLocalIndexes  = 5
 	maxGlobalIndexes = 20
+	// maxKeyAttributes is how many attributes the partition key, and the sort
+	// key, of a global index may have.
+	maxKeyAttributes = 4
 )
 
 var validTableName = regexp.MustCompile(`^[a-zA-Z0-9_.-]{3,255}$`)
@@ -72,7 +75,13 @@ type IndexSpec struct {
 	Name         string
 	PartitionKey KeyAttribute
 	SortKey      *KeyAttribute
-	Projection   Projection
+	// PartitionKeys and SortKeys give a global index a multi-attribute key:
+	// up to four attributes each, in the key's order. PartitionKey and
+	// SortKey are then the first of them, and may be left unset. A key of
+	// one attribute is given by PartitionKey or SortKey alone.
+	PartitionKeys []KeyAttribute `json:",omitempty"`
+	SortKeys      []KeyAttribute `json:",omitempty"`
+	Projection    Projection
 	// ReadCapacity and WriteCapacity are a global index's provisioned
 	// throughput on a PROVISIONED table; zero takes the table's.
 	ReadCapacity  int64 `json:",omitempty"`
@@ -110,6 +119,11 @@ func (spec TableSpec) normalised() (TableSpec, error) {
 	out.SortKey = cloneKey(spec.SortKey)
 	out.LocalIndexes = cloneIndexes(spec.LocalIndexes)
 	out.GlobalIndexes = cloneIndexes(spec.GlobalIndexes)
+	for i := range out.allIndexes() {
+		if err := out.indexAt(i).normaliseKeys(i >= len(out.LocalIndexes)); err != nil {
+			return out, err
+		}
+	}
 	if err := out.checkKeys(); err != nil {
 		return out, err
 	}
@@ -200,6 +214,81 @@ func (spec *TableSpec) indexAt(i int) *IndexSpec {
 	return &spec.GlobalIndexes[i-len(spec.LocalIndexes)]
 }
 
+// PartitionAttributes lists the attributes of the index's partition key, in
+// the key's order: one, or up to four of a global index's multi-attribute key.
+func (ix IndexSpec) PartitionAttributes() []KeyAttribute {
+	if len(ix.PartitionKeys) > 0 {
+		return ix.PartitionKeys
+	}
+	if ix.PartitionKey.Name == "" {
+		return nil
+	}
+	return []KeyAttribute{ix.PartitionKey}
+}
+
+// SortAttributes lists the attributes of the index's sort key, in the key's
+// order; none when the index has no sort key.
+func (ix IndexSpec) SortAttributes() []KeyAttribute {
+	if len(ix.SortKeys) > 0 {
+		return ix.SortKeys
+	}
+	if ix.SortKey == nil {
+		return nil
+	}
+	return []KeyAttribute{*ix.SortKey}
+}
+
+// normaliseKeys brings the index's keys into one form: PartitionKey and
+// SortKey are the first attribute of each key, PartitionKeys and SortKeys
+// are set only for a key of more than one attribute, which only a global
+// index may have.
+func (ix *IndexSpec) normaliseKeys(global bool) error {
+	if n := len(ix.PartitionKeys); n > 0 {
+		if ix.PartitionKey.Name != "" && ix.PartitionKey != ix.PartitionKeys[0] {
+			return errValidation("One or more parameter values were invalid: The partition key of index %s is "+
+				"given twice, as %s and as the first of its attributes, %s", ix.Name, ix.PartitionKey.Name,
+				ix.PartitionKeys[0].Name)
+		}
+		ix.PartitionKey = ix.PartitionKeys[0]
+		if n == 1 {
+			ix.PartitionKeys = nil
+		}
+	}
+	if n := len(ix.SortKeys); n > 0 {
+		if ix.SortKey != nil && *ix.SortKey != ix.SortKeys[0] {
+			return errValidation("One or more parameter values were invalid: The sort key of index %s is given "+
+				"twice, as %s and as the first of its attributes, %s", ix.Name, ix.SortKey.Name, ix.SortKeys[0].Name)
+		}
+		first := ix.SortKeys[0]
+		ix.SortKey = &first
+		if n == 1 {
+			ix.SortKeys = nil
+		}
+	}
+	if len(ix.PartitionKeys) == 0 && len(ix.SortKeys) == 0 {
+		return nil
+	}
+	if !global {
+		return errValidation("One or more parameter values were invalid: Index KeySchema of the local secondary "+
+			"index %s has more than one partition key or sort key attribute, which only a global secondary "+
+			"index supports", ix.Name)
+	}
+	if len(ix.PartitionKeys) > maxKeyAttributes || len(ix.SortKeys) > maxKeyAttributes {
+		return errValidation("One or more parameter values were invalid: Index KeySchema of the global secondary "+
+			"index %s has more than %d partition keys or more than %d sort keys", ix.Name, maxKeyAttributes,
+			maxKeyAttributes)
+	}
+	seen := map[string]bool{}
+	for _, k := range slices.Concat(ix.PartitionAttributes(), ix.SortAttributes()) {
+		if seen[k.Name] {
+			return errValidation("One or more parameter values were invalid: Index KeySchema of the global "+
+				"secondary index %s has the attribute %s more than once", ix.Name, k.Name)
+		}
+		seen[k.Name] = true
+	}
+	return nil
+}
+
 func (ix *IndexSpec) normalise(seen map[string]bool) error {
 	if !validTableName.MatchString(ix.Name) {
 		return errValidation("1 validation error detected: Value '%s' at 'indexName' failed to satisfy "+
@@ -259,12 +348,8 @@ func (spec *TableSpec) keyAttributes() []KeyAttribute {
 	}
 	for i := range spec.allIndexes() {
 		ix := spec.indexAt(i)
-		if ix.PartitionKey.Name != "" {
-			keys = append(keys, ix.PartitionKey)
-		}
-		if ix.SortKey != nil {
-			keys = append(keys, *ix.SortKey)
-		}
+		keys = append(keys, ix.PartitionAttributes()...)
+		keys = append(keys, ix.SortAttributes()...)
 	}
 	return keys
 }
@@ -281,6 +366,8 @@ func cloneIndexes(in []IndexSpec) []IndexSpec {
 	out := slices.Clone(in)
 	for i := range out {
 		out[i].SortKey = cloneKey(out[i].SortKey)
+		out[i].PartitionKeys = slices.Clone(out[i].PartitionKeys)
+		out[i].SortKeys = slices.Clone(out[i].SortKeys)
 		out[i].Projection.NonKeyAttributes = slices.Clone(out[i].Projection.NonKeyAttributes)
 	}
 	return out

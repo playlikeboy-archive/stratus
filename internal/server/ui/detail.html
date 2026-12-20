@@ -78,7 +78,7 @@ function editing() {
   <div><dt>Tags</dt><dd>{{template "tags" .Tags}}</dd></div>{{end}}</dl>
   {{if or .Spec.LocalIndexes .Spec.GlobalIndexes}}<div class="scroll"><table><tr><th>Index</th><th>Kind</th><th>Partition key</th><th>Sort key</th><th>Holds</th></tr>
   {{range .Spec.LocalIndexes}}<tr><td class="key">{{.Name}}</td><td>Local</td><td class="key">{{if .PartitionKey.Name}}{{.PartitionKey.Name}}{{else}}the table's{{end}}</td><td class="key">{{with .SortKey}}{{.Name}} · {{keyType .Type}}{{end}}</td><td>{{projection .Projection.Type .Projection.NonKeyAttributes}}</td></tr>{{end}}
-  {{range .Spec.GlobalIndexes}}<tr><td class="key">{{.Name}}</td><td>Global</td><td class="key">{{.PartitionKey.Name}} · {{keyType .PartitionKey.Type}}</td><td class="key">{{with .SortKey}}{{.Name}} · {{keyType .Type}}{{end}}</td><td>{{projection .Projection.Type .Projection.NonKeyAttributes}}</td></tr>{{end}}
+  {{range .Spec.GlobalIndexes}}<tr><td class="key">{{.Name}}</td><td>Global</td><td class="key">{{range $i, $k := .PartitionAttributes}}{{if $i}}<br>{{end}}{{$k.Name}} · {{keyType $k.Type}}{{end}}</td><td class="key">{{range $i, $k := .SortAttributes}}{{if $i}}<br>{{end}}{{$k.Name}} · {{keyType $k.Type}}{{end}}</td><td>{{projection .Projection.Type .Projection.NonKeyAttributes}}</td></tr>{{end}}
   </table></div>{{end}}
 {{end}}{{end}}
 {{if eq .Kind "machine"}}{{with .Machine}}

@@ -302,7 +302,7 @@ func createIndex(next *TableSpec, c *gsiCreate, defs map[string]string) error {
 	ix := IndexSpec{Name: c.IndexName, Projection: Projection{
 		Type: c.Projection.ProjectionType, NonKeyAttributes: c.Projection.NonKeyAttributes,
 	}}
-	if err := r.resolve(c.KeySchema, &ix.PartitionKey, &ix.SortKey); err != nil {
+	if err := r.resolveIndex(c.KeySchema, true, &ix); err != nil {
 		return err
 	}
 	if err := indexThroughput(next, &ix, c.ProvisionedThroughput); err != nil {

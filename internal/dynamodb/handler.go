@@ -1,6 +1,7 @@
 package dynamodb
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"io"
@@ -37,7 +38,7 @@ var operations = map[string]operation{
 	"Scan":               op((*Service).scanOp),
 	"BatchGetItem":       op((*Service).batchGetItemOp),
 	"BatchWriteItem":     op((*Service).batchWriteItemOp),
-	"TransactWriteItems": op((*Service).transactWriteItemsOp),
+	"TransactWriteItems": transactWriteItems,
 	"TransactGetItems":   op((*Service).transactGetItemsOp),
 	"UpdateTable":        op((*Service).updateTableOp),
 	"TagResource":        op((*Service).tagResourceOp),
@@ -50,18 +51,42 @@ var operations = map[string]operation{
 // SerializationException.
 func op[In any](fn func(*Service, In) (any, error)) operation {
 	return func(s *Service, body []byte) (any, error) {
-		var in In
-		if len(body) > 0 {
-			if err := json.Unmarshal(body, &in); err != nil {
-				var invalid *attr.ValidationError
-				if errors.As(err, &invalid) {
-					return nil, errValidation("%s", invalid.Message)
-				}
-				return nil, errSerialization(err)
-			}
+		in, err := decode[In](body)
+		if err != nil {
+			return nil, err
 		}
 		return fn(s, in)
 	}
+}
+
+func decode[In any](body []byte) (In, error) {
+	var in In
+	if len(body) > 0 {
+		if err := json.Unmarshal(body, &in); err != nil {
+			var invalid *attr.ValidationError
+			if errors.As(err, &invalid) {
+				return in, errValidation("%s", invalid.Message)
+			}
+			return in, errSerialization(err)
+		}
+	}
+	return in, nil
+}
+
+// transactWriteItems also takes the request as it was sent, which tells one
+// use of a ClientRequestToken from another.
+func transactWriteItems(s *Service, body []byte) (any, error) {
+	in, err := decode[transactWriteItemsInput](body)
+	if err != nil {
+		return nil, err
+	}
+	var request [sha256.Size]byte
+	if in.ClientRequestToken != nil {
+		if request, err = requestFingerprint(body); err != nil {
+			return nil, errSerialization(err)
+		}
+	}
+	return s.transactWriteItemsOp(in, request)
 }
 
 func (s *Service) ServeHTTP(w http.ResponseWriter, r *http.Request) {

@@ -158,7 +158,7 @@ func (s *Service) enableStream(t *table, viewType string) {
 	label := streamLabel(at)
 	st := &stream{
 		arn: t.arn + "/stream/" + label, label: label, table: t.spec.Name, viewType: viewType,
-		keySchema: keySchemaOf(t.spec.PartitionKey, t.spec.SortKey), created: at,
+		keySchema: keySchemaOf(t.base().pks, t.base().sks), created: at,
 		shardID: fmt.Sprintf("shardId-%020d-%s", at.UnixMilli(), strings.ReplaceAll(awsapi.NewID(), "-", "")[:8]),
 		region:  s.identity.Region, enabled: true, first: s.seq + 1, next: s.seq + 1, horizon: s.seq + 1,
 		watchers: map[chan struct{}]struct{}{},

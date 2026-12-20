@@ -34,6 +34,9 @@ dynamodb:
       globalIndexes:
         - name: by-status
           partitionKey: {name: status}
+        - name: by-place
+          partitionKeys: [{name: country}, {name: city}]
+          sortKeys: [{name: placed}, {name: order_id, type: N}]
 stepFunctions:
   stateMachines:
     - name: slow
@@ -165,7 +168,8 @@ func TestUIBucketOperations(t *testing.T) {
 func TestUITableOperations(t *testing.T) {
 	_, base := newOpsServer(t)
 	_, page := get(t, base+"/_stratus/ui/dynamodb/orders")
-	for _, want := range []string{"customer", "order_id", "by-status", "Global"} {
+	for _, want := range []string{"customer", "order_id", "by-status", "Global", "by-place", "country · String<br>city · String",
+		"placed · String<br>order_id · Number"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("table page lacks %q", want)
 		}

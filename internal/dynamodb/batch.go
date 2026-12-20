@@ -1,6 +1,9 @@
 package dynamodb
 
 import (
+	"maps"
+	"slices"
+
 	"github.com/stratus-emulator/stratus/internal/dynamodb/attr"
 )
 
@@ -50,12 +53,16 @@ func (s *Service) batchGetItemOp(in batchGetItemInput) (any, error) {
 	defer s.mu.Unlock()
 	ct := newCapacityTracker()
 	out := batchGetItemOutput{Responses: map[string][]attr.Item{}, UnprocessedKeys: map[string]keysAndAttributes{}}
-	for name, req := range in.RequestItems {
-		items, err := s.batchGetTable(name, req, ct)
+	if err := s.checkBatchTables(slices.Collect(maps.Keys(in.RequestItems))); err != nil {
+		return nil, err
+	}
+	// Responses names each table as the request did, by name or by ARN.
+	for ref, req := range in.RequestItems {
+		items, err := s.batchGetTable(ref, req, ct)
 		if err != nil {
 			return nil, err
 		}
-		out.Responses[name] = items
+		out.Responses[ref] = items
 	}
 	out.ConsumedCapacity = ct.list(capMode)
 	return out, nil
@@ -80,6 +87,26 @@ func checkBatchGetSize(requests map[string]keysAndAttributes) error {
 	return nil
 }
 
+// checkBatchTables resolves the tables a batch names, each by its name or its
+// ARN, and rejects a batch that names one table twice, by both; the caller
+// holds the lock.
+func (s *Service) checkBatchTables(refs []string) error {
+	slices.Sort(refs)
+	seen := map[*table]bool{}
+	for _, ref := range refs {
+		t, err := s.table(ref)
+		if err != nil {
+			return err
+		}
+		if seen[t] {
+			return errValidation("One or more parameter values were invalid: The table %s is named more than "+
+				"once in RequestItems, by its name and by its ARN", t.spec.Name)
+		}
+		seen[t] = true
+	}
+	return nil
+}
+
 func (s *Service) batchGetTable(name string, req keysAndAttributes, ct *capacityTracker) ([]attr.Item, error) {
 	if err := checkMixed(req.used(paramAttributesToGet),
 		expressionParam{"ProjectionExpression", req.ProjectionExpression != ""}); err != nil {
@@ -100,6 +127,7 @@ func (s *Service) batchGetTable(name string, req keysAndAttributes, ct *capacity
 	if err != nil {
 		return nil, err
 	}
+	ct.named(t, name)
 	seen := map[string]bool{}
 	items := []attr.Item{}
 	for _, key := range req.Keys {
@@ -163,11 +191,15 @@ func (s *Service) batchWriteItemOp(in batchWriteItemInput) (any, error) {
 	defer s.mu.Unlock()
 	ct := newCapacityTracker()
 	var writes []write
+	if err := s.checkBatchTables(slices.Collect(maps.Keys(in.RequestItems))); err != nil {
+		return nil, err
+	}
 	for name, reqs := range in.RequestItems {
 		t, err := s.table(name)
 		if err != nil {
 			return nil, err
 		}
+		ct.named(t, name)
 		seen := map[string]bool{}
 		for _, req := range reqs {
 			w, err := t.prepareBatchWrite(req)

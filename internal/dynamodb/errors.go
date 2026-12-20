@@ -121,6 +121,16 @@ func errTransactionCanceled(reasons []cancellationReason) *apiError {
 	}
 }
 
+func errIdempotentParameterMismatch() *apiError {
+	return &apiError{
+		status:    http.StatusBadRequest,
+		namespace: namespace,
+		code:      "IdempotentParameterMismatchException",
+		message: "The request uses the client request token of an earlier request, with other parameters. " +
+			"A token is good for one request, and repetitions of it, for 10 minutes.",
+	}
+}
+
 func errSerialization(err error) *apiError {
 	return &apiError{
 		status:    http.StatusBadRequest,
@@ -160,13 +170,17 @@ func asAPIError(err error) *apiError {
 }
 
 // writeError writes e as the awsJson1.0 protocol does. TransactionCanceled
-// spells its message member "Message", the other errors "message".
+// and IdempotentParameterMismatch spell their message member "Message", the
+// other errors "message".
 func writeError(w http.ResponseWriter, e *apiError) {
 	body := map[string]any{"__type": e.namespace + "#" + e.code}
-	if e.code == "TransactionCanceledException" {
+	switch e.code {
+	case "TransactionCanceledException":
 		body["Message"] = e.message
 		body["CancellationReasons"] = e.reasons
-	} else {
+	case "IdempotentParameterMismatchException":
+		body["Message"] = e.message
+	default:
 		body["message"] = e.message
 	}
 	if e.item != nil {

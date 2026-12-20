@@ -92,10 +92,20 @@ type tableCapacity struct {
 type capacityTracker struct {
 	order  []string
 	tables map[string]*tableCapacity
+	// arns are the tables the request named by ARN: their ConsumedCapacity
+	// carries the ARN as its TableName, as DynamoDB's does.
+	arns map[string]string
 }
 
 func newCapacityTracker() *capacityTracker {
-	return &capacityTracker{tables: map[string]*tableCapacity{}}
+	return &capacityTracker{tables: map[string]*tableCapacity{}, arns: map[string]string{}}
+}
+
+// named records how the request named t, ref being its TableName.
+func (ct *capacityTracker) named(t *table, ref string) {
+	if isARN(ref) {
+		ct.arns[t.spec.Name] = t.arn
+	}
 }
 
 func (ct *capacityTracker) entry(name string) *tableCapacity {
@@ -201,7 +211,11 @@ func (ct *capacityTracker) list(mode string) []consumedCapacity {
 	slices.Sort(names)
 	out := make([]consumedCapacity, 0, len(names))
 	for _, name := range names {
-		out = append(out, ct.tables[name].format(mode))
+		cc := ct.tables[name].format(mode)
+		if arn, ok := ct.arns[name]; ok {
+			cc.TableName = arn
+		}
+		out = append(out, cc)
 	}
 	return out
 }

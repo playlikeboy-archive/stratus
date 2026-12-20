@@ -191,7 +191,7 @@ func (in legacyInput) filter(param string) (*expr.Condition, error) {
 }
 
 // keyCondition builds the key condition of KeyConditions.
-func (in legacyInput) keyCondition(partitionKey, sortKey string) (expr.KeyCondition, error) {
+func (in legacyInput) keyCondition(partitionKey, sortKey []string) (expr.KeyCondition, error) {
 	return expr.LegacyKeyCondition(legacyConditions(in.KeyConditions), partitionKey, sortKey)
 }
 
@@ -259,8 +259,8 @@ func checkSelectAttributesToGet(sel string) error {
 // checkQueryFilterKeys rejects a QueryFilter on a key attribute of the
 // index queried.
 func checkQueryFilterKeys(filter map[string]legacyCondition, ix *index) error {
-	for _, name := range []string{ix.pk, ix.sk} {
-		if _, ok := filter[name]; ok && name != "" {
+	for _, name := range ix.keys() {
+		if _, ok := filter[name]; ok {
 			return errValidation("QueryFilter can only contain non-primary key attributes: Primary key "+
 				"attribute: %s", name)
 		}
