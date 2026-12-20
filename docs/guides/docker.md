@@ -56,6 +56,18 @@ streams and buckets are there". Nothing needs to poll for them.
 A manifest can name a Step Functions definition file relative to itself (`definitionFile`), so mount
 the directory that holds both.
 
+### Enforcing IAM policies
+
+stratus is configured by flags alone: add `-enforce-iam`, or `-enforce-iam=log`, to the command.
+
+```yaml
+    command: ["-manifest", "/manifest/manifest.yaml", "-enforce-iam=log"]
+```
+
+The `app` service above signs with `test`, a key stratus did not issue: it acts as the root user
+and is allowed everything. Give it the access key of an IAM user, or let it assume a role, to
+have its requests checked: [Enforcing IAM policies](iam-enforcement.md).
+
 ### Keeping an existing endpoint name
 
 If your services' configuration already names another host, such as `http://localstack:4566`,

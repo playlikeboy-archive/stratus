@@ -44,8 +44,8 @@ its operations and its data, refreshed every 3 seconds (but not while you edit).
 Every resource can also be deleted from its page. Changes go through the emulator's own AWS API,
 so they are validated and have their usual effects, such as S3 notifications to queues, a
 published message reaching its subscribed queues, or an event reaching a rule's targets. The default
-event bus and the default schedule group cannot be deleted. IAM is shown as it is stored: stratus
-never evaluates a policy.
+event bus and the default schedule group cannot be deleted. IAM is shown as it is stored. The
+panel is never subject to [IAM enforcement](iam-enforcement.md): it acts as the account it shows.
 
 **Secret values stay hidden.** A secret's value and a SecureString parameter's value never appear
 on the overview or in a refreshed part of a page: they are fetched only when you open their

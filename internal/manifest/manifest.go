@@ -109,7 +109,8 @@ type Bucket struct {
 	// CORS is the bucket's CORS configuration, enforced.
 	CORS []BucketCORS `yaml:"cors"`
 	// Policy is the bucket policy, as a JSON string or a mapping; PolicyFile
-	// names a JSON file relative to the manifest instead. Stored, not enforced.
+	// names a JSON file relative to the manifest instead. It is evaluated only
+	// with IAM enforcement on.
 	Policy     BucketPolicy `yaml:"policy"`
 	PolicyFile string       `yaml:"policyFile"`
 	// EventBridge sends the bucket's object events to the default

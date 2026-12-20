@@ -47,6 +47,9 @@ Any credentials work: stratus does not check signatures.
 | `WithManifestYAML(yaml)` | the resources of a manifest written in the test |
 | `WithTTLInterval(d)` | delete expired DynamoDB items in the background every `d` |
 | `WithAccount(id)` | the id of the default account, instead of `000000000000` |
+| `WithIAMEnforcement()` | enforce IAM policies (`-enforce-iam`): a request its caller's policies do not allow is denied |
+| `WithIAMLog()` | evaluate IAM policies and deny nothing (`-enforce-iam=log`) |
+| `ctr.IAMDenials(ctx)` | the requests IAM enforcement denied or would have denied |
 | `ctr.Accounts(ctx)` | the accounts the emulator holds, the default one first |
 | `ctr.BaseEndpoint(ctx)` | the endpoint for an AWS SDK (`BaseEndpoint`) or the AWS CLI (`--endpoint-url`) |
 | `ctr.Reset(ctx)` | drop all data and recreate the manifest's resources, for the next test, without a restart |

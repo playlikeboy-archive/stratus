@@ -11,4 +11,5 @@ Task-oriented pages. Each one starts from a goal and ends with it done.
 | [Moving from LocalStack](from-localstack.md) | replacing LocalStack in an existing project |
 | [Web panel](web-panel.md) | looking at, searching and changing the data by hand |
 | [Several accounts](accounts.md) | two or more AWS accounts in one emulator: same-named resources side by side, and messages between accounts |
+| [Enforcing IAM policies](iam-enforcement.md) | testing that a role's or a user's policy allows what your code does, and finding the permissions it lacks |
 | [Lambda functions](lambda.md) | running Lambda functions, from an AWS base image or a `provided.*` binary, with their triggers |

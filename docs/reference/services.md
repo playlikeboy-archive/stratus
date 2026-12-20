@@ -4,6 +4,11 @@ Every service is served on `:4566`. A request reaches its service by its `X-Amz-
 (the JSON protocols), else by the service named in its SigV4 credential scope, else S3. Signatures
 are never checked.
 
+Every request is allowed, unless stratus runs with `-enforce-iam`: then IAM policies and the
+resource policies named below are evaluated for every operation of every service. "Stored, not
+enforced" below describes the default. [Enforcing IAM policies](../guides/iam-enforcement.md) has
+the details, the error each service answers and what stays unenforced.
+
 A request acts in the [account](../guides/accounts.md) its access key names: every service below
 exists once per account, except that S3's bucket names are shared and STS serves every account.
 A queue URL or an ARN of another account of the emulator reaches that account's resource.
@@ -26,8 +31,9 @@ JSON protocol (current SDKs) and query protocol (older SDKs and tools).
 **Covers:** standard and FIFO queues, delays, visibility timeouts, long polling, message and system
 attributes, dead-letter queues, message move tasks, batches, retention, tags, permissions.
 
-**Not emulated:** nothing of the API; the queue policy is not evaluated (see "Stored but not
-enforced" below).
+**Not emulated:** nothing of the API. The queue policy is evaluated only with
+[`-enforce-iam`](../guides/iam-enforcement.md), and only for requests: a delivery from S3, SNS or
+EventBridge never needs it.
 
 **Accounts.** A queue URL carries its account, `http://<host>:4566/<account>/<name>`. A request
 with the queue URL of another account of the emulator is served by that account's queue, whoever
@@ -99,7 +105,7 @@ without `-state-dir`) is refused with `InvalidArgumentException`, as Kinesis doe
   over TLS, which is what the AWS SDK for Java v2's async client (and so the KCL) does by default.
 - **Accepted and reported back:** `UpdateStreamMode` (the shards stay as they are),
   enhanced monitoring metrics (none is published), resource policies of streams and consumers
-  (stored, never enforced; `GetResourcePolicy` answers `{}` when there is none), `DescribeLimits`
+  (stored, evaluated only with `-enforce-iam`; `GetResourcePolicy` answers `{}` when there is none), `DescribeLimits`
   (`ShardLimit` is the emulator's 100000 open shards; `OnDemandStreamCountLimit` is Kinesis's
   default of 50, not enforced).
 
@@ -134,7 +140,9 @@ REST protocol, path-style and virtual-hosted-style (`<bucket>.localhost`, `<buck
 Bucket names are one namespace for every account. A bucket belongs to the account that created
 it: `ListBuckets` lists the caller's buckets, `CreateBucket` answers `BucketAlreadyExists` for a
 name another account has and `BucketAlreadyOwnedByYou` for the caller's own, and any account, or
-an unsigned request, reaches a bucket by name. `x-amz-expected-bucket-owner` is not checked.
+an unsigned request, reaches a bucket by name, unless `-enforce-iam` is on: then another account
+needs the bucket policy to allow it, and an unsigned request is allowed only by a bucket policy
+for `*`. `x-amz-expected-bucket-owner` is not checked.
 
 | Buckets | Objects | Multipart |
 |---|---|---|
@@ -205,7 +213,9 @@ overwriting a key never touches older versions.
 ### Stored but not enforced
 
 These are accepted, validated for their shape, stored, returned as put, and cleared by a reset;
-they change nothing in how a request is handled (every request is allowed):
+they change nothing in how a request is handled (every request is allowed). The bucket policy is
+the exception with [`-enforce-iam`](../guides/iam-enforcement.md): it is then evaluated. ACLs and
+Block Public Access never are:
 
 - bucket policy (`PutBucketPolicy` must be a JSON object with a `Statement`, else `MalformedPolicy`;
   `GetBucketPolicyStatus` reads `IsPublic` from an `Allow` statement for `*` without a `Condition`);
@@ -431,7 +441,7 @@ put with its own label does not take `AWSCURRENT`); `GetSecretValue` by `Version
 `ListSecrets` filters (`name`, `description`, `tag-key`, `tag-value`, `all`, a leading `!` to exclude),
 sort order and paging; `BatchGetSecretValue` by id list or by filters; scheduled deletion
 (`RecoveryWindowInDays` 7 to 30, default 30, `ForceDeleteWithoutRecovery`) and `RestoreSecret`; tags;
-resource policies, which are stored and returned but never enforced. Errors are typed:
+resource policies, which are stored and returned, and evaluated only with `-enforce-iam`. Errors are typed:
 `ResourceNotFoundException`, `ResourceExistsException`, `InvalidRequestException`,
 `InvalidParameterException`, `InvalidNextTokenException`, `MalformedPolicyDocumentException`, and
 `ValidationException` for a value outside its documented range.
@@ -528,19 +538,21 @@ is not JSON (`MalformedPolicyDocument`), `GetSessionToken` and `GetFederationTok
 credentials (`AccessDenied`), and `GetCallerIdentity` with expired credentials
 (`ExpiredTokenException`) or with an IAM access key made inactive (`InvalidClientTokenId`).
 
-**Not emulated:** policy enforcement of any kind, signature verification, `DecodeAuthorizationMessage`,
+**Not emulated:** policy enforcement by default (see below), signature verification, `DecodeAuthorizationMessage`,
 `AssumeRoot`, regional endpoints settings.
 
 
 - Any role can be assumed by anyone: the trust policy is not evaluated, and a role ARN that does
-  not exist, in this account or another, is accepted. The role id in `AssumedRoleId` is the role's
+  not exist, in this account or another, is accepted. With
+  [`-enforce-iam`](../guides/iam-enforcement.md) the trust policy must allow the caller, the root
+  user included, so a role that does not exist cannot be assumed. The role id in `AssumedRoleId` is the role's
   own when it exists in stratus, else one derived from the ARN.
 - A web identity token must be a JWT, whose `sub`, `aud` and `iss` claims are reported; its
   signature, expiry and audience are not checked, and no OIDC provider needs to exist. A SAML
   assertion is read for its issuer, `NameID`, recipient and `RoleSessionName` attribute; its
   signature is not checked and no SAML provider needs to exist.
 - Credentials are checked only by STS itself: expired credentials still work with every other
-  service, as do any others.
+  service, as do any others. With `-enforce-iam` they keep the permissions they had.
 - `PackedPolicySize` is an estimate from the length of the session policy, policy ARNs and tags.
 - Temporary credentials are not kept by `-state-dir`: after a restart they answer the root user
   of the default account.
@@ -583,8 +595,15 @@ an `Effect` of `Allow` or `Deny`, and, when given, a `Version` of `2012-10-17` o
 Sizes are checked without white space: 6,144 characters for a managed policy, and for all of an
 entity's inline policies together 2,048 (user), 5,120 (group) and 10,240 (role).
 
-**Not emulated:** policy enforcement (the issue's `-enforce-iam`): every request to every service
-is allowed whatever the policies say, and permissions boundaries are stored only. Also login
+**Policy enforcement is off by default:** every request to every service is allowed whatever the
+policies say, and permissions boundaries are stored only. With
+[`-enforce-iam`](../guides/iam-enforcement.md) the policies of users, groups and roles, the
+permissions boundaries and the resource policies are evaluated for every request, and a request
+they do not allow is denied; `-enforce-iam=log` only records what would be denied. The requests
+of an access key IAM did not create are the root user's and are never restricted. Of AWS's managed
+policies only `AdministratorAccess` has its document; any other grants nothing.
+
+**Not emulated:** login
 profiles and passwords, MFA, SSH keys, signing and server certificates, OIDC and SAML providers,
 service-linked roles, service-specific credentials, the policy simulator, credential reports,
 `GetAccountAuthorizationDetails`, Organizations SCPs and Identity Center.
@@ -660,7 +679,7 @@ JSON protocol (`AWSEvents.`), credential scope `events`.
 `UntagResource` · `UpdateEventBus`
 
 **Covers:** the `default` bus, which always exists, and custom buses, by name or ARN; bus policies
-built by `PutPermission` or given whole (stored and returned, not enforced); rules with an event
+built by `PutPermission` or given whole (stored and returned; evaluated only with `-enforce-iam`); rules with an event
 pattern, a schedule or both, `ENABLED` or `DISABLED`; event patterns with exact values (strings,
 numbers, `true`, `false`, `null`, `""`), `prefix` and `suffix` (also with `equals-ignore-case`),
 `anything-but` (values, a list, `prefix`, `suffix`, `equals-ignore-case`, `wildcard`), `numeric`,
@@ -835,4 +854,6 @@ EventBridge and S3 destinations (stored, a record for them is logged and dropped
 - An SQS mapping reads one batch at a time; Lambda scales to several pollers.
 - The DynamoDB on-failure record names its shard `stream`, as the emulated stream has one shard.
 - Weighted alias routing picks a version at random for each invocation.
-- Permissions and function URL authentication are not enforced.
+- Permissions are evaluated only with [`-enforce-iam`](../guides/iam-enforcement.md), for the
+  requests to the Lambda API: an invocation by S3, SNS, EventBridge, Scheduler or Step Functions
+  never needs one. Function URL authentication is not enforced.

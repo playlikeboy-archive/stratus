@@ -149,7 +149,7 @@ func (s *Service) untagResource(in tagInput) (any, error) {
 	return empty{}, nil
 }
 
-// ---- resource policies (stored, never enforced) ----
+// ---- resource policies (evaluated only with IAM enforcement on) ----
 
 type putPolicyInput struct {
 	SecretId          string

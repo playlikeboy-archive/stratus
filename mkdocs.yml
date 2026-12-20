@@ -83,6 +83,7 @@ nav:
       - Web panel: guides/web-panel.md
       - Lambda functions: guides/lambda.md
       - Several accounts: guides/accounts.md
+      - Enforcing IAM policies: guides/iam-enforcement.md
   - Reference:
       - reference/index.md
       - Manifest: reference/manifest.md

@@ -58,8 +58,24 @@ STS is one service, because a role is assumed in the account its ARN names, not 
 
 A request that names a resource of another account, by a queue URL or an ARN, is handed to that
 account's service. The integrations below resolve their targets the same way. No policy is
-evaluated: any account may use another's resources. [Several accounts](../guides/accounts.md) lists
-what can be reached.
+evaluated by default: any account may use another's resources.
+[Several accounts](../guides/accounts.md) lists what can be reached.
+
+## IAM enforcement
+
+With `-enforce-iam` the server gives every service an authorizer; without it a service has none
+and asks nothing. Each service package has an `authz.go` next to its table of operations: for
+every operation, the IAM actions a request needs, the ARNs it needs them on, the resource's own
+policy and the service's condition keys. A test in each package fails when an operation has no
+entry. A service asks the authorizer before it runs an operation, and before it reads the body of
+an S3 upload, and turns a denial into its own error.
+
+The authorizer is in `internal/server`: it maps the request's access key to a principal and its
+policies, adds the condition keys of the request, and hands both to the evaluation engine,
+`internal/iampolicy`. Parsed policies are cached by their text. A request the emulator makes
+itself (the web panel, a Step Functions integration, an event source mapping) is marked as its
+own and is not checked. [Enforcing IAM policies](../guides/iam-enforcement.md) says what is and is
+not enforced.
 
 ## Services in memory
 

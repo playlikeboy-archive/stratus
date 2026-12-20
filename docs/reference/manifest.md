@@ -147,7 +147,7 @@ The queue URL is `http://<host>:4566/<account>/<name>`, with account `0000000000
 | `cors[].allowedOrigins`, `.allowedMethods` | list | required | origins (one `*` wildcard each) and methods (`GET`, `PUT`, `POST`, `DELETE`, `HEAD`) a rule allows |
 | `cors[].allowedHeaders`, `.exposeHeaders` | list | none | request headers a preflight may list; response headers a browser may read |
 | `cors[].maxAgeSeconds`, `.id` | int, string | none | how long a browser may cache a preflight; the rule's id |
-| `policy` | JSON string or mapping | none | the bucket policy, stored and returned, not enforced |
+| `policy` | JSON string or mapping | none | the bucket policy, stored and returned; evaluated only with [`-enforce-iam`](../guides/iam-enforcement.md) |
 | `policyFile` | path | none | the policy in a JSON file, relative to the manifest; not with `policy` |
 | `eventBridge` | bool | `false` | send the bucket's object events to the default EventBridge bus, as an `EventBridgeConfiguration` does |
 | `persistence` | bool | the service's | see above |
@@ -289,7 +289,9 @@ A policy document, wherever one is expected, is given in one of three forms:
 - inline JSON, as a string starting with `{`;
 - inline YAML, written as JSON.
 
-It must be JSON with a `Statement`: see [IAM](services.md#iam).
+It must be JSON with a `Statement`: see [IAM](services.md#iam). The policies are evaluated only
+with [`-enforce-iam`](../guides/iam-enforcement.md); the manifest itself is applied whatever
+they say.
 
 ### `iam.policies[]`
 

@@ -66,7 +66,7 @@ type BucketOptions struct {
 	Notifications []QueueNotification
 	// CORS is the bucket's CORS configuration, enforced on requests that carry an Origin.
 	CORS []CORSRule
-	// Policy is the bucket policy as JSON; it is stored and returned, never evaluated.
+	// Policy is the bucket policy as JSON; it is evaluated only with IAM enforcement on.
 	Policy string
 
 	// objectLock, acl and ownership come from the headers of CreateBucket.

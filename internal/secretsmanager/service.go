@@ -1,5 +1,5 @@
 // Package secretsmanager emulates AWS Secrets Manager: secrets with versions
-// and staging labels, tags, resource policies (stored, not enforced) and
+// and staging labels, tags, resource policies (evaluated only with IAM enforcement on) and
 // scheduled deletion. Values are kept as they are sent; nothing is encrypted
 // and rotation is stored but never run.
 package secretsmanager

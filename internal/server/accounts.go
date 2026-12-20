@@ -191,7 +191,8 @@ func (d *dispatcher) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 // route serves r with the service at index of the account a, or, when the
 // request names a resource of another account of the emulator, by ARN or by
-// queue URL, of that account. Whether the caller may use it is not checked.
+// queue URL, of that account. Whether the caller may use it is the service's to ask,
+// with IAM enforcement on.
 func (s *Server) route(a *account, index int, w http.ResponseWriter, r *http.Request) {
 	if s.several() {
 		if id := resourceAccount(a.services[index].Name(), r); id != "" && id != a.identity.Account {

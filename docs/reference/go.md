@@ -17,6 +17,9 @@ Runs stratus inside a Go test, on a loopback port, with no container and no exte
 | `WithTTLInterval(d)` | deletes expired DynamoDB items every `d` |
 | `WithScheduleInterval(d)` | fires the EventBridge scheduled rules and Scheduler schedules whose time has come every `d` |
 | `WithTLS()` | serves HTTPS |
+| `WithIAMEnforcement()` | [enforces IAM policies](../guides/iam-enforcement.md), as `-enforce-iam` |
+| `WithIAMLog()` | evaluates IAM policies and denies nothing, as `-enforce-iam=log` |
+| `Server.IAMDenials() []IAMDenial` | what enforcement denied or, in the log mode, would have denied: principal, action, resource, reason |
 | `Server.URL` | the endpoint |
 | `Server.Client()` | an HTTP client trusting the emulator's certificate |
 | `Server.Reset()` | back to the manifest's state |
@@ -46,6 +49,8 @@ tags `testcontainers/vX.Y.Z`.
 | `WithManifestYAML(yaml)` | a manifest written in the test |
 | `WithTTLInterval(d)` | deletes expired DynamoDB items every `d` |
 | `WithAccount(id)` | the id of the default account, instead of `000000000000` |
+| `WithIAMEnforcement()`, `WithIAMLog()` | [enforce IAM policies](../guides/iam-enforcement.md) (`-enforce-iam`), or only record what would be denied (`-enforce-iam=log`) |
+| `Container.IAMDenials(ctx) ([]IAMDenial, error)` | what enforcement denied or would have denied |
 | `Container.Accounts(ctx) ([]string, error)` | the [accounts](../guides/accounts.md) the emulator holds, the default one first |
 | `Container.BaseEndpoint(ctx)` | the endpoint, `http://<host>:<port>` |
 | `Container.Reset(ctx)` | back to the manifest's state |

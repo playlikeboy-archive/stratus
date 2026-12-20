@@ -76,9 +76,11 @@ What stays inside one account, as it does in AWS or because stratus does not emu
 - A Step Functions task whose `Resource` is a function's ARN runs a function of the state
   machine's account. Use `lambda:invoke` for another account's function.
 
-!!! note "No permission checks between accounts"
+!!! note "No permission checks between accounts, by default"
     Any account may use any other account's resources: resource policies and role trust policies
-    are stored, not evaluated.
+    are stored, not evaluated. With [`-enforce-iam`](iam-enforcement.md) they are: a request to
+    another account's resource needs that resource's policy to allow it. What the services do
+    themselves, the last four rows of the table above, is never checked.
 
 A queue URL or an ARN that names an account the emulator does not have is taken as the caller's
 own, as it always was: a state machine definition with a placeholder account id keeps working.

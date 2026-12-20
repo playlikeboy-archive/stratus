@@ -62,6 +62,8 @@ manifest's resources again, without a restart.
 | `WithManifestFile(path)` | the resources of a manifest file |
 | `WithTTLInterval(d)` | deletes expired DynamoDB items in the background every `d` |
 | `WithTLS()` | serves HTTPS; give the AWS client `srv.Client()` as its `HTTPClient` |
+| `WithIAMEnforcement()` | [enforces IAM policies](iam-enforcement.md): a request its caller's policies do not allow is denied |
+| `WithIAMLog()` | evaluates IAM policies and denies nothing; `srv.IAMDenials()` lists what would be denied |
 
 | Method | Effect |
 |---|---|
@@ -70,6 +72,7 @@ manifest's resources again, without a restart.
 | `srv.ExpireTTL()` | deletes expired DynamoDB items now, returning how many |
 | `srv.Client()` | an HTTP client that trusts the emulator's certificate (with `WithTLS`) |
 | `srv.Accounts()` | the accounts the emulator holds, the default one first |
+| `srv.IAMDenials()` | the requests IAM enforcement denied or would have denied |
 
 `stratustest.Credentials("111111111111")` returns credentials that act in that account, for tests
 of code that spans [several accounts](accounts.md).

@@ -46,6 +46,9 @@ sqs:
 | `WithManifestYAML(yaml)` | the resources of a manifest written in the test |
 | `WithTTLInterval(d)` | deletes expired DynamoDB items in the background every `d` |
 | `WithAccount(id)` | the id of the default account, instead of `000000000000` |
+| `WithIAMEnforcement()` | [enforces IAM policies](iam-enforcement.md) (`-enforce-iam`) |
+| `WithIAMLog()` | evaluates IAM policies and denies nothing (`-enforce-iam=log`) |
+| `ctr.IAMDenials(ctx)` | the requests IAM enforcement denied or would have denied |
 | `ctr.Accounts(ctx)` | the [accounts](accounts.md) the emulator holds, the default one first |
 | `ctr.BaseEndpoint(ctx)` | the endpoint for an AWS SDK (`BaseEndpoint`) or the AWS CLI (`--endpoint-url`) |
 | `ctr.Reset(ctx)` | drops all data and recreates the manifest's resources, without a restart |
