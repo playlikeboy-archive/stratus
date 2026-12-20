@@ -80,9 +80,13 @@ func validateSend(q *queue, in SendInput) error {
 	if err := validateSystemAttributes(in.SystemAttributes); err != nil {
 		return err
 	}
-	if messageSize(in.Body, in.Attributes) > q.cfg.maxSize {
+	limit := q.cfg.maxSize
+	if in.FromTopic {
+		limit = maxMessageBytes
+	}
+	if messageSize(in.Body, in.Attributes) > limit {
 		return errInvalidParameter("One or more parameters are invalid. Reason: Message must be shorter than " +
-			strconv.Itoa(q.cfg.maxSize) + " bytes.")
+			strconv.Itoa(limit) + " bytes.")
 	}
 	if in.Delay != nil && (*in.Delay < 0 || *in.Delay > maxDelay) {
 		return errInvalidParameter("Value " + seconds(*in.Delay) + " for parameter DelaySeconds is invalid. " +

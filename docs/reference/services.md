@@ -612,7 +612,10 @@ attributes and on the body (`FilterPolicyScope`) with exact values, `anything-bu
 notifications to topics; the Step Functions `sns:publish` integration.
 
 **Not emulated:** email, SMS and mobile push (`PhoneNumber`, platform applications and endpoints),
-Firehose, delivery retries and delivery policies (stored and returned, not applied), message data
+Firehose, delivery retries and delivery policies (stored and returned, not applied), delivery status
+logging (the `<kind>SuccessFeedbackRoleArn`, `<kind>FailureFeedbackRoleArn` and
+`<kind>SuccessFeedbackSampleRate` attributes of `HTTP`, `Firehose`, `Lambda`, `Application` and
+`SQS` are checked, stored and returned, but nothing is written to CloudWatch Logs), message data
 protection, archiving and replay, `AddPermission` and `RemovePermission`. The protocols are `sqs`,
 `http`, `https` and `lambda` (a function of the emulator, see [Lambda](#lambda)); any other is
 refused.
@@ -636,6 +639,13 @@ refused.
   to queues and to the protocols of other services, not to HTTP(S) endpoints.
 - Confirmation tokens do not expire, and the `SubscribeURL` of an `UnsubscribeConfirmation` does not
   restore the subscription.
+- A message, its attributes included, may be as large as the topic's `MaximumMessageSize` (1024 to
+  1048576 bytes, 262144 when unset; `GetTopicAttributes` returns it only once set); a `PublishBatch`
+  may be that large in total. A topic set above 262144 takes at most 100 subscriptions, of `sqs`,
+  `firehose` and `lambda` only, and cannot be raised there while it has others; the queue's own
+  `MaximumMessageSize` does not apply to what SNS delivers to it.
+- `Subject` is UTF-8 text of at most 100 characters (counted in characters, not bytes) with no line
+  breaks or control characters.
 - Filter policies are checked for their syntax, the limit of 150 combinations and the wildcard
   limits (at most 3 wildcards in a pattern, no consecutive ones, a total wildcard complexity of 100:
   for each key with a wildcard, the sum of its patterns' points times their number, a pattern with

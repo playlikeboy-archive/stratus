@@ -41,7 +41,7 @@ func newEnv(t *testing.T) *env {
 	topics := sns.New(identity, c)
 	topics.RegisterProtocol("sqs", func(_ context.Context, d sns.Delivery) error {
 		name := d.Endpoint[strings.LastIndex(d.Endpoint, ":")+1:]
-		in := sqs.SendInput{Body: d.Body}
+		in := sqs.SendInput{Body: d.Body, FromTopic: true}
 		if d.Raw {
 			in.Attributes = map[string]sqs.MessageAttribute{}
 			for k, a := range d.Attributes {

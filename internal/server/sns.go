@@ -33,7 +33,7 @@ func wireSNS(topics *sns.Service, queues *sqs.Service, buckets *s3.Service, mach
 func snsToQueue(queues *sqs.Service) sns.DeliverFunc {
 	return func(_ context.Context, d sns.Delivery) error {
 		name := d.Endpoint[strings.LastIndex(d.Endpoint, ":")+1:]
-		in := sqs.SendInput{Body: d.Body}
+		in := sqs.SendInput{Body: d.Body, FromTopic: true}
 		if d.Raw {
 			in.Attributes = make(map[string]sqs.MessageAttribute, len(d.Attributes))
 			for k, a := range d.Attributes {
