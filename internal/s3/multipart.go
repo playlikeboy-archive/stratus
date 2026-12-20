@@ -56,13 +56,19 @@ type completedPart struct {
 	ChecksumCRC64NVME string `xml:"ChecksumCRC64NVME"`
 	ChecksumSHA1      string `xml:"ChecksumSHA1"`
 	ChecksumSHA256    string `xml:"ChecksumSHA256"`
+	ChecksumSHA512    string `xml:"ChecksumSHA512"`
+	ChecksumMD5       string `xml:"ChecksumMD5"`
+	ChecksumXXHASH64  string `xml:"ChecksumXXHASH64"`
+	ChecksumXXHASH3   string `xml:"ChecksumXXHASH3"`
+	ChecksumXXHASH128 string `xml:"ChecksumXXHASH128"`
 }
 
 // checksumOf is the checksum the completion body names for a part.
 func (p completedPart) checksumOf(algorithm string) string {
 	return map[string]string{
 		algoCRC32: p.ChecksumCRC32, algoCRC32C: p.ChecksumCRC32C, algoCRC64NVME: p.ChecksumCRC64NVME,
-		algoSHA1: p.ChecksumSHA1, algoSHA256: p.ChecksumSHA256,
+		algoSHA1: p.ChecksumSHA1, algoSHA256: p.ChecksumSHA256, algoSHA512: p.ChecksumSHA512, algoMD5: p.ChecksumMD5,
+		algoXXHASH64: p.ChecksumXXHASH64, algoXXHASH3: p.ChecksumXXHASH3, algoXXHASH128: p.ChecksumXXHASH128,
 	}[algorithm]
 }
 
@@ -262,6 +268,12 @@ func wholeObjectAlgorithm(u *upload) string {
 // uploadChecksum is the checksum of a completed upload: fullValue, computed
 // over all the bytes, for FULL_OBJECT; over the part checksums for COMPOSITE.
 func uploadChecksum(u *upload, parts []*part, fullValue string, sent requestedChecksum) (checksum, error) {
+	if u.algorithm == "" && sent.value != "" && isNewerAlgorithm(sent.algorithm) {
+		// S3 documents this for the algorithms added in 2025; a checksum of
+		// an older one is accepted and ignored.
+		return checksum{}, errInvalidRequest("The upload was created without a checksum algorithm; a " +
+			sent.algorithm + " checksum requires x-amz-checksum-algorithm: " + sent.algorithm + " in CreateMultipartUpload.")
+	}
 	if u.algorithm == "" {
 		return checksum{algorithm: algoCRC64NVME, value: fullValue, typ: checksumFullObject}, nil
 	}

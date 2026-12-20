@@ -151,8 +151,11 @@ REST protocol, path-style and virtual-hosted-style (`<bucket>.localhost`, `<buck
 deletes: `If-Match` on `DeleteObject` and a per-object `ETag` on `DeleteObjects`, checked against
 the current version; a mismatch, or a delete marker as current version, is `412 PreconditionFailed`,
 a key without versions `404 NoSuchKey`, reported per object in a `DeleteObjects` `<Error>`), every checksum
-algorithm (CRC32, CRC32C, CRC64NVME, SHA-1, SHA-256) with full-object and composite multipart
-checksums, `aws-chunked` bodies with trailers, presigned URLs and their expiry, lifecycle expiry,
+algorithm (CRC32, CRC32C, CRC64NVME, SHA-1, SHA-256, SHA-512, MD5, XXHASH64, XXHASH3, XXHASH128;
+xxHash with seed 0, big-endian) with full-object (CRCs only) and composite (all but CRC64NVME)
+multipart checksums; a multipart upload must name SHA-512, MD5 or an xxHash algorithm in
+`CreateMultipartUpload` for `CompleteMultipartUpload` to accept a checksum of it (else
+`InvalidRequest`), `aws-chunked` bodies with trailers, presigned URLs and their expiry, lifecycle expiry,
 bucket and object tagging, event notifications to queues and to SNS topics, CORS, object lock, and the
 bucket configuration listed above.
 
