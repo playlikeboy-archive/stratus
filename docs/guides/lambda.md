@@ -144,7 +144,8 @@ example `AWS_ENDPOINT_URL: http://localhost:4566`.
 - **S3** event notifications (`LambdaFunctionConfigurations`, or `function:` in a bucket's
   `notifications` in the manifest).
 - **Step Functions**: `arn:aws:states:::lambda:invoke`, its `.waitForTaskToken` form, and a
-  function ARN as a `Task`'s `Resource`.
+  function ARN as a `Task`'s `Resource`. The function need not exist when the state machine is
+  created; a task on a missing function fails with `Lambda.ResourceNotFoundException`.
 - **Asynchronous invocations** (`InvocationType: Event`, `InvokeAsync`) retried twice, with
   on-success and on-failure destinations (SQS, SNS, Lambda) and a dead-letter queue.
 

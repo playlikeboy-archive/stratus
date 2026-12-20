@@ -213,7 +213,7 @@ stream is enabled when one is named.
 | `definition` | string | | the Amazon States Language definition, inline |
 | `definitionFile` | string | | a file with it, relative to the manifest |
 | `substitutions` | map | none | replaces each `${key}` in the definition with its value |
-| `type` | `STANDARD` or `EXPRESS` | `STANDARD` | the type; both run the same way |
+| `type` | `STANDARD` or `EXPRESS` | `STANDARD` | the type; the executions of an `EXPRESS` machine are not recorded, see [Step Functions](services.md#step-functions) |
 | `persistence` | bool | the service's | see above |
 
 Exactly one of `definition` and `definitionFile` is required.

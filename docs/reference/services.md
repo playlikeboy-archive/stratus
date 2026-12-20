@@ -316,15 +316,20 @@ legacy and expression parameters is a `ValidationException`. Known differences:
 
 **Covers:** Amazon States Language with `Pass`, `Task`, `Wait`, `Choice`, `Parallel`, `Map`,
 `Succeed` and `Fail`; `InputPath`, `Parameters`, `ResultSelector`, `ResultPath`, `OutputPath`;
+JsonPath paths with wildcards (`.*`, `[*]`), recursive descent (`..`), unions (`[0,1]`,
+`['a','b']`), slices (`[from:to]`) and filters (`[?(@.price < 10 && @.tags contains 'x')]`)
+wherever a path is not a reference path (see below);
 every intrinsic function (`States.Format`, `StringToJson`, `JsonToString`, `Array`,
 `ArrayPartition`, `ArrayContains`, `ArrayRange`, `ArrayGetItem`, `ArrayLength`, `ArrayUnique`,
 `Base64Encode`, `Base64Decode`, `Hash`, `JsonMerge`, `MathRandom`, `MathAdd`, `StringSplit`,
 `UUID`) with AWS's argument limits; JSONata (`QueryLanguage` on the machine or a state,
 `Arguments`, `Output`, `Condition`, `Items`, `{% %}` anywhere a value is taken) and variables
 (`Assign` with JSONPath or JSONata, `$name` in paths and expressions, `$states.input`, `.result`,
-`.errorOutput`, `.context`); `Retry` and `Catch`; timeouts and heartbeats; task tokens
-(`.waitForTaskToken`); activities and their workers; tags on state machines and activities;
-`StartSyncExecution` for `EXPRESS` machines; versions (`PublishStateMachineVersion`, `publish` and
+`.errorOutput`, `.context`); `Retry` and `Catch`, with `States.TaskFailed` as the wildcard for every
+error but `States.Timeout`; `TimeoutSeconds` and `HeartbeatSeconds` (and their `Path` forms) on
+every `Task`; task tokens (`.waitForTaskToken`, and for the heartbeats of a `.sync` task);
+activities and their workers; a `Map` over a JSON array or a JSON object; tags on state machines
+and activities; `EXPRESS` machines through `StartExecution` and `StartSyncExecution`; versions (`PublishStateMachineVersion`, `publish` and
 `versionDescription` on `CreateStateMachine` and `UpdateStateMachine`, `revisionId` checks,
 version ARNs `…:stateMachine:name:N` in `DescribeStateMachine`, `StartExecution`,
 `StartSyncExecution`, `ListExecutions` and nested `startExecution` tasks) and aliases (`…:name:alias`,
@@ -333,8 +338,45 @@ versions and 100 aliases per machine); `DescribeExecution`, `ListExecutions` and
 `ExecutionStarted` event report the version and alias an execution started from. Versions and
 aliases are kept with `-state-dir` and dropped by a reset. Every execution event is recorded, including
 `ParallelState*`, `MapState*`, `MapIteration*`, `Activity*` and the assigned variables of
-`*StateExited`. `CreateStateMachine` refuses an invalid definition with `InvalidDefinition`, and
-`ValidateStateMachineDefinition` reports the same problem as its one diagnostic.
+`*StateExited`; a `Task` records `TaskScheduled`, `TaskStarted`, `TaskSubmitted` or
+`TaskSubmitFailed` (`.sync` and `.waitForTaskToken`), and `TaskSucceeded`, `TaskFailed` or
+`TaskTimedOut`, each with the service (`resourceType`, such as `sqs`) and the action (`resource`,
+such as `sendMessage.waitForTaskToken`) of its integration. `CreateStateMachine` refuses an
+invalid definition with `InvalidDefinition`, and `ValidateStateMachineDefinition` reports the same
+problem as its one diagnostic. Neither checks that the Lambda function a `Task` names exists: a
+missing function fails the task when it runs, with `Lambda.ResourceNotFoundException`.
+
+**Paths.** `Parameters`, `ResultSelector`, `ItemSelector`, `Assign`, `InputPath`, `OutputPath` and
+the arguments of intrinsic functions take any JsonPath. A path of names and indexes gives the node
+it points at, and fails with `States.Runtime` when the node is missing. A path with a wildcard,
+`..`, a union of indexes, a slice or a filter gives the list of the nodes it matches, which is
+empty when it matches none; several names at the end of a path (`$.a['x','y']`) give one object
+with those members. A filter compares with `==`, `!=`, `<`, `<=`, `>`, `>=`, `=~` (`/regex/`,
+`/regex/i`), `in`, `nin`, `subsetof`, `anyof`, `noneof`, `contains`, `size` and `empty`, combines
+with `&&`, `||`, `!` and parentheses, and reads `@` (the current node) and `$` (the document).
+`ResultPath`, `ItemsPath`, a Choice `Variable` and every field named `...Path` take a reference
+path: names and indexes only; `ResultPath` takes names only.
+
+**Timeouts and heartbeats.** The clocks of a task start with `TaskStarted`, and those of an
+activity task with `ActivityStarted`, when a worker takes it from `GetActivityTask`: a scheduled
+activity task that no worker takes waits until the execution's own timeout. A task without a
+heartbeat for `HeartbeatSeconds`, or longer than `TimeoutSeconds`, fails with `States.Timeout`.
+A `.sync` task reads its token from `$$.Task.Token` and keeps itself alive with
+`SendTaskHeartbeat`. `HeartbeatSeconds` must be smaller than `TimeoutSeconds`.
+
+**EXPRESS machines.** `StartExecution` of an `EXPRESS` machine is not idempotent and lets an
+execution name be used again at once; the execution's ARN is
+`arn:aws:states:<region>:<account>:express:<machine>:<name>:<id>`. As in Step Functions, such an
+execution is not recorded: `DescribeExecution`, `GetExecutionHistory` and `StopExecution` answer
+`InvalidArn` for its ARN, `ListExecutions` answers `StateMachineTypeNotSupported` for the machine,
+no status change reaches EventBridge, and nothing of it is kept with `-state-dir`. Step Functions
+writes the history of such executions to CloudWatch Logs, which stratus does not emulate: use a
+`STANDARD` machine, or `StartSyncExecution`, to see how an execution went.
+
+**Map over an object.** When the items of a `Map` (its input, `ItemsPath` or the JSONata `Items`)
+are a JSON object, the state runs once per key-value pair, with the key in `$$.Map.Item.Key`
+(`$states.context.Map.Item.Key`), the value in `$$.Map.Item.Value` and the position in
+`$$.Map.Item.Index`.
 
 **Integrations** with the services of the same emulator:
 
@@ -372,13 +414,25 @@ services stratus does not emulate, and `aws-sdk:s3` actions not listed above.
 
 - A `DISTRIBUTED` `Map` runs its items like an inline one, from its input, with no map run;
   `ToleratedFailureCount` and `ToleratedFailurePercentage` also apply to inline maps.
+- The members of a JSON object are visited by name, not in the order of the document: this is the
+  order of the matches of a wildcard or `..` in a path, and of the iterations of a `Map` over an
+  object. JsonPath functions (`.length()`, `.min()` and the like) are refused.
+- Without an `ItemSelector`, an iteration of a `Map` over an object gets the pair as
+  `{"Key": "<key>", "Value": <value>}`; the AWS documentation says only that the pair is passed.
+- The token of a `.sync` task takes `SendTaskHeartbeat` only; `SendTaskSuccess` and
+  `SendTaskFailure` answer `TaskDoesNotExist` for it. A request-response task has no token, so
+  with `HeartbeatSeconds` it times out when it runs longer than that. A missed heartbeat is
+  `States.Timeout`, never `States.HeartbeatTimeout`.
+- An `EXPRESS` machine takes the `.sync` and `.waitForTaskToken` patterns, activities and a
+  distributed `Map`, which Step Functions refuses for Express workflows.
+- A `Task` whose `Resource` is a Lambda function's ARN records `Task*` events with the ARN as
+  `resource`, not the `LambdaFunction*` events of Step Functions.
 - State names must be unique across the whole definition, branches and item processors included.
 - A `Parallel` branch or `Map` item processor takes the query language of its state unless it
   names its own.
 - A restored execution that was inside a `Parallel` or `Map` state runs that state again from its
   start; one waiting on a `startExecution.sync` task starts a new child execution.
-- `StartSyncExecution` executions are not listed and cannot be described afterwards. The AWS SDKs
-  send `StartSyncExecution` to the host `sync-<endpoint>`, so turn the host prefix off when the
+- The AWS SDKs send `StartSyncExecution` to the host `sync-<endpoint>`, so turn the host prefix off when the
   endpoint is an IP address or `localhost` (in Go, `smithyhttp.DisableEndpointHostPrefix` set in
   an `Initialize` middleware).
 - `GetActivityTask` waits up to 60 seconds of real time, whatever the fake clock says.
