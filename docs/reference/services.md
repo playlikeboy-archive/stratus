@@ -670,6 +670,7 @@ policies are stored and returned by `DescribeParameters` but never run, so nothi
 - `DescribeParameters` with a `Path` filter and no option lists one level, as `OneLevel` does.
 - A deleted parameter loses its versions, labels and tags; creating it again starts at version 1.
 - The limit of 10,000 standard parameters is enforced; the limits on API throughput are not.
+
 ## STS
 
 Query protocol. `AssumeRoleWithWebIdentity` and `AssumeRoleWithSAML` are sent unsigned and are
@@ -695,9 +696,10 @@ is not JSON (`MalformedPolicyDocument`), `GetSessionToken` and `GetFederationTok
 credentials (`AccessDenied`), and `GetCallerIdentity` with expired credentials
 (`ExpiredTokenException`) or with an IAM access key made inactive (`InvalidClientTokenId`).
 
-**Not emulated:** policy enforcement by default (see below), signature verification, `DecodeAuthorizationMessage`,
+**Not emulated:** trust policy enforcement by default (see below), signature verification, `DecodeAuthorizationMessage`,
 `AssumeRoot`, regional endpoints settings.
 
+**Differences from STS:**
 
 - Any role can be assumed by anyone: the trust policy is not evaluated, and a role ARN that does
   not exist, in this account or another, is accepted. With
@@ -765,6 +767,7 @@ profiles and passwords, MFA, SSH keys, signing and server certificates, OIDC and
 service-linked roles, service-specific credentials, the policy simulator, credential reports,
 `GetAccountAuthorizationDetails`, Organizations SCPs and Identity Center.
 
+**Differences from IAM:**
 
 - AWS managed policies (`arn:aws:iam::aws:policy/…`) can be attached and read by ARN, but stratus
   does not know their documents: `GetPolicyVersion` answers `{"Version":"2012-10-17","Statement":[]}`,
@@ -795,8 +798,9 @@ field and signed; `RawMessageDelivery`; `MessageStructure: json`; filter policie
 attributes and on the body (`FilterPolicyScope`) with exact values, `anything-but` (values,
 `prefix`, `suffix`, `equals-ignore-case`, `wildcard`), `prefix`, `suffix`, `equals-ignore-case`,
 `wildcard`, `numeric`, `exists`, `cidr` and `$or`; a subscription's
-`RedrivePolicy` dead-letter queue for a message that could not be delivered; tags; S3 event
-notifications to topics; the Step Functions `sns:publish` integration.
+`RedrivePolicy` dead-letter queue for a message that could not be delivered; tags; the topic's
+`Policy` (stored and returned; evaluated only with [`-enforce-iam`](../guides/iam-enforcement.md));
+S3 event notifications to topics; the Step Functions `sns:publish` integration.
 
 **Not emulated:** email, SMS and mobile push (`PhoneNumber`, platform applications and endpoints),
 Firehose, delivery retries and delivery policies (stored and returned, not applied), delivery status
@@ -973,6 +977,7 @@ to, are accepted, stored and returned, and never invoked.
 - `ClientToken` is accepted and not used for idempotency; a second `CreateSchedule` with the same
   name is a `ConflictException`.
 - Quotas and `ServiceQuotaExceededException`, `ThrottlingException` are not emulated.
+
 ## Lambda
 
 REST-JSON protocol. See [Lambda functions](../guides/lambda.md) for how code runs.
@@ -1038,8 +1043,9 @@ EventBridge and S3 destinations (stored, a record for them is logged and dropped
   than 200, gives the function errors `Stratus.EndpointUnreachable` and `Stratus.EndpointError`.
 - An endpoint function's environment, memory and handler are not passed to its endpoint: they are
   the container's.
-- A native `bootstrap` without the executable bit is made executable. Native processes get the
-  dummy credentials `stratus`/`stratus`, and their output goes to stratus's log, not to CloudWatch
+- A native `bootstrap` without the executable bit is made executable. Native processes get dummy
+  credentials whose access key is `stratus` in the default account and the account id in any other,
+  so their calls act as the root user of the function's account, and their output goes to stratus's log, not to CloudWatch
   Logs.
 - Deleting a function deletes its event source mappings; Lambda keeps them.
 - An SQS mapping reads one batch at a time; Lambda scales to several pollers.
