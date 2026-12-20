@@ -11,29 +11,61 @@ type parameterFilter struct {
 	Values []string
 }
 
-// validateFilters checks the keys, options and values of ParameterFilters.
-func validateFilters(fs []parameterFilter) error {
+// Which operation a set of ParameterFilters is for: the two accept
+// different keys and options (API_ParameterStringFilter).
+const (
+	forDescribe = iota // DescribeParameters
+	forByPath          // GetParametersByPath
+)
+
+// validateFilters checks the keys, options and values of ParameterFilters
+// against the rules of API_ParameterStringFilter for the given operation.
+func validateFilters(fs []parameterFilter, op int) error {
 	for _, f := range fs {
-		var options []string
-		switch {
-		case f.Key == "":
+		if f.Key == "" {
 			return errConstraint("parameterFilters.key", "Member must have length greater than or equal to 1")
+		}
+		if len(f.Key) > 132 {
+			return errConstraint("parameterFilters.key", "Member must have length less than or equal to 132")
+		}
+		var options []string
+		valid := true
+		switch {
 		case f.Key == "Name":
-			options = []string{"Equals", "BeginsWith", "Contains"}
+			options, valid = []string{"Equals", "BeginsWith", "Contains"}, op == forDescribe
 		case f.Key == "Type" || f.Key == "KeyId":
 			options = []string{"Equals", "BeginsWith"}
 		case f.Key == "Path":
-			options = []string{"Recursive", "OneLevel"}
-		case f.Key == "Label" || f.Key == "Tier" || f.Key == "DataType" || strings.HasPrefix(f.Key, "tag:"):
-			options = []string{"Equals"}
+			options, valid = []string{"Recursive", "OneLevel"}, op == forDescribe
+		case f.Key == "Label":
+			options, valid = []string{"Equals"}, op == forByPath
+		case f.Key == "Tier" || f.Key == "DataType" || strings.HasPrefix(f.Key, "tag:") && len(f.Key) > len("tag:"):
+			options, valid = []string{"Equals", "BeginsWith"}, op == forDescribe
 		default:
 			return apiError("InvalidFilterKey", "The specified key isn't valid: "+f.Key+".")
 		}
+		if !valid {
+			if op == forByPath {
+				return apiError("InvalidFilterKey", "The following filter key is not valid: "+f.Key+". Valid filter keys include: [Type, KeyId, Label].")
+			}
+			return apiError("InvalidFilterKey", "The following filter key is not valid: "+f.Key+". Valid filter keys include: [Name, Type, KeyId, Path, Tier, DataType, tag:<key>].")
+		}
+		if len(f.Option) > 10 {
+			return errConstraint("parameterFilters.option", "Member must have length less than or equal to 10")
+		}
 		if f.Option != "" && !slices.Contains(options, f.Option) {
-			return apiError("InvalidFilterOption", "The following filter option isn't valid: "+f.Option+" for the key "+f.Key+". Valid options: "+strings.Join(options, ", ")+".")
+			return apiError("InvalidFilterOption", "The following filter option is not valid: "+f.Option+". Valid options include: ["+strings.Join(options, ", ")+"].")
 		}
 		if len(f.Values) == 0 {
 			return apiError("InvalidFilterValue", "The filter "+f.Key+" needs at least one value.")
+		}
+		if len(f.Values) > 50 {
+			return errConstraint("parameterFilters.values", "Member must have length less than or equal to 50")
+		}
+		for _, v := range f.Values {
+			if len(v) < 1 || len(v) > 1024 {
+				return errConstraint("parameterFilters.values", "Member must have length between 1 and 1024")
+			}
 		}
 		if f.Key == "Path" {
 			for _, v := range f.Values {
@@ -69,16 +101,16 @@ func matchesAny(p *parameter, f parameterFilter) bool {
 		case f.Key == "KeyId":
 			ok = compare(f.Option, latest.keyID, want)
 		case f.Key == "Tier":
-			ok = latest.tier == want
+			ok = compare(f.Option, latest.tier, want)
 		case f.Key == "DataType":
-			ok = latest.dataType == want
+			ok = compare(f.Option, latest.dataType, want)
 		case f.Key == "Label":
 			ok = p.byLabel(want) != nil
 		case f.Key == "Path":
 			ok = inPath(p.name, want, f.Option == "Recursive")
 		case strings.HasPrefix(f.Key, "tag:"):
 			v, has := p.tags[strings.TrimPrefix(f.Key, "tag:")]
-			ok = has && v == want
+			ok = has && compare(f.Option, v, want)
 		}
 		if ok {
 			return true

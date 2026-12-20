@@ -487,9 +487,12 @@ suffix, so a secret is found by name, full ARN or ARN without the suffix; versio
 labels (`AWSCURRENT` moves to a new version and the one it replaces becomes `AWSPREVIOUS`; a version
 put with its own label does not take `AWSCURRENT`); `GetSecretValue` by `VersionId` and `VersionStage`;
 `ClientRequestToken` idempotency on `CreateSecret`, `PutSecretValue` and `UpdateSecret`;
-`ListSecrets` filters (`name`, `description`, `tag-key`, `tag-value`, `all`, a leading `!` to exclude),
-sort order and paging; `BatchGetSecretValue` by id list or by filters; scheduled deletion
-(`RecoveryWindowInDays` 7 to 30, default 30, `ForceDeleteWithoutRecovery`) and `RestoreSecret`; tags;
+`ListSecrets` filters (`name`, `description`, `tag-key`, `tag-value`, `all`, a leading `!` to exclude;
+`description` and `all` ignore case, the others do not), `SortBy` (`created-date`, the default,
+`last-accessed-date`, `last-changed-date`, `name`; ties are broken by name), `SortOrder` and paging
+(a `NextToken` is refused with another `SortBy` or `SortOrder`); `BatchGetSecretValue` by id list or
+by filters; scheduled deletion (`RecoveryWindowInDays` 7 to 30, default 30, `ForceDeleteWithoutRecovery`,
+which also succeeds for a secret that does not exist or is already deleted) and `RestoreSecret`; tags;
 resource policies, which are stored and returned, and evaluated only with `-enforce-iam`. Errors are typed:
 `ResourceNotFoundException`, `ResourceExistsException`, `InvalidRequestException`,
 `InvalidParameterException`, `InvalidNextTokenException`, `MalformedPolicyDocumentException`, and
@@ -512,6 +515,10 @@ error that names the operation, as does every other operation not listed. Values
 - `LastAccessedDate` is the day (midnight UTC) of the last read, as in AWS.
 - A version that loses its last staging label stays, as a deprecated version, for
   `ListSecretVersionIds` with `IncludeDeprecated`, until the secret has more than 100 versions.
+- `SortOrder` defaults to `asc`; the AWS reference does not name a default.
+- A forced `DeleteSecret` of a missing secret answers its name with an ARN of a new random suffix (or
+  the ARN it was given) and the current time as `DeletionDate`; AWS documents only that it does not
+  answer `ResourceNotFoundException`.
 - The `all` filter of `ListSecrets` matches each word of the filter against the start of a word of the
   name, description, tag keys and tag values, ignoring case.
 - `ValidateResourcePolicy` accepts any policy that is a JSON object; it reports no findings.
@@ -529,16 +536,24 @@ JSON protocol (`X-Amz-Target: AmazonSSM.*`). Only the Parameter Store is emulate
 (up to 15 levels, none starting with `aws` or `ssm`); `Overwrite`; versions (each overwrite is a new
 one, at most 100 are kept, and the oldest goes unless it carries a label); labels (up to 10 per
 version, moved between versions when reused); `GetParameter` by name, `name:version`, `name:label` or
-ARN, answering a `Selector`; `GetParametersByPath` with `Recursive`, `ParameterFilters` (`Type`,
-`KeyId`, `Label`, `Tier`, `DataType`) and paging (10 per page); `DescribeParameters` with
-`ParameterFilters` (`Name` with `Equals`, `BeginsWith` or `Contains`, `Type`, `KeyId`, `Path` with
-`OneLevel` or `Recursive`, `Label`, `Tier`, `DataType`, `tag:<key>`), the older `Filters`, and paging;
+ARN, answering a `Selector`; `GetParametersByPath` with `Recursive`, `ParameterFilters` (`Type` and
+`KeyId` with `Equals` or `BeginsWith`, `Label` with `Equals`; the other keys are an `InvalidFilterKey`)
+and paging (10 per page); `DescribeParameters` with `ParameterFilters` (`Name` with `Equals`,
+`BeginsWith` or `Contains`, `Path` with `OneLevel` or `Recursive`, and `Type`, `KeyId`, `Tier`,
+`DataType` and `tag:<key>` with `Equals` or `BeginsWith`; `Label` is an `InvalidFilterKey`), the older
+`Filters`, and paging;
 `GetParameterHistory`; tags on parameters (`ResourceType` `Parameter`, the name as `ResourceId`);
 tiers (`Standard`, `Advanced`, `Intelligent-Tiering`, which picks `Advanced` for a value over 4096
-characters), `AllowedPattern`, `DataType` `text` and `aws:ec2:image`. Errors are typed:
+characters), `AllowedPattern`, and every documented `DataType`: `text`, `aws:ec2:image`,
+`aws:ssm:integration`, `aws:region`, `aws:account:id`, `boolean`, `integer`, `float`, `binary`,
+`hostname`, `email`, `ipv4-address`, `ipv6-address`, `url`, `json` and `jsonc`, each checked against
+its value rules (every item of a `StringList`) and the parameter types it allows, with `url`, `json`
+and `jsonc` needing the advanced tier (`Intelligent-Tiering` picks it); the data type can change
+except to or from `aws:ec2:image` and `aws:ssm:integration`. Errors are typed:
 `ParameterNotFound`, `ParameterAlreadyExists`, `ParameterVersionNotFound`,
 `ParameterVersionLabelLimitExceeded`, `ParameterMaxVersionLimitExceeded`, `ParameterPatternMismatchException`,
-`InvalidAllowedPatternException`, `HierarchyLevelLimitExceededException`, `UnsupportedParameterType`,
+`InvalidAllowedPatternException`, `HierarchyLevelLimitExceededException`, `HierarchyTypeMismatchException`,
+`UnsupportedParameterType`,
 `InvalidFilterKey`, `InvalidFilterOption`, `InvalidFilterValue`, `InvalidNextToken`,
 `InvalidResourceId`, `InvalidResourceType`, `TooManyTagsError`, and `ValidationException`.
 
@@ -554,7 +569,14 @@ policies are stored and returned by `DescribeParameters` but never run, so nothi
   does against AWS (AWS answers ciphertext). `KeyId` defaults to `alias/aws/ssm`.
 - `PutParameter` without `Type` on a new parameter creates a `String`.
 - An overwrite that leaves out `Description`, `AllowedPattern`, `DataType`, `KeyId`, `Tier` or
-  `Policies` keeps the earlier version's. Changing the type of a parameter is a `ValidationException`.
+  `Policies` keeps the earlier version's. Changing the type of a parameter is a
+  `HierarchyTypeMismatchException`.
+- A value that does not suit its `DataType` is a `ValidationException` (the user guide does not name
+  the error), except `aws:ec2:image`, whose AMI ID format is checked at once and answers
+  `ParameterPatternMismatchException`; AWS checks that data type asynchronously, also checks that the
+  AMI exists, and reports a failure through EventBridge. `aws:ssm:integration` takes any JSON object,
+  as AWS does not document the definition's form; `aws:region` takes the Regions of the `aws`
+  partition.
 - `AllowedPattern` is a Go (RE2) regular expression that has to match the whole value; AWS uses Java
   regular expressions, so a pattern with lookahead or a backreference is an
   `InvalidAllowedPatternException` here.
@@ -748,12 +770,16 @@ JSON protocol (`AWSEvents.`), credential scope `events`.
 built by `PutPermission` or given whole (stored and returned; evaluated only with `-enforce-iam`); rules with an event
 pattern, a schedule or both, `ENABLED` or `DISABLED`; event patterns with exact values (strings,
 numbers, `true`, `false`, `null`, `""`), `prefix` and `suffix` (also with `equals-ignore-case`),
-`anything-but` (values, a list, `prefix`, `suffix`, `equals-ignore-case`, `wildcard`), `numeric`,
+`anything-but` (values, a list, `prefix`, `suffix`, `equals-ignore-case`, `wildcard`), `numeric`
+(numbers compared as doubles, within -2^53 to 2^53: a bound outside that range is refused, and such
+a number in an event matches no numeric comparison),
 `exists`, `equals-ignore-case`, `wildcard`, `cidr` and `$or`, on nested fields and arrays, an
 invalid one refused with `InvalidEventPatternException`; `PutEvents` with the event envelope
 EventBridge delivers (`version`, `id`, `detail-type`, `source`, `account`, `time`, `region`,
 `resources`, `detail`, in that order), per-entry errors (`FailedEntryCount`, `ErrorCode`,
-`ErrorMessage`) and the 10-entry and 256 KiB limits; targets of SQS queues (FIFO with
+`ErrorMessage`) and the 10-entry limit and the 1 MB (1,048,576 bytes) limit on the entries' total
+size, counted as EventBridge counts it (the UTF-8 bytes of `Source`, `DetailType`, `Detail` and each
+resource, and 14 bytes for a `Time` that is given); targets of SQS queues (FIFO with
 `SqsParameters.MessageGroupId`), SNS topics, Kinesis streams (`KinesisParameters.PartitionKeyPath`),
 Step Functions state machines (an execution with the event as its input) and other buses of the
 emulator; `Input`, `InputPath` and `InputTransformer` with EventBridge's quoting rules and the
@@ -803,6 +829,10 @@ delivery, which sends the event to the target's dead-letter queue.
   bus fails its entry with `ResourceNotFoundException`.
 - A FIFO queue target gets the event's `id` as the deduplication id. An SNS FIFO topic target is
   not supported: its delivery fails. An `InputPath` that selects nothing fails the delivery.
+- An input transformer's variable that holds an object or array and is put inside a string is
+  written as compact JSON without its quotes (`"Detail is <detail>"` gives
+  `"Detail is {state:RUNNING}"`), as EventBridge documents; escapes inside its strings are kept, so
+  the output stays valid JSON. AWS does not document that last detail.
 - An input transformer's path that selects nothing gives `null` outside quotes and an empty string
   inside them; placeholders that are neither in `InputPathsMap` nor reserved stay as written.
 - In S3's events the key is not URL-encoded, the `reason` of a delete is `DeleteObject` (also for
@@ -830,7 +860,14 @@ targets `arn:aws:scheduler:::aws-sdk:sqs:sendMessage`, `sns:publish` and `sfn:st
 the context attributes `<aws.scheduler.schedule-arn>`, `<aws.scheduler.scheduled-time>`,
 `<aws.scheduler.execution-id>` and `<aws.scheduler.attempt-number>` in the input; a target's
 `DeadLetterConfig` queue, which gets the input with the `ERROR_CODE`, `ERROR_MESSAGE`,
-`TARGET_ARN`, `EXECUTION_ID` and `X-Amz-Scheduler-*` attributes when the invocation fails.
+`TARGET_ARN`, `EXECUTION_ID` and `X-Amz-Scheduler-*` attributes when the invocation fails. A `rate`
+schedule first fires at its `StartDate`, or at once when it has none (a `StartDate` in the past
+puts its first time at the next whole period after it). Targets are checked as the API reference
+documents, each failure a `ValidationException`: the `RoleArn` pattern, `RetryPolicy`
+(`MaximumEventAgeInSeconds` 60 to 86400, `MaximumRetryAttempts` 0 to 185), `EventBridgeParameters`
+(`DetailType` 1 to 128 characters; `Source` 1 to 256, not starting with `aws.`, or a JSONPath),
+`KinesisParameters.PartitionKey` (1 to 256), an `Input` of at most 256 KB, and well-formed JSON as
+the `Input` of a Lambda, Step Functions or event bus target.
 
 **Not emulated:** any other operation answers `UnknownOperationException` naming it. Other
 universal targets, and ECS, SageMaker and other templated targets the emulator does not deliver

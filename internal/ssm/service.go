@@ -31,6 +31,8 @@ const (
 	dataText  = "text"
 	dataImage = "aws:ec2:image"
 
+	dataIntegration = "aws:ssm:integration"
+
 	defaultKeyID = "alias/aws/ssm"
 
 	maxVersions         = 100

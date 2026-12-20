@@ -346,9 +346,28 @@ func TestSDKPutEventsEntryErrors(t *testing.T) {
 	if _, err := e.eb.PutEvents(ctx, &awsevents.PutEventsInput{Entries: many}); !isValidation(err) {
 		t.Fatalf("PutEvents with 11 entries: %v, want ValidationException", err)
 	}
-	big := `{"x":"` + strings.Repeat("a", 300*1024) + `"}`
-	if _, err := e.eb.PutEvents(ctx, &awsevents.PutEventsInput{Entries: []types.PutEventsRequestEntry{{Source: aws.String("shop"), DetailType: aws.String("A"), Detail: aws.String(big)}}}); !isValidation(err) {
-		t.Fatalf("PutEvents over 256 KiB: %v, want ValidationException", err)
+	// The entries must total less than 1 MB (1,048,576 bytes): the Source,
+	// DetailType, Detail and Resources in UTF-8 bytes, and 14 bytes for a Time
+	// only when one is given.
+	detail := func(n int) string { return `{"x":"` + strings.Repeat("é", (n-8)/2) + `"}` } // n bytes, n even
+	entry := func(d string, at *time.Time) types.PutEventsRequestEntry {
+		return types.PutEventsRequestEntry{Source: aws.String("shop"), DetailType: aws.String("A"), Detail: aws.String(d), Time: at}
+	}
+	const limit = 1 << 20
+	room := limit - 1 - len("shop") - len("A") // the largest detail that fits
+	if room%2 != 0 {
+		room--
+	}
+	if out, err := e.eb.PutEvents(ctx, &awsevents.PutEventsInput{Entries: []types.PutEventsRequestEntry{entry(detail(room), nil)}}); err != nil || out.FailedEntryCount != 0 {
+		t.Fatalf("PutEvents just under 1 MB (300 KiB over the old 256 KiB): %+v, %v", out, err)
+	}
+	now := time.Now()
+	if _, err := e.eb.PutEvents(ctx, &awsevents.PutEventsInput{Entries: []types.PutEventsRequestEntry{entry(detail(room), &now)}}); !isValidation(err) {
+		t.Fatalf("PutEvents at 1 MB with the 14 bytes of a Time: %v, want ValidationException", err)
+	}
+	half := detail(limit / 2)
+	if _, err := e.eb.PutEvents(ctx, &awsevents.PutEventsInput{Entries: []types.PutEventsRequestEntry{entry(half, nil), entry(half, nil)}}); !isValidation(err) {
+		t.Fatalf("PutEvents with two entries over 1 MB together: %v, want ValidationException", err)
 	}
 }
 

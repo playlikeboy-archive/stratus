@@ -90,9 +90,10 @@ func (s *Service) put(in putParameterInput) (any, error) {
 	default:
 		return nil, errConstraint("tier", "Member must satisfy enum value set: [Standard, Advanced, Intelligent-Tiering]")
 	}
-	switch in.DataType {
-	case "", dataText, dataImage:
-	default:
+	if len(in.DataType) > 128 {
+		return nil, errConstraint("dataType", "Member must have length less than or equal to 128")
+	}
+	if _, ok := dataTypes[in.DataType]; !ok && in.DataType != "" {
 		return nil, errValidation("The following data type is not supported: " + in.DataType + " (Data type names are all lowercase.)")
 	}
 	if in.Policies != "" {
@@ -114,7 +115,16 @@ func (s *Service) put(in putParameterInput) (any, error) {
 			return nil, errValidation("Parameter " + in.Name + ": tags and overwrite can't be used together. To add tags to an existing parameter, use the AddTagsToResource action.")
 		}
 		if in.Type != "" && in.Type != prev.typ {
-			return nil, errValidation("The parameter " + in.Name + " is a " + prev.typ + " parameter; its type can't be changed to " + in.Type + ". Delete it and create it again.")
+			return nil, apiError("HierarchyTypeMismatchException", "Parameter Store doesn't support changing a parameter type in a hierarchy. For example, you can't change a parameter from a String type to a SecureString type. You must create a new, unique parameter.")
+		}
+		// No data type changes to or from aws:ec2:image or
+		// aws:ssm:integration (parameter-store-data-types.html).
+		if in.DataType != "" && in.DataType != prev.dataType {
+			for _, fixed := range []string{dataImage, dataIntegration} {
+				if in.DataType == fixed || prev.dataType == fixed {
+					return nil, errValidation("You can't change the data type of parameter " + in.Name + " from " + prev.dataType + " to " + in.DataType + ": a parameter can't be changed to or from the data type " + fixed + ".")
+				}
+			}
 		}
 	}
 
@@ -159,13 +169,11 @@ func (s *Service) put(in putParameterInput) (any, error) {
 	} else {
 		v.keyID = ""
 	}
-	if v.dataType == dataImage {
-		if v.typ != typeString {
-			return nil, errValidation("Parameters of the data type " + dataImage + " must be of the type String.")
-		}
-		if !imageValue.MatchString(in.Value) {
-			return nil, apiError("ParameterPatternMismatchException", "The parameter value is not a valid AMI ID, as the data type "+dataImage+" requires.")
-		}
+	if rule := dataTypes[v.dataType]; !slices.Contains(rule.types, v.typ) {
+		return nil, errValidation("Parameters of the data type " + v.dataType + " must be of the type " + strings.Join(rule.types, " or ") + ".")
+	}
+	if err := checkDataValue(v.dataType, v.typ, in.Value); err != nil {
+		return nil, err
 	}
 	if v.allowedPattern != "" {
 		re, err := regexp.Compile("^(?:" + v.allowedPattern + ")$")
@@ -216,7 +224,8 @@ func (s *Service) put(in putParameterInput) (any, error) {
 // Advanced to Standard, and Intelligent-Tiering picks Advanced when the value
 // or the policies need it.
 func resolveTier(v, prev *pversion, in putParameterInput) error {
-	needsAdvanced := len(in.Value) > standardValueBytes || v.policies != ""
+	advancedType := dataTypes[v.dataType].advancedOnly
+	needsAdvanced := len(in.Value) > standardValueBytes || v.policies != "" || advancedType
 	switch in.Tier {
 	case "":
 		if prev != nil {
@@ -236,6 +245,9 @@ func resolveTier(v, prev *pversion, in putParameterInput) error {
 		return errValidation("This parameter uses the advanced-parameter tier. You can't downgrade a parameter from the advanced-parameter tier to the standard-parameter tier. To downgrade, delete the parameter and recreate it.")
 	}
 	if v.tier == tierStandard {
+		if advancedType {
+			return errValidation("Parameters of the data type " + v.dataType + " need the advanced-parameter tier. Set Tier to Advanced or Intelligent-Tiering. For more information, see Parameter data types in Parameter Store in the AWS Systems Manager User Guide.")
+		}
 		if len(in.Value) > standardValueBytes {
 			return errValidation("Standard tier parameters support a maximum parameter value of 4096 characters. To create a larger parameter value, upgrade the parameter to use the advanced-parameter tier. For more information, see Managing parameter tiers in the AWS Systems Manager User Guide.")
 		}

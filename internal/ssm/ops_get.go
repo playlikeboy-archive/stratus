@@ -94,16 +94,7 @@ func (s *Service) getParametersByPath(in getByPathInput) (any, error) {
 			return nil, errConstraint("maxResults", "Member must have value between 1 and 10")
 		}
 	}
-	for _, f := range in.ParameterFilters {
-		switch f.Key {
-		case "Type", "KeyId", "Label", "Tier", "DataType":
-		case "Path", "Name":
-			return nil, apiError("InvalidFilterKey", "The filter key "+f.Key+" isn't valid for GetParametersByPath. Use Type, KeyId, Label, Tier or DataType.")
-		default:
-			return nil, apiError("InvalidFilterKey", "The specified key isn't valid: "+f.Key+".")
-		}
-	}
-	if err := validateFilters(in.ParameterFilters); err != nil {
+	if err := validateFilters(in.ParameterFilters, forByPath); err != nil {
 		return nil, err
 	}
 	prefix := in.Path
@@ -225,7 +216,7 @@ func (s *Service) describeParameters(in describeInput) (any, error) {
 		}
 		filters = append(filters, parameterFilter{Key: f.Key, Option: "Equals", Values: f.Values})
 	}
-	if err := validateFilters(filters); err != nil {
+	if err := validateFilters(filters, forDescribe); err != nil {
 		return nil, err
 	}
 	s.mu.Lock()
