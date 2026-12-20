@@ -56,4 +56,7 @@ tags `testcontainers/vX.Y.Z`.
 | `Container.Reset(ctx)` | back to the manifest's state |
 | `Container.ExpireTTL(ctx) (int, error)` | deletes expired DynamoDB items now |
 
+Several accounts, the IAM options, `IAMDenials` and `Accounts` need an image newer than
+`DefaultImage` (0.4.0): see [Testcontainers](../guides/testcontainers.md#options-and-methods).
+
 Guide: [Testcontainers](../guides/testcontainers.md).

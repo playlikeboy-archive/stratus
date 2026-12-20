@@ -29,7 +29,7 @@ stratus [flags]
 |---|---|---|
 | neither | a new directory under the user's cache directory, else `/var/tmp`, removed on exit | memory |
 | `-data-dir D` | a new directory under `D`, removed on exit | memory |
-| `-state-dir S` | `S/s3`, kept | memory, saved to `S/*.json` |
+| `-state-dir S` | `S/s3`, kept | memory, saved to `S/*.json`, and to `S/accounts/<id>/*.json` for an account other than the default one |
 
 stratus never puts data under `/tmp`, which is a tmpfs held in memory on many systems.
 

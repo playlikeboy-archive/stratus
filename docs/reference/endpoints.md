@@ -4,7 +4,7 @@ Next to the AWS APIs, stratus answers a few endpoints of its own on the same por
 
 | Endpoint | Answer |
 |---|---|
-| `GET /_stratus/ready` | `200` once the manifest's resources exist, in every account: `{"ready":true,"services":["sqs","kinesis","s3","dynamodb","states","sns"],"accounts":["000000000000"]}`. `accounts` lists the [accounts](../guides/accounts.md) the emulator holds, the default one first |
+| `GET /_stratus/ready` | `200` once the manifest's resources exist, in every account: `{"ready":true,"services":["sqs","kinesis","s3",…],"accounts":["000000000000"]}`, `services` naming every service it serves. `accounts` lists the [accounts](../guides/accounts.md) the emulator holds, the default one first |
 | `POST /_stratus/reset` | `204`: every resource and all data dropped, in every account, and the manifest's resources created again; an account the manifest does not declare is gone |
 | `POST /_stratus/expire-ttl` | `200` `{"deleted": n}`: the DynamoDB items past their TTL deleted now, in every account |
 | `POST /_stratus/save` | `204`: the state saved to `-state-dir` now; does nothing without one. *Since 0.2.0* |

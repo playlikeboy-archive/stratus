@@ -1,5 +1,7 @@
 # Enforcing IAM policies
 
+*Newer than 0.4.0: in the `edge` image until the next release.*
+
 By default stratus stores IAM policies and allows every request. With `-enforce-iam` it evaluates
 them: a request that its caller's policies do not allow is denied with the service's own
 `AccessDenied` error, as AWS answers it. Use it to test that a role's policy is enough for the

@@ -1,5 +1,7 @@
 # Several accounts
 
+*Newer than 0.4.0: in the `edge` image until the next release.*
+
 One stratus holds any number of AWS accounts side by side. Two accounts can each have a queue
 called `orders`, a service in one account can send to a queue in another, and a data lake account
 can own the buckets other accounts write to. Nothing has to be switched on: an account exists

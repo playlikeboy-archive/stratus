@@ -1,5 +1,5 @@
 site_name: stratus
-site_description: A fast local emulator of SQS, S3, DynamoDB, Kinesis and Step Functions, for development and tests.
+site_description: A fast local emulator of SQS, SNS, S3, DynamoDB, Kinesis, Lambda, Step Functions, EventBridge and more AWS services, for development and tests.
 site_url: https://stratus-emulator.github.io/stratus/
 repo_url: https://github.com/stratus-emulator/stratus
 repo_name: stratus-emulator/stratus

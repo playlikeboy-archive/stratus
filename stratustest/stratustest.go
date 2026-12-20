@@ -149,9 +149,9 @@ func (s *Server) Reset() {
 // DynamoDB does in the background, and returns how many it deleted.
 func (s *Server) ExpireTTL() int { return s.inner.ExpireTTL() }
 
-// WithScheduleInterval fires the EventBridge scheduled rules whose time has
-// come every d, in the background. Without it they fire only through
-// Server.FireSchedules.
+// WithScheduleInterval fires the EventBridge scheduled rules and EventBridge
+// Scheduler schedules whose time has come every d, in the background.
+// Without it they fire only through Server.FireSchedules.
 func WithScheduleInterval(d time.Duration) Option {
 	return func(_ testing.TB, o *options) { o.scheduleInterval = d }
 }

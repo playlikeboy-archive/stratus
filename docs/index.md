@@ -1,8 +1,9 @@
 # stratus
 
-A local emulator of **SQS, S3, DynamoDB, Kinesis and Step Functions** for development and
-end-to-end tests: one static Go binary, ready in milliseconds, with the resources you declare in a
-manifest.
+A local emulator of the AWS services an application needs in development and end-to-end tests:
+**SQS, SNS, S3, DynamoDB, Kinesis, Lambda, Step Functions, EventBridge, EventBridge Scheduler,
+Secrets Manager, SSM Parameter Store, IAM and STS**. One static Go binary, ready in milliseconds,
+with the resources you declare in a manifest.
 
 ```sh
 docker run --rm -p 4566:4566 stratusemulator/stratus
@@ -17,6 +18,10 @@ docker run --rm -p 4566:4566 stratusemulator/stratus
 - **Several accounts.** A request acts in the [account](guides/accounts.md) its access key names:
   a key of 12 digits is the account id, any other key the default account. Two accounts can each
   have a queue called `orders`, and a queue URL or an ARN of another account reaches it.
+- **IAM policies, when you want them.** By default every request is allowed. With
+  [`-enforce-iam`](guides/iam-enforcement.md) stratus evaluates the caller's policies and the
+  resource's policy and denies what they do not allow, as AWS answers it; `-enforce-iam=log` denies
+  nothing and lists the permissions a role lacks.
 - **Resources are declared, not scripted.** A YAML [manifest](reference/manifest.md) lists what
   exists at start, and stratus is ready only once all of it exists.
 - **Built for tests.** `POST /_stratus/reset` returns to the manifest between suites. The emulator
@@ -38,6 +43,8 @@ docker run --rm -p 4566:4566 stratusemulator/stratus
   from tests.
 - [**Moving from LocalStack**](guides/from-localstack.md): replace LocalStack in an existing
   project.
+- [**Several accounts**](guides/accounts.md) and [**Enforcing IAM policies**](guides/iam-enforcement.md):
+  test code that spans accounts, or that runs under a role.
 - [**Manifest reference**](reference/manifest.md) and
   [**services and operations**](reference/services.md): look things up.
 

@@ -47,12 +47,14 @@ under a second. You can also ask it:
 
 ```sh
 curl localhost:4566/_stratus/ready
-# {"ready":true,"services":["sqs","kinesis","s3","dynamodb","states"]}
+# {"accounts":["000000000000"],"ready":true,"services":["sqs","kinesis","s3","dynamodb","states",...]}
 ```
 
 ## 3. Use it
 
-Any credentials work; stratus does not check signatures.
+Any credentials work; stratus does not check signatures. A request acts in the default account,
+`000000000000`, unless its access key names another one: see
+[Several accounts](guides/accounts.md).
 
 ```sh
 export AWS_ACCESS_KEY_ID=test AWS_SECRET_ACCESS_KEY=test AWS_REGION=eu-central-1
@@ -98,3 +100,4 @@ This drops all data and creates the manifest's resources again, without a restar
 - Run stratus next to your services: [Docker and Compose](guides/docker.md).
 - Use it from tests: [Go tests](guides/go-tests.md), [Testcontainers](guides/testcontainers.md).
 - Keep data across restarts: [Keeping data across restarts](guides/persistence.md).
+- Check that a role's policies allow what your code does: [Enforcing IAM policies](guides/iam-enforcement.md).

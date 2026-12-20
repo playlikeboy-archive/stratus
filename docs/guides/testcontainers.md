@@ -55,7 +55,13 @@ sqs:
 | `ctr.ExpireTTL(ctx)` | deletes expired DynamoDB items now; returns how many |
 
 To work in [several accounts](accounts.md), give each AWS client static credentials whose access
-key is the account id, 12 digits. That needs an image with accounts: one newer than 0.4.0.
+key is the account id, 12 digits.
+
+!!! note "Accounts and IAM enforcement need an image newer than 0.4.0"
+    `DefaultImage` is 0.4.0, which has neither. It does not know the `-enforce-iam` flag, so with
+    `WithIAMEnforcement()` or `WithIAMLog()` it does not start; `Accounts` finds no account and
+    `IAMDenials` fails. Pass a newer image, such as `stratusemulator/stratus:edge`, to
+    `Run` until a release has them.
 
 Every Testcontainers option works as well, such as `testcontainers.WithEnv`,
 `testcontainers.WithCmdArgs` or a network.
@@ -93,5 +99,5 @@ export TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE=/var/run/docker.sock
 
 !!! note "Without the module"
     You do not need the module to run stratus with Testcontainers. A plain
-    `testcontainers.Run(ctx, "stratusemulator/stratus:0.2.0", …)` that waits on
+    `testcontainers.Run(ctx, "stratusemulator/stratus:0.4.0", …)` that waits on
     `wait.ForHTTP("/_stratus/ready")` does the same, and adds no dependency to your module.

@@ -1,8 +1,9 @@
 # stratus for Testcontainers
 
 Run [stratus](https://github.com/stratus-emulator/stratus) in your Go tests with
-[Testcontainers for Go](https://golang.testcontainers.org): a real AWS-compatible endpoint for SQS, S3,
-DynamoDB, Kinesis and Step Functions, with the resources your test declares, ready in well under a second.
+[Testcontainers for Go](https://golang.testcontainers.org): a real AWS-compatible endpoint for SQS, SNS,
+S3, DynamoDB, Kinesis, Lambda, Step Functions, EventBridge and more, with the resources your test
+declares, ready in well under a second.
 
 ```sh
 go get github.com/stratus-emulator/stratus/testcontainers
@@ -57,7 +58,9 @@ Any credentials work: stratus does not check signatures.
 
 stratus holds several AWS accounts side by side: a client whose access key is an account id, 12
 digits, works in that account, and the manifest declares resources per account under `accounts:`.
-That needs an image newer than 0.4.0.
+Accounts and IAM enforcement need an image newer than `DefaultImage` (0.4.0): that image does not
+know `-enforce-iam`, so `WithIAMEnforcement()` and `WithIAMLog()` stop it from starting. Pass a newer
+image, such as `stratusemulator/stratus:edge`, until a release has them.
 
 Every Testcontainers option works as well, such as `testcontainers.WithEnv` or a network.
 The manifest format is in the [stratus README](https://github.com/stratus-emulator/stratus#manifest).
@@ -72,8 +75,8 @@ The manifest format is in the [stratus README](https://github.com/stratus-emulat
 | `ctr.PortEndpoint(ctx, "4566/tcp", "http")` | `ctr.BaseEndpoint(ctx)` |
 | restart, or delete what the test made | `ctr.Reset(ctx)` |
 
-stratus emulates SQS, S3, DynamoDB, Kinesis and Step Functions; the
-[stratus README](https://github.com/stratus-emulator/stratus#services) says what each covers.
+The [stratus README](https://github.com/stratus-emulator/stratus#services) lists the services stratus
+emulates and what each covers.
 
 ## Docker on macOS
 
