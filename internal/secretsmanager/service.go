@@ -38,6 +38,7 @@ const (
 var (
 	namePattern  = regexp.MustCompile(`^[a-zA-Z0-9/_+=.@!-]{1,512}$`)
 	stagePattern = regexp.MustCompile(`^.{1,256}$`)
+	arnSuffix    = regexp.MustCompile(`-[a-zA-Z0-9]{6}$`)
 )
 
 // Service is the Secrets Manager emulator. It is safe for concurrent use.

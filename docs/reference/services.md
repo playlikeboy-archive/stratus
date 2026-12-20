@@ -414,9 +414,12 @@ suffix, so a secret is found by name, full ARN or ARN without the suffix; versio
 labels (`AWSCURRENT` moves to a new version and the one it replaces becomes `AWSPREVIOUS`; a version
 put with its own label does not take `AWSCURRENT`); `GetSecretValue` by `VersionId` and `VersionStage`;
 `ClientRequestToken` idempotency on `CreateSecret`, `PutSecretValue` and `UpdateSecret`;
-`ListSecrets` filters (`name`, `description`, `tag-key`, `tag-value`, `all`, a leading `!` to exclude),
-sort order and paging; `BatchGetSecretValue` by id list or by filters; scheduled deletion
-(`RecoveryWindowInDays` 7 to 30, default 30, `ForceDeleteWithoutRecovery`) and `RestoreSecret`; tags;
+`ListSecrets` filters (`name`, `description`, `tag-key`, `tag-value`, `all`, a leading `!` to exclude;
+`description` and `all` ignore case, the others do not), `SortBy` (`created-date`, the default,
+`last-accessed-date`, `last-changed-date`, `name`; ties are broken by name), `SortOrder` and paging
+(a `NextToken` is refused with another `SortBy` or `SortOrder`); `BatchGetSecretValue` by id list or
+by filters; scheduled deletion (`RecoveryWindowInDays` 7 to 30, default 30, `ForceDeleteWithoutRecovery`,
+which also succeeds for a secret that does not exist or is already deleted) and `RestoreSecret`; tags;
 resource policies, which are stored and returned but never enforced. Errors are typed:
 `ResourceNotFoundException`, `ResourceExistsException`, `InvalidRequestException`,
 `InvalidParameterException`, `InvalidNextTokenException`, `MalformedPolicyDocumentException`, and
@@ -439,6 +442,10 @@ error that names the operation, as does every other operation not listed. Values
 - `LastAccessedDate` is the day (midnight UTC) of the last read, as in AWS.
 - A version that loses its last staging label stays, as a deprecated version, for
   `ListSecretVersionIds` with `IncludeDeprecated`, until the secret has more than 100 versions.
+- `SortOrder` defaults to `asc`; the AWS reference does not name a default.
+- A forced `DeleteSecret` of a missing secret answers its name with an ARN of a new random suffix (or
+  the ARN it was given) and the current time as `DeletionDate`; AWS documents only that it does not
+  answer `ResourceNotFoundException`.
 - The `all` filter of `ListSecrets` matches each word of the filter against the start of a word of the
   name, description, tag keys and tag values, ignoring case.
 - `ValidateResourcePolicy` accepts any policy that is a JSON object; it reports no findings.

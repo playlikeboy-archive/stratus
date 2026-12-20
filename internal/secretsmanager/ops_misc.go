@@ -37,12 +37,13 @@ func validateFilters(fs []filter) error {
 func matchFilters(sec *secret, fs []filter) bool {
 	for _, f := range fs {
 		var attrs []string
-		fold := false
+		fold, words := false, false
 		switch f.Key {
 		case "name":
 			attrs = []string{sec.name}
 		case "description":
-			attrs = []string{sec.description}
+			// The one prefix filter that is not case-sensitive (API_Filter).
+			attrs, fold = []string{sec.description}, true
 		case "tag-key":
 			for k := range sec.tags {
 				attrs = append(attrs, k)
@@ -52,7 +53,7 @@ func matchFilters(sec *secret, fs []filter) bool {
 				attrs = append(attrs, v)
 			}
 		case "all":
-			fold = true
+			words = true
 			attrs = append(attrs, sec.name, sec.description)
 			for k, v := range sec.tags {
 				attrs = append(attrs, k, v)
@@ -62,7 +63,7 @@ func matchFilters(sec *secret, fs []filter) bool {
 		for _, v := range f.Values {
 			neg := strings.HasPrefix(v, "!")
 			v = strings.TrimPrefix(v, "!")
-			hit := anyMatch(attrs, v, fold)
+			hit := anyMatch(attrs, v, fold, words)
 			if neg && hit {
 				return false
 			}
@@ -78,10 +79,12 @@ func matchFilters(sec *secret, fs []filter) bool {
 	return true
 }
 
-func anyMatch(attrs []string, value string, fold bool) bool {
-	if !fold {
+// anyMatch is true when value is a prefix of one of attrs, ignoring case if
+// fold is set. With words it is the "all" match instead.
+func anyMatch(attrs []string, value string, fold, words bool) bool {
+	if !words {
 		for _, a := range attrs {
-			if strings.HasPrefix(a, value) {
+			if strings.HasPrefix(a, value) || fold && strings.HasPrefix(strings.ToLower(a), strings.ToLower(value)) {
 				return true
 			}
 		}
