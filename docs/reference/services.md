@@ -783,7 +783,8 @@ reserved concurrency (invocations beyond it are throttled with `TooManyRequestsE
 source mappings for SQS (standard and FIFO, batch size, batching window,
 `ReportBatchItemFailures`, deletion of handled messages, failed ones left to the queue's redrive
 policy), Kinesis and DynamoDB streams (`TRIM_HORIZON`, `LATEST`, `AT_TIMESTAMP` for Kinesis,
-ordering per shard, children after their parents after a reshard, retry until success,
+ordering per shard, children after their parents after a reshard (a merged shard after both), retry
+until success,
 `MaximumRetryAttempts`, `MaximumRecordAgeInSeconds`, `BisectBatchOnFunctionError`,
 `ReportBatchItemFailures`, on-failure destinations to SQS and SNS), with the events Lambda sends
 and `Enabled`/`Disabled`; SNS subscriptions with the `lambda` protocol; S3
@@ -821,6 +822,12 @@ EventBridge and S3 destinations (stored, a record for them is logged and dropped
   Logs.
 - Deleting a function deletes its event source mappings; Lambda keeps them.
 - An SQS mapping reads one batch at a time; Lambda scales to several pollers.
+- A batch is sent in one event only up to the 6 MB payload limit of a synchronous invocation:
+  records or messages that add up to more go to the function in several events, in order. A stream
+  record that makes an event over the limit by itself (which the record sizes of the emulated
+  Kinesis and DynamoDB cannot reach) is sent to the on-failure destination, if there is one, and
+  skipped; the failure record's `condition` is `RetryAttemptsExhausted` with an
+  `approximateInvokeCount` of 0, as Lambda does not document what it sends for this case.
 - The DynamoDB on-failure record names its shard `stream`, as the emulated stream has one shard.
 - Weighted alias routing picks a version at random for each invocation.
 - `ClientContext` must be base64 of a JSON object (`InvalidRequestContentException` otherwise). A

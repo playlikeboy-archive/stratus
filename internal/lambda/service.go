@@ -115,6 +115,9 @@ type Service struct {
 	maxStreamRetryDelay time.Duration
 	// idlePoll is how long a stream poller waits when it found nothing.
 	idlePoll time.Duration
+	// batchPayload is the largest event an event source mapping sends:
+	// the payload limit of a synchronous invocation.
+	batchPayload int
 }
 
 // workGroup is background work that ends together.
@@ -254,6 +257,7 @@ func New(cfg Config) *Service {
 		streamRetryDelay:    500 * time.Millisecond,
 		maxStreamRetryDelay: 5 * time.Second,
 		idlePoll:            250 * time.Millisecond,
+		batchPayload:        maxPayload,
 	}
 	// Unpacked code of an earlier run is unpacked again when needed.
 	_ = os.RemoveAll(filepath.Join(s.dir, "run"))
