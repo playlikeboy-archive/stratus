@@ -106,3 +106,35 @@ func TestSDKAssignReadsTheRawResult(t *testing.T) {
 		t.Errorf("assigned id = %s, want \"m-1\"", got)
 	}
 }
+
+// A Map state iterates over a JSON object too: once per key-value pair,
+// with the key in $$.Map.Item.Key and the value in $$.Map.Item.Value.
+func TestSDKMapOverAnObject(t *testing.T) {
+	e := newEnv(t)
+	input := `{"servers":{"web":{"b":{"port":8080},"a":{"port":80}}}}`
+	pass := `"ItemProcessor":{"StartAt":"P","States":{"P":{"Type":"Pass","End":true}}},"End":true`
+
+	selected := e.create(t, "map-object", `{"StartAt":"M","States":{"M":{"Type":"Map","ItemsPath":"$.servers.web",
+	  "ItemSelector":{"name.$":"$$.Map.Item.Key","port.$":"$$.Map.Item.Value.port","index.$":"$$.Map.Item.Index"},`+pass+`}}}`)
+	if _, done := e.succeed(t, selected, input); aws.ToString(done.Output) != `[{"index":0,"name":"a","port":80},{"index":1,"name":"b","port":8080}]` {
+		t.Errorf("ItemSelector output = %s", aws.ToString(done.Output))
+	}
+
+	plain := e.create(t, "map-object-pairs", `{"StartAt":"M","States":{"M":{"Type":"Map","InputPath":"$.servers.web",`+pass+`}}}`)
+	if _, done := e.succeed(t, plain, input); aws.ToString(done.Output) != `[{"Key":"a","Value":{"port":80}},{"Key":"b","Value":{"port":8080}}]` {
+		t.Errorf("pairs output = %s", aws.ToString(done.Output))
+	}
+
+	jsonata := e.create(t, "map-object-jsonata", `{"QueryLanguage":"JSONata","StartAt":"M","States":{"M":{"Type":"Map",
+	  "Items":"{% $states.input.servers.web %}",
+	  "ItemSelector":{"name":"{% $states.context.Map.Item.Key %}","port":"{% $states.context.Map.Item.Value.port %}"},`+pass+`}}}`)
+	if _, done := e.succeed(t, jsonata, input); aws.ToString(done.Output) != `[{"name":"a","port":80},{"name":"b","port":8080}]` {
+		t.Errorf("JSONata output = %s", aws.ToString(done.Output))
+	}
+
+	literal := e.create(t, "map-object-literal", `{"QueryLanguage":"JSONata","StartAt":"M","States":{"M":{"Type":"Map",
+	  "Items":{"x":1,"y":2},"ItemSelector":"{% $states.context.Map.Item.Key & '=' & $string($states.context.Map.Item.Value) %}",`+pass+`}}}`)
+	if _, done := e.succeed(t, literal, `{}`); aws.ToString(done.Output) != `["x=1","y=2"]` {
+		t.Errorf("literal Items output = %s", aws.ToString(done.Output))
+	}
+}

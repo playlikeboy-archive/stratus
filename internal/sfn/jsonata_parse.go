@@ -106,11 +106,13 @@ func checkTimestamp(v any) error {
 	return nil
 }
 
-func checkArray(v any) error {
-	if _, ok := v.([]any); !ok {
-		return fmt.Errorf("must be an array or a JSONata expression")
+// checkItems accepts what a Map state iterates over: an array or an object.
+func checkItems(v any) error {
+	switch v.(type) {
+	case []any, map[string]any:
+		return nil
 	}
-	return nil
+	return fmt.Errorf("must be an array, an object or a JSONata expression")
 }
 
 func checkAny(any) error { return nil }
@@ -149,7 +151,7 @@ func (s *state) parseTaskTimersJSONata(m map[string]any) error {
 }
 
 func (s *state) parseMapJSONata(m map[string]any) error {
-	if err := s.jsonataField(m, "Items", checkArray); err != nil {
+	if err := s.jsonataField(m, "Items", checkItems); err != nil {
 		return err
 	}
 	if v, has := m["ItemSelector"]; has {

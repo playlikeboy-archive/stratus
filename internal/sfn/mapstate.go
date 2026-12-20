@@ -266,12 +266,55 @@ type mapPlan struct {
 	tolerate func(*IntegrationError) error
 }
 
-func withMapItem(ctx map[string]any, i int, item any) map[string]any {
+// mapItem is one item a Map state iterates over: an element of an array,
+// or a key-value pair of an object.
+type mapItem struct {
+	key   string
+	keyed bool
+	value any
+}
+
+// mapItems lists the items of an array, in order, or of an object, by key:
+// the order of the members in the document is not kept.
+func mapItems(v any) ([]mapItem, bool) {
+	switch items := v.(type) {
+	case []any:
+		out := make([]mapItem, len(items))
+		for i, el := range items {
+			out[i] = mapItem{value: el}
+		}
+		return out, true
+	case map[string]any:
+		out := make([]mapItem, 0, len(items))
+		for _, k := range sortedKeys(items) {
+			out = append(out, mapItem{key: k, keyed: true, value: items[k]})
+		}
+		return out, true
+	}
+	return nil, false
+}
+
+// input is what the iteration gets without an ItemSelector: the element of
+// an array, or the pair of an object, as its Key and its Value.
+func (it mapItem) input() any {
+	if it.keyed {
+		return map[string]any{"Key": it.key, "Value": it.value}
+	}
+	return it.value
+}
+
+// withMapItem adds the item to the context object: its Index and Value,
+// and, for a pair of an object, its Key.
+func withMapItem(ctx map[string]any, i int, item mapItem) map[string]any {
 	out := make(map[string]any, len(ctx)+1)
 	for k, v := range ctx {
 		out[k] = v
 	}
-	out["Map"] = map[string]any{"Item": map[string]any{"Index": i, "Value": item}}
+	entry := map[string]any{"Index": i, "Value": item.value}
+	if item.keyed {
+		entry["Key"] = item.key
+	}
+	out["Map"] = map[string]any{"Item": entry}
 	return out
 }
 
@@ -291,13 +334,13 @@ func mapPlanPath(st *state, input any, ev *env) (mapPlan, error) {
 		}
 		items = v
 	}
-	list, ok := items.([]any)
+	list, ok := mapItems(items)
 	if !ok {
-		return mapPlan{}, runtimeError("the items of the Map state must be a JSON array, got %s", encodeJSON(items))
+		return mapPlan{}, runtimeError("the items of the Map state must be a JSON array or object, got %s", encodeJSON(items))
 	}
 	inputs := make([]any, len(list))
 	for i, item := range list {
-		inputs[i] = item
+		inputs[i] = item.input()
 		if cfg.itemSelector == nil {
 			continue
 		}
@@ -347,14 +390,14 @@ func (e *thread) mapPlanJSONata(st *state, input any, ev *env) (mapPlan, error) 
 		}
 		items = v
 	}
-	list, ok := items.([]any)
+	list, ok := mapItems(items)
 	if !ok {
 		return mapPlan{}, &IntegrationError{Name: errQueryEvaluation,
-			Cause: "the items of the Map state must be a JSON array, got " + encodeJSON(items)}
+			Cause: "the items of the Map state must be a JSON array or object, got " + encodeJSON(items)}
 	}
 	inputs := make([]any, len(list))
 	for i, item := range list {
-		inputs[i] = item
+		inputs[i] = item.input()
 		sel := st.jf["ItemSelector"]
 		if sel == nil {
 			continue
