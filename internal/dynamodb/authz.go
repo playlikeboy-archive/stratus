@@ -186,6 +186,11 @@ func (s *Service) tableAccess(action, name, index string) awsapi.Access {
 		return awsapi.Allow(action, "*")
 	}
 	arn := s.identity.ARN("dynamodb", "table/"+name)
+	if strings.HasPrefix(name, "arn:") {
+		// A table may be named by its ARN, as that of another account is.
+		arn = name
+		name = name[strings.LastIndex(name, "/")+1:]
+	}
 	if index != "" {
 		arn += "/index/" + index
 	}
