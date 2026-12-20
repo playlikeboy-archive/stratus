@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"math/rand/v2"
+	"strconv"
 	"strings"
 	"time"
 
@@ -206,19 +207,32 @@ func (s *Service) Invoke(function string, payload []byte, async bool) (Result, e
 	return s.InvokeContext(context.Background(), function, payload, async, InvokeOptions{})
 }
 
-// decodeClientContext turns Invoke's ClientContext, base64 of a JSON object,
-// into that JSON on one line, which is how the Runtime API hands it to a
-// runtime in Lambda-Runtime-Client-Context.
+// maxClientContext is the size Invoke documents for ClientContext: "up to
+// 3,583 bytes of base64-encoded data".
+const maxClientContext = 3583
+
+// decodeClientContext decodes Invoke's ClientContext, which is base64, into
+// what the Runtime API hands to a runtime in Lambda-Runtime-Client-Context.
+// Invoke documents no more than the encoding and the size, so what the data
+// holds is left to the function: a JSON document is put on one line, as a
+// header needs, and anything else is passed as it is.
 func decodeClientContext(encoded string) (string, error) {
+	if len(encoded) > maxClientContext {
+		return "", errInvalidRequestContent("The X-Amz-Client-Context header is invalid: it is longer than " +
+			strconv.Itoa(maxClientContext) + " bytes.")
+	}
 	raw, err := base64.StdEncoding.DecodeString(encoded)
 	if err != nil {
 		raw, err = base64.RawStdEncoding.DecodeString(encoded)
 	}
-	var compact bytes.Buffer
-	if err != nil || !bytes.HasPrefix(bytes.TrimSpace(raw), []byte("{")) || json.Compact(&compact, raw) != nil {
-		return "", errInvalidRequestContent("Client context must be a valid Base64-encoded JSON object.")
+	if err != nil {
+		return "", errInvalidRequestContent("The X-Amz-Client-Context header is invalid: it is not base64-encoded.")
 	}
-	return compact.String(), nil
+	var compact bytes.Buffer
+	if json.Compact(&compact, raw) == nil {
+		return compact.String(), nil
+	}
+	return strings.Join(strings.Fields(string(raw)), " "), nil
 }
 
 // InvokeContext is Invoke with a context, which ends a synchronous

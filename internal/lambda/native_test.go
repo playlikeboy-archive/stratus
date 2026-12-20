@@ -1,6 +1,7 @@
 package lambda_test
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -171,11 +172,20 @@ func TestSDKNativeClientContext(t *testing.T) {
 	}
 
 	var invalid *types.InvalidRequestContentException
-	for _, bad := range []string{"not base64!", base64.StdEncoding.EncodeToString([]byte("plain text")), base64.StdEncoding.EncodeToString([]byte(`[1]`))} {
+	// Invoke documents ClientContext as up to 3,583 bytes of base64: what it
+	// holds is not checked.
+	for _, bad := range []string{"not base64!", base64.StdEncoding.EncodeToString(bytes.Repeat([]byte("x"), 2700))} {
 		if _, err := e.lambda.Invoke(ctx, &awslambda.InvokeInput{
 			FunctionName: aws.String("native"), Payload: []byte(`{}`), ClientContext: aws.String(bad),
 		}); !errors.As(err, &invalid) {
-			t.Errorf("ClientContext %q: %v, want InvalidRequestContentException", bad, err)
+			t.Errorf("ClientContext %.20q: %v, want InvalidRequestContentException", bad, err)
 		}
+	}
+	res, err = e.lambda.Invoke(ctx, &awslambda.InvokeInput{
+		FunctionName: aws.String("native"), Payload: []byte(`{}`),
+		ClientContext: aws.String(base64.StdEncoding.EncodeToString([]byte("plain text"))),
+	})
+	if err != nil || decode(t, res.Payload)["clientContext"] != "plain text" {
+		t.Errorf("a ClientContext that is not JSON: the runtime saw %s, %v", res.Payload, err)
 	}
 }

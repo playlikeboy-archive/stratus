@@ -189,8 +189,9 @@ func TestSDKSubjectRules(t *testing.T) {
 	queueURL, queueARN := e.createQueue(t, "q")
 	e.subscribe(t, topicARN, "sqs", queueARN, nil)
 
-	// UTF-8, counted in characters: 100 two-byte characters are fine.
-	subject := strings.Repeat("ż", 100)
+	// UTF-8, counted in characters: 99 two-byte characters are fine, and
+	// 100 are not, as a subject is less than 100 characters long.
+	subject := strings.Repeat("ż", 99)
 	if _, err := e.sns.Publish(ctx, &awssns.PublishInput{TopicArn: aws.String(topicARN), Message: aws.String("m"), Subject: aws.String(subject)}); err != nil {
 		t.Fatalf("Publish with a UTF-8 subject: %v", err)
 	}
@@ -199,7 +200,7 @@ func TestSDKSubjectRules(t *testing.T) {
 		t.Fatalf("the subject did not come through: %v", msgs)
 	}
 	var invalid *types.InvalidParameterException
-	for _, bad := range []string{strings.Repeat("ż", 101), "line\nbreak", "carriage\rreturn", "tab\there", "bell\x07"} {
+	for _, bad := range []string{strings.Repeat("ż", 100), strings.Repeat("s", 100), "line\nbreak", "carriage\rreturn", "tab\there", "bell\x07"} {
 		_, err := e.sns.Publish(ctx, &awssns.PublishInput{TopicArn: aws.String(topicARN), Message: aws.String("m"), Subject: aws.String(bad)})
 		if !errors.As(err, &invalid) {
 			t.Errorf("Publish with subject %q: %v, want InvalidParameterException", bad, err)

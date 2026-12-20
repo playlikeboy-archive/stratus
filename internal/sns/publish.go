@@ -13,7 +13,7 @@ import (
 )
 
 const (
-	maxSubjectChars = 100
+	maxSubjectChars = 99
 	maxAttrName     = 256
 	structureJSON   = "json"
 	typeNotify      = "Notification"
@@ -252,13 +252,13 @@ func checkPublish(t *topic, in *PublishInput) (messageSet, error) {
 }
 
 // checkSubject applies SNS's rules for a subject: UTF-8 text with no line
-// breaks or control characters, at most 100 characters (not bytes) long.
+// breaks or control characters, less than 100 characters (not bytes) long.
 func checkSubject(subject string) error {
 	if !utf8.ValidString(subject) {
 		return errInvalidParameter("Subject Reason: must be UTF-8 text")
 	}
 	if utf8.RuneCountInString(subject) > maxSubjectChars {
-		return errInvalidParameter("Subject Reason: must be at most " + strconv.Itoa(maxSubjectChars) + " characters long")
+		return errInvalidParameter("Subject Reason: must be less than " + strconv.Itoa(maxSubjectChars+1) + " characters long")
 	}
 	for _, r := range subject {
 		if unicode.IsControl(r) || r == '\u2028' || r == '\u2029' {

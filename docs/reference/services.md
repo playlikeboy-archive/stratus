@@ -831,7 +831,7 @@ refused.
   may be that large in total. A topic set above 262144 takes at most 100 subscriptions, of `sqs`,
   `firehose` and `lambda` only, and cannot be raised there while it has others; the queue's own
   `MaximumMessageSize` does not apply to what SNS delivers to it.
-- `Subject` is UTF-8 text of at most 100 characters (counted in characters, not bytes) with no line
+- `Subject` is UTF-8 text of less than 100 characters (counted in characters, not bytes) with no line
   breaks or control characters.
 - Filter policies are checked for their syntax, the limit of 150 combinations and the wildcard
   limits (at most 3 wildcards in a pattern, no consecutive ones, a total wildcard complexity of 100:
@@ -1051,10 +1051,11 @@ EventBridge and S3 destinations (stored, a record for them is logged and dropped
   `approximateInvokeCount` of 0, as Lambda does not document what it sends for this case.
 - The DynamoDB on-failure record names its shard `stream`, as the emulated stream has one shard.
 - Weighted alias routing picks a version at random for each invocation.
-- `ClientContext` must be base64 of a JSON object (`InvalidRequestContentException` otherwise). A
-  native function gets it decoded, as JSON, in `Lambda-Runtime-Client-Context`, which is what the
-  runtime interface clients parse; an endpoint function gets the base64 in `X-Amz-Client-Context`,
-  as the Runtime Interface Emulator expects.
+- `ClientContext` is base64 of at most 3,583 bytes, as `Invoke` documents; one that is longer or
+  not base64 is an `InvalidRequestContentException`. What it holds is not checked. A native function
+  gets it decoded in `Lambda-Runtime-Client-Context`, which the runtime interface clients parse as
+  JSON; an endpoint function gets the base64 in `X-Amz-Client-Context`, as the Runtime Interface
+  Emulator expects.
 - Permissions are evaluated only with [`-enforce-iam`](../guides/iam-enforcement.md), for the
   requests to the Lambda API: an invocation by S3, SNS, EventBridge, Scheduler or Step Functions
   never needs one. Function URL authentication is not enforced.
