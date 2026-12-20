@@ -47,6 +47,8 @@ func run(args []string) error {
 	stateDir := flags.String("state-dir", "", "directory to keep the data of the manifest's resources in across restarts, S3 object bytes included; which resources, the manifest's persistence says (all, when it says nothing); empty keeps nothing")
 	stateInterval := flags.Duration("state-interval", server.DefaultStateInterval, "how often to save the state to -state-dir, besides on exit")
 	scheduleInterval := flags.Duration("schedule-interval", 0, "how often to fire the EventBridge scheduled rules whose time has come, for example 10s; 0 only on POST /_stratus/fire-schedules")
+	var iam iamFlag
+	flags.Var(&iam, "enforce-iam", "evaluate IAM policies on every request: -enforce-iam denies what they do not allow, -enforce-iam=log allows it and logs what would be denied; off by default")
 	var https tlsOptions
 	tlsListen := flags.String("tls-listen", "", "address to also serve HTTPS on, for example :4567")
 	flags.StringVar(&https.certFile, "tls-cert", "", "certificate file for -tls-listen; a self-signed one is generated when empty")
@@ -84,6 +86,7 @@ func run(args []string) error {
 		StateInterval: *stateInterval,
 
 		ScheduleInterval: *scheduleInterval,
+		IAM:              iam.mode,
 	})
 	if err != nil {
 		return fmt.Errorf("creating the manifest's resources: %w", err)
@@ -179,3 +182,21 @@ func checkReady(listen string) error {
 	}
 	return nil
 }
+
+// iamFlag is the value of -enforce-iam: a boolean flag that also takes the
+// mode "log", so that -enforce-iam alone turns enforcement on.
+type iamFlag struct{ mode server.IAMMode }
+
+func (f *iamFlag) String() string { return f.mode.String() }
+
+func (f *iamFlag) Set(value string) error {
+	mode, err := server.ParseIAMMode(value)
+	if err != nil {
+		return err
+	}
+	f.mode = mode
+	return nil
+}
+
+// IsBoolFlag lets the flag stand without a value.
+func (f *iamFlag) IsBoolFlag() bool { return true }

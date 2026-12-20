@@ -107,11 +107,19 @@ func (s *Server) newAccount(identity awsapi.Identity) *account {
 	a.services = []gateway.Service{queues, streams, buckets, tables, machines, secrets, parameters, topics,
 		tables.StreamsAPI(), identities, nil, bus, a.schedules, functions}
 
+	if s.enforcer != nil {
+		for _, svc := range []interface{ SetAuthorizer(awsapi.Authorizer) }{queues, streams, tables, secrets,
+			parameters, machines, identities, topics, bus, functions, a.schedules} {
+			svc.SetAuthorizer(s.enforcer)
+		}
+	}
+
 	machines.RegisterIntegration(sqsSendMessageResource, sqsSendMessage(a))
 	wireSNS(a)
 	// The AWS SDK integrations go through the account's routing, so that a
 	// queue URL or an ARN of another account reaches that account.
-	registerServiceIntegrations(machines, a.routed(indexSQS), a.routed(indexKinesis), a.routed(indexDynamoDB), buckets)
+	registerServiceIntegrations(machines, a.routed(indexSQS), a.routed(indexKinesis), a.routed(indexDynamoDB),
+		a.own(buckets), a.own(machines))
 	wireEvents(a)
 	wireLambda(a)
 	wireEventsToLambda(a)
@@ -214,10 +222,23 @@ func (x routedService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	x.a.server.route(x.a, x.index, w, r)
 }
 
+// own is svc as the account itself calls it, without routing: the request
+// is marked as the emulator's own, which IAM enforcement does not check.
+func (a *account) own(svc gateway.Service) gateway.Service { return ownService{Service: svc, a: a} }
+
+type ownService struct {
+	gateway.Service
+	a *account
+}
+
+func (x ownService) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	x.Service.ServeHTTP(w, r.WithContext(awsapi.WithCaller(r.Context(), x.a.caller())))
+}
+
 // caller is the account itself as the caller of a request the emulator
 // makes on its behalf.
 func (a *account) caller() awsapi.Caller {
-	return awsapi.Caller{Account: a.identity.Account, PrincipalARN: rootARN(a.identity.Account)}
+	return awsapi.Caller{Account: a.identity.Account, PrincipalARN: rootARN(a.identity.Account), Internal: true}
 }
 
 func rootARN(account string) string { return "arn:aws:iam::" + account + ":root" }

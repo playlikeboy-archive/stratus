@@ -106,6 +106,78 @@ func WithAccount(id string) testcontainers.CustomizeRequestOption {
 	}
 }
 
+// WithIAMEnforcement makes stratus evaluate IAM policies on every request
+// (-enforce-iam): a request its caller's policies do not allow is denied
+// with the service's AccessDenied error. The requests of an access key
+// stratus did not issue are the account's root user and are always
+// allowed; create an IAM user and an access key, or assume a role, to act
+// as a principal that policies restrict.
+func WithIAMEnforcement() testcontainers.CustomizeRequestOption {
+	return func(req *testcontainers.GenericContainerRequest) error {
+		req.Cmd = append(req.Cmd, "-enforce-iam")
+		return nil
+	}
+}
+
+// WithIAMLog makes stratus evaluate IAM policies on every request but deny
+// nothing (-enforce-iam=log): IAMDenials lists what enforcement would have
+// denied.
+func WithIAMLog() testcontainers.CustomizeRequestOption {
+	return func(req *testcontainers.GenericContainerRequest) error {
+		req.Cmd = append(req.Cmd, "-enforce-iam=log")
+		return nil
+	}
+}
+
+// IAMDenial is a request that IAM enforcement denied or, in the log mode,
+// would have denied.
+type IAMDenial struct {
+	// Account is the account of the caller.
+	Account string `json:"account"`
+	// Principal is the ARN of the caller; "anonymous" for an unsigned
+	// request.
+	Principal string `json:"principal"`
+	// Action and Resource are the missing permission: the IAM action and
+	// the ARN it was needed on.
+	Action   string `json:"action"`
+	Resource string `json:"resource"`
+	// Reason says which policy decided.
+	Reason string `json:"reason"`
+	// Message is the message of the AccessDenied error.
+	Message string `json:"message"`
+	// Count is how many times the same permission was missing.
+	Count int `json:"count"`
+	// Enforced is false in the log mode: the request was allowed.
+	Enforced bool `json:"enforced"`
+}
+
+// IAMDenials lists the requests IAM enforcement denied or, in the log
+// mode, would have denied, oldest first; one entry for each principal,
+// action and resource. It is empty without WithIAMEnforcement or WithIAMLog.
+func (c *Container) IAMDenials(ctx context.Context) ([]IAMDenial, error) {
+	endpoint, err := c.BaseEndpoint(ctx)
+	if err != nil {
+		return nil, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint+"/_stratus/iam/denials", nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("GET /_stratus/iam/denials: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("GET /_stratus/iam/denials: %s", resp.Status)
+	}
+	var body struct{ Denials []IAMDenial }
+	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+		return nil, fmt.Errorf("IAM denials: %w", err)
+	}
+	return body.Denials, nil
+}
+
 // Accounts lists the accounts the emulator holds, the default one first: it
 // and those the manifest declares, and every account used since. A stratus
 // from before there were accounts answers with none.

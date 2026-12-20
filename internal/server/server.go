@@ -45,6 +45,10 @@ type Config struct {
 	// only through FireSchedules or POST /_stratus/fire-schedules, so tests
 	// stay deterministic.
 	ScheduleInterval time.Duration
+	// IAM says what the emulator does with IAM policies: nothing (IAMOff,
+	// the default), deny what they do not allow (IAMEnforce), or allow
+	// everything and keep what would have been denied (IAMLog).
+	IAM IAMMode
 }
 
 // Server is one emulator. It is ready as soon as New returns: the manifest's
@@ -81,6 +85,10 @@ type Server struct {
 	tokens *sts.Service
 	// accessKeys maps the access keys the manifest names to their accounts.
 	accessKeys map[string]string
+
+	// enforcer authorizes the requests when IAM is not off; nil when it is,
+	// and then no service checks anything.
+	enforcer *enforcer
 
 	// mu guards accounts.
 	mu       sync.RWMutex
@@ -124,9 +132,16 @@ func New(cfg Config) (*Server, error) {
 		accessKeys: cfg.Manifest.AccessKeys,
 		accounts:   map[string]*account{},
 	}
+	if cfg.IAM != IAMOff {
+		s.enforcer = newEnforcer(s, cfg.IAM)
+		s.buckets.SetAuthorizer(s.enforcer)
+	}
 	s.account = s.newAccount(cfg.Identity)
 	s.accounts[cfg.Identity.Account] = s.account
 	s.tokens = sts.New(cfg.Identity, cfg.Clock, s.targets.IAM)
+	if s.enforcer != nil {
+		s.tokens.SetAuthorizer(s.enforcer)
+	}
 	s.tokens.SetAccounts(s.iamOf, func(key string) string { return s.callerOfKey(key).Account })
 	s.wireBuckets()
 	s.gateway = s.newGateway()
@@ -139,6 +154,8 @@ func New(cfg Config) (*Server, error) {
 	s.control.HandleFunc("POST /_stratus/reset", s.handleReset)
 	s.control.HandleFunc("POST /_stratus/save", s.handleSave)
 	s.control.HandleFunc("POST /_stratus/expire-ttl", s.handleExpireTTL)
+	s.control.HandleFunc("GET /_stratus/iam/denials", s.handleIAMDenials)
+	s.control.HandleFunc("DELETE /_stratus/iam/denials", s.handleIAMDenials)
 	// Kept so that health checks written for LocalStack keep working.
 	s.control.HandleFunc("GET /_localstack/health", s.handleLocalStackHealth)
 
@@ -298,6 +315,7 @@ func (s *Server) Reset() error {
 	// account that is gone had buckets of its own.
 	s.buckets.Reset()
 	s.tokens.Reset()
+	s.ClearIAMDenials()
 	return s.applyManifest()
 }
 
@@ -332,11 +350,15 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleReady(w http.ResponseWriter, _ *http.Request) {
-	awsapi.WriteJSON(w, "application/json", http.StatusOK, map[string]any{
+	ready := map[string]any{
 		"ready":    true,
 		"services": s.gateway.Services(),
 		"accounts": s.accountIDs(),
-	})
+	}
+	if mode := s.IAMMode(); mode != IAMOff {
+		ready["iam"] = mode.String()
+	}
+	awsapi.WriteJSON(w, "application/json", http.StatusOK, ready)
 }
 
 func (s *Server) handleReset(w http.ResponseWriter, _ *http.Request) {

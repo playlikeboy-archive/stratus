@@ -60,6 +60,7 @@ type options struct {
 	ttlInterval time.Duration
 
 	scheduleInterval time.Duration
+	iam              server.IAMMode
 }
 
 // Option configures Start.
@@ -109,7 +110,7 @@ func Start(tb testing.TB, opts ...Option) *Server {
 	for _, opt := range opts {
 		opt(tb, &o)
 	}
-	inner, err := server.New(server.Config{Manifest: o.manifest, DataDir: tb.TempDir(), TTLInterval: o.ttlInterval, ScheduleInterval: o.scheduleInterval})
+	inner, err := server.New(server.Config{Manifest: o.manifest, DataDir: tb.TempDir(), TTLInterval: o.ttlInterval, ScheduleInterval: o.scheduleInterval, IAM: o.iam})
 	if err != nil {
 		tb.Fatalf("stratustest: %v", err)
 	}
@@ -159,3 +160,55 @@ func WithScheduleInterval(d time.Duration) Option {
 // EventBridge Scheduler schedule now, whether its time has come or not, and
 // returns how many fired. Their targets have the event when it returns.
 func (s *Server) FireSchedules() int { return s.inner.FireSchedules() }
+
+// WithIAMEnforcement evaluates IAM policies on every request, as stratus
+// -enforce-iam does: a request its caller's policies do not allow is denied
+// with the service's AccessDenied error. The requests of an access key the
+// emulator did not issue, such as those of Credentials, are the account's
+// root user and are always allowed; create an IAM user and an access key,
+// or assume a role, to act as a principal that policies restrict.
+func WithIAMEnforcement() Option {
+	return func(_ testing.TB, o *options) { o.iam = server.IAMEnforce }
+}
+
+// WithIAMLog evaluates IAM policies on every request but denies nothing, as
+// stratus -enforce-iam=log does: Server.IAMDenials lists what enforcement
+// would have denied.
+func WithIAMLog() Option {
+	return func(_ testing.TB, o *options) { o.iam = server.IAMLog }
+}
+
+// IAMDenial is a request that IAM enforcement denied or, in the log mode,
+// would have denied.
+type IAMDenial struct {
+	// Account is the account of the caller.
+	Account string
+	// Principal is the ARN of the caller; "anonymous" for an unsigned
+	// request.
+	Principal string
+	// Action and Resource are the missing permission: the IAM action and
+	// the ARN it was needed on.
+	Action, Resource string
+	// Reason says which policy decided: for example "ImplicitDeny: no
+	// identity-based policy allows the action".
+	Reason string
+	// Message is the message of the AccessDenied error.
+	Message string
+	// Count is how many times the same permission was missing.
+	Count int
+	// Enforced is false in the log mode: the request was allowed.
+	Enforced bool
+}
+
+// IAMDenials lists the requests IAM enforcement denied or, in the log
+// mode, would have denied, oldest first; one entry for each principal,
+// action and resource. It is empty without WithIAMEnforcement or WithIAMLog.
+func (s *Server) IAMDenials() []IAMDenial {
+	denials := s.inner.IAMDenials()
+	out := make([]IAMDenial, len(denials))
+	for i, d := range denials {
+		out[i] = IAMDenial{Account: d.Account, Principal: d.Principal, Action: d.Action, Resource: d.Resource,
+			Reason: d.Reason, Message: d.Message, Count: d.Count, Enforced: d.Enforced}
+	}
+	return out
+}
