@@ -748,7 +748,14 @@ targets `arn:aws:scheduler:::aws-sdk:sqs:sendMessage`, `sns:publish` and `sfn:st
 the context attributes `<aws.scheduler.schedule-arn>`, `<aws.scheduler.scheduled-time>`,
 `<aws.scheduler.execution-id>` and `<aws.scheduler.attempt-number>` in the input; a target's
 `DeadLetterConfig` queue, which gets the input with the `ERROR_CODE`, `ERROR_MESSAGE`,
-`TARGET_ARN`, `EXECUTION_ID` and `X-Amz-Scheduler-*` attributes when the invocation fails.
+`TARGET_ARN`, `EXECUTION_ID` and `X-Amz-Scheduler-*` attributes when the invocation fails. A `rate`
+schedule first fires at its `StartDate`, or at once when it has none (a `StartDate` in the past
+puts its first time at the next whole period after it). Targets are checked as the API reference
+documents, each failure a `ValidationException`: the `RoleArn` pattern, `RetryPolicy`
+(`MaximumEventAgeInSeconds` 60 to 86400, `MaximumRetryAttempts` 0 to 185), `EventBridgeParameters`
+(`DetailType` 1 to 128 characters; `Source` 1 to 256, not starting with `aws.`, or a JSONPath),
+`KinesisParameters.PartitionKey` (1 to 256), an `Input` of at most 256 KB, and well-formed JSON as
+the `Input` of a Lambda, Step Functions or event bus target.
 
 **Not emulated:** any other operation answers `UnknownOperationException` naming it. Other
 universal targets, and ECS, SageMaker and other templated targets the emulator does not deliver

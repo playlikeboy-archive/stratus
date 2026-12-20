@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -262,14 +263,22 @@ func TestSchedulesFire(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("CreateSchedule(at): %v", err)
 	}
+	// A rate schedule without a StartDate starts at once.
+	if n := e.svc.RunDueSchedules(); n != 1 {
+		t.Errorf("RunDueSchedules at creation = %d, want 1 (the rate schedule)", n)
+	}
 	if n := e.svc.RunDueSchedules(); n != 0 {
-		t.Errorf("RunDueSchedules before their time = %d", n)
+		t.Errorf("RunDueSchedules again = %d, want 0", n)
 	}
 	e.clock.Advance(5 * time.Minute)
 	if n := e.svc.RunDueSchedules(); n != 1 {
 		t.Errorf("RunDueSchedules after 5 minutes = %d, want 1", n)
 	}
 	msgs := e.receive(t, "ticks")
+	if len(msgs) != 2 {
+		t.Fatalf("messages = %+v, want 2", msgs)
+	}
+	msgs = msgs[1:]
 	if len(msgs) != 1 || msgs[0].Body != `{"arn":"`+identity.ARN("scheduler", "schedule/default/every-5")+`"}` {
 		t.Fatalf("messages = %+v", msgs)
 	}
@@ -369,7 +378,7 @@ func TestSnapshotRestore(t *testing.T) {
 		t.Fatalf("Restore: %v", err)
 	}
 	info, err := e.svc.GetSchedule("hourly", "jobs")
-	if err != nil || info.Spec.ScheduleExpression != "rate(1 hour)" || !info.NextFire.Equal(e.clock.Now().Add(time.Hour)) {
+	if err != nil || info.Spec.ScheduleExpression != "rate(1 hour)" || !info.NextFire.Equal(e.clock.Now()) {
 		t.Errorf("GetSchedule after restore = %+v, %v", info, err)
 	}
 	if err := e.svc.Restore(data, func(string) bool { return false }); err != nil {
@@ -385,5 +394,108 @@ func TestUnknownOperation(t *testing.T) {
 	_, err := e.client.ListSchedules(t.Context(), &awsscheduler.ListSchedulesInput{MaxResults: aws.Int32(500)})
 	if code := errorCode(err); code != "ValidationException" {
 		t.Errorf("ListSchedules(MaxResults 500): err = %v, want ValidationException", err)
+	}
+}
+
+func TestRateScheduleStartsAtStartDate(t *testing.T) {
+	e := newEnv(t)
+	ctx := t.Context()
+	q := e.queue(t, "rate")
+	target := &types.Target{Arn: aws.String(q), RoleArn: aws.String(role)}
+	now := e.clock.Now()
+	for name, start := range map[string]time.Time{
+		"future": now.Add(30 * time.Minute),
+		"past":   now.Add(-50 * time.Minute), // occurrences at -50, -30, -10, +10 minutes
+	} {
+		if _, err := e.client.CreateSchedule(ctx, &awsscheduler.CreateScheduleInput{
+			Name: aws.String(name), ScheduleExpression: aws.String("rate(20 minutes)"), FlexibleTimeWindow: off(),
+			StartDate: aws.Time(start), Target: target,
+		}); err != nil {
+			t.Fatalf("CreateSchedule(%s): %v", name, err)
+		}
+	}
+	for name, want := range map[string]time.Time{"future": now.Add(30 * time.Minute), "past": now.Add(10 * time.Minute)} {
+		info, err := e.svc.GetSchedule(name, "")
+		if err != nil || !info.NextFire.Equal(want) {
+			t.Errorf("%s: NextFire = %v, %v, want %v", name, info.NextFire, err, want)
+		}
+	}
+	if n := e.svc.RunDueSchedules(); n != 0 {
+		t.Errorf("RunDueSchedules now = %d, want 0", n)
+	}
+	e.clock.Advance(30 * time.Minute)
+	if n := e.svc.RunDueSchedules(); n != 2 {
+		t.Errorf("RunDueSchedules at the StartDate = %d, want 2", n)
+	}
+	if info, _ := e.svc.GetSchedule("future", ""); !info.NextFire.Equal(now.Add(50 * time.Minute)) {
+		t.Errorf("future: NextFire after the first = %v", info.NextFire)
+	}
+}
+
+func TestTargetValidation(t *testing.T) {
+	e := newEnv(t)
+	ctx := t.Context()
+	q := e.queue(t, "valid")
+	fn := identity.ARN("lambda", "function:f")
+	sm := identity.ARN("states", "stateMachine:m")
+	bus := identity.ARN("events", "event-bus/default")
+	stream := identity.ARN("kinesis", "stream/s")
+	ebp := func(source, detailType string) *types.EventBridgeParameters {
+		return &types.EventBridgeParameters{Source: aws.String(source), DetailType: aws.String(detailType)}
+	}
+	n := 0
+	create := func(target *types.Target) error {
+		n++
+		_, err := e.client.CreateSchedule(ctx, &awsscheduler.CreateScheduleInput{
+			Name: aws.String(fmt.Sprintf("s%d", n)), ScheduleExpression: aws.String("rate(1 hour)"), FlexibleTimeWindow: off(), Target: target,
+		})
+		return err
+	}
+	for name, target := range map[string]*types.Target{
+		"retry age 59":           {Arn: aws.String(q), RoleArn: aws.String(role), RetryPolicy: &types.RetryPolicy{MaximumEventAgeInSeconds: aws.Int32(59)}},
+		"retry age 86401":        {Arn: aws.String(q), RoleArn: aws.String(role), RetryPolicy: &types.RetryPolicy{MaximumEventAgeInSeconds: aws.Int32(86401)}},
+		"retry attempts 186":     {Arn: aws.String(q), RoleArn: aws.String(role), RetryPolicy: &types.RetryPolicy{MaximumRetryAttempts: aws.Int32(186)}},
+		"role not a role":        {Arn: aws.String(q), RoleArn: aws.String(identity.ARN("iam", "user/u"))},
+		"role short account":     {Arn: aws.String(q), RoleArn: aws.String("arn:aws:iam::123:role/r")},
+		"source aws.":            {Arn: aws.String(bus), RoleArn: aws.String(role), EventBridgeParameters: ebp("aws.events", "t")},
+		"source bad first char":  {Arn: aws.String(bus), RoleArn: aws.String(role), EventBridgeParameters: ebp("#src", "t")},
+		"source too long":        {Arn: aws.String(bus), RoleArn: aws.String(role), EventBridgeParameters: ebp(strings.Repeat("s", 257), "t")},
+		"detail type too long":   {Arn: aws.String(bus), RoleArn: aws.String(role), EventBridgeParameters: ebp("app", strings.Repeat("t", 129))},
+		"partition key too long": {Arn: aws.String(stream), RoleArn: aws.String(role), KinesisParameters: &types.KinesisParameters{PartitionKey: aws.String(strings.Repeat("k", 257))}},
+		"lambda input not JSON":  {Arn: aws.String(fn), RoleArn: aws.String(role), Input: aws.String("hello")},
+		"sfn input not JSON":     {Arn: aws.String(sm), RoleArn: aws.String(role), Input: aws.String("{")},
+		"bus input not JSON":     {Arn: aws.String(bus), RoleArn: aws.String(role), Input: aws.String("x"), EventBridgeParameters: ebp("app", "t")},
+	} {
+		if err := create(target); errorCode(err) != "ValidationException" {
+			t.Errorf("%s: err = %v, want ValidationException", name, err)
+		}
+	}
+	for name, target := range map[string]*types.Target{
+		"retry bounds":     {Arn: aws.String(q), RoleArn: aws.String(role), RetryPolicy: &types.RetryPolicy{MaximumEventAgeInSeconds: aws.Int32(60), MaximumRetryAttempts: aws.Int32(0)}},
+		"retry max":        {Arn: aws.String(q), RoleArn: aws.String(role), RetryPolicy: &types.RetryPolicy{MaximumEventAgeInSeconds: aws.Int32(86400), MaximumRetryAttempts: aws.Int32(185)}},
+		"role with path":   {Arn: aws.String(q), RoleArn: aws.String("arn:aws:iam::123456789012:role/service-role/my.role")},
+		"source app":       {Arn: aws.String(bus), RoleArn: aws.String(role), EventBridgeParameters: ebp("com.example.app", "t")},
+		"source jsonpath":  {Arn: aws.String(bus), RoleArn: aws.String(role), EventBridgeParameters: ebp("$.detail.items[0]", "t")},
+		"sqs input text":   {Arn: aws.String(q), RoleArn: aws.String(role), Input: aws.String("plain text")},
+		"lambda JSON":      {Arn: aws.String(fn), RoleArn: aws.String(role), Input: aws.String(`{"Payload": "x"}`)},
+		"partition key ok": {Arn: aws.String(stream), RoleArn: aws.String(role), KinesisParameters: &types.KinesisParameters{PartitionKey: aws.String("k")}},
+	} {
+		if err := create(target); err != nil {
+			t.Errorf("%s: err = %v, want success", name, err)
+		}
+	}
+	// UpdateSchedule checks the target as well.
+	if _, err := e.client.CreateSchedule(ctx, &awsscheduler.CreateScheduleInput{
+		Name: aws.String("upd"), ScheduleExpression: aws.String("rate(1 hour)"), FlexibleTimeWindow: off(),
+		Target: &types.Target{Arn: aws.String(fn), RoleArn: aws.String(role)},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	_, err := e.client.UpdateSchedule(ctx, &awsscheduler.UpdateScheduleInput{
+		Name: aws.String("upd"), ScheduleExpression: aws.String("rate(1 hour)"), FlexibleTimeWindow: off(),
+		Target: &types.Target{Arn: aws.String(fn), RoleArn: aws.String(role), Input: aws.String("nope")},
+	})
+	if errorCode(err) != "ValidationException" {
+		t.Errorf("UpdateSchedule with a bad input: err = %v, want ValidationException", err)
 	}
 }
