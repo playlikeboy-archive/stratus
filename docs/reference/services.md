@@ -166,6 +166,19 @@ Lambda function exists (its resource policy is not checked); if one is missing t
 is stored. `x-amz-skip-destination-validation: true` skips the check and the test events.
 Notifications declared in the manifest are not validated.
 
+**Lifecycle:** `PutBucketLifecycleConfiguration` takes the whole configuration: filters by prefix,
+tag (`Tag`, or `Tags` under `And`) and object size; `Expiration` (`Days`, `Date`,
+`ExpiredObjectDeleteMarker`), `NoncurrentVersionExpiration` (with `NewerNoncurrentVersions`,
+1–100, which needs a `Filter`), `AbortIncompleteMultipartUpload`, `Transition` and
+`NoncurrentVersionTransition` (storage class one of `GLACIER`, `STANDARD_IA`, `ONEZONE_IA`,
+`INTELLIGENT_TIERING`, `DEEP_ARCHIVE`, `GLACIER_IR`, else `InvalidStorageClass`; `Days` or a `Date` at
+midnight UTC, never mixed with `Days` in one rule), up to 1,000 rules, and
+`x-amz-transition-default-minimum-object-size`; `GetBucketLifecycleConfiguration` returns them.
+`ExpireLifecycle` (nothing expires in the background) applies the expiration and abort actions with
+their prefix, tag and size filters, keeping the `NewerNoncurrentVersions` newest noncurrent versions.
+**Transitions are stored but never applied:** there are no storage classes to move objects to, so
+every object stays `STANDARD`.
+
 **Not emulated:** `SelectObjectContent`, `GetObjectTorrent` and `RenameObject` (each answers
 `NotImplemented` with its name); the website endpoint (the website configuration is only stored);
 actual replication.

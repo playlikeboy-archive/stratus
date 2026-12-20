@@ -3,6 +3,7 @@ package s3
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -212,5 +213,48 @@ func TestSnapshotAndLifecycleHandleObjectTags(t *testing.T) {
 	}
 	if next.buckets["docs"].objectTags[tagTarget{key: "a.txt", versionID: "v2"}]["ver"] != "2" {
 		t.Fatalf("current version tags lost during lifecycle expiry")
+	}
+}
+
+// The full lifecycle configuration survives a snapshot, and a snapshot made
+// before those fields existed still loads.
+func TestSnapshotKeepsTheFullLifecycleConfiguration(t *testing.T) {
+	identity := awsapi.Identity{Account: awsapi.DefaultAccount, Region: awsapi.DefaultRegion}
+	clk := clock.NewFake(time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC))
+	s := New(identity, clk, t.TempDir())
+	days, date := 30, time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC)
+	rule := LifecycleRule{
+		ID: "r", Tags: map[string]string{"class": "temp"}, NoncurrentDays: 7, NewerNoncurrentVersions: 3,
+		Transitions:                  []LifecycleTransition{{Days: &days, StorageClass: "STANDARD_IA"}, {Date: &date, StorageClass: "GLACIER"}},
+		NoncurrentVersionTransitions: []LifecycleNoncurrentTransition{{NoncurrentDays: &days, NewerNoncurrentVersions: 1, StorageClass: "GLACIER_IR"}},
+	}
+	if err := s.CreateBucket("docs", BucketOptions{Versioning: true}); err != nil {
+		t.Fatal(err)
+	}
+	s.mu.Lock()
+	s.buckets["docs"].lifecycle = []LifecycleRule{rule}
+	s.buckets["docs"].cfg.TransitionMinSize = "varies_by_storage_class"
+	s.mu.Unlock()
+	data, err := s.Snapshot(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	next := New(identity, clk, t.TempDir())
+	if err := next.Restore(data, nil); err != nil {
+		t.Fatal(err)
+	}
+	b := next.buckets["docs"]
+	if len(b.lifecycle) != 1 || !reflect.DeepEqual(b.lifecycle[0], rule) || b.cfg.TransitionMinSize != "varies_by_storage_class" {
+		t.Fatalf("restored %+v, %q", b.lifecycle, b.cfg.TransitionMinSize)
+	}
+
+	old := []byte(`{"format":1,"sequence":0,"buckets":[{"name":"old","region":"eu-central-1","createdAt":"2026-01-01T00:00:00Z",` +
+		`"lifecycle":[{"ID":"x","Prefix":"tmp/","ExpirationDays":3}],"notifications":{},"objects":[]}]}`)
+	older := New(identity, clk, t.TempDir())
+	if err := older.Restore(old, nil); err != nil {
+		t.Fatalf("an older snapshot: %v", err)
+	}
+	if r := older.buckets["old"].lifecycle; len(r) != 1 || r[0].ExpirationDays != 3 || r[0].Tags != nil || r[0].Transitions != nil {
+		t.Fatalf("older lifecycle = %+v", r)
 	}
 }

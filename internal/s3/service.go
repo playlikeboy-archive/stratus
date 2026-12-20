@@ -86,8 +86,32 @@ type LifecycleRule struct {
 	ExpiredObjectDeleteMarker bool
 	// NoncurrentDays removes versions that many days after they became noncurrent.
 	NoncurrentDays int
+	// NewerNoncurrentVersions (1 to 100) keeps that many of the newest
+	// noncurrent versions out of NoncurrentDays expiry; 0 keeps none.
+	NewerNoncurrentVersions int
 	// AbortIncompleteUploadDays aborts multipart uploads that many days after initiation.
 	AbortIncompleteUploadDays int
+	// Tags restricts the rule to objects that carry all of these tags.
+	Tags map[string]string `json:",omitempty"`
+	// Transitions and NoncurrentVersionTransitions are stored and returned
+	// but not applied: every object stays in STANDARD.
+	Transitions                  []LifecycleTransition           `json:",omitempty"`
+	NoncurrentVersionTransitions []LifecycleNoncurrentTransition `json:",omitempty"`
+}
+
+// LifecycleTransition is a Transition action: to StorageClass, Days after
+// creation or from Date.
+type LifecycleTransition struct {
+	Days         *int       `json:",omitempty"`
+	Date         *time.Time `json:",omitempty"`
+	StorageClass string
+}
+
+// LifecycleNoncurrentTransition is a NoncurrentVersionTransition action.
+type LifecycleNoncurrentTransition struct {
+	NoncurrentDays          *int `json:",omitempty"`
+	NewerNoncurrentVersions int  `json:",omitempty"`
+	StorageClass            string
 }
 
 // QueueNotification sends object events of a bucket to a queue.

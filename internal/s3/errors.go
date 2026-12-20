@@ -107,6 +107,10 @@ func errIncompleteBody(message string) *awsapi.Error {
 	return s3Error(http.StatusBadRequest, "IncompleteBody", message)
 }
 
+func errInvalidStorageClass(class string) *awsapi.Error {
+	return s3Error(http.StatusBadRequest, "InvalidStorageClass", "The storage class you specified is not valid: "+class)
+}
+
 func errInvalidRequest(message string) *awsapi.Error {
 	return s3Error(http.StatusBadRequest, "InvalidRequest", message)
 }

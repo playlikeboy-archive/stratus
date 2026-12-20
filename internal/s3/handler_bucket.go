@@ -181,21 +181,44 @@ func (s *Service) putBucketLifecycle(w http.ResponseWriter, r *http.Request, nam
 	if err != nil {
 		return err
 	}
-	if err := s.updateBucket(name, func(b *bucket) error { b.lifecycle = rules; return nil }); err != nil {
+	minSize := r.Header.Get(transitionMinSizeHeader)
+	if minSize == "" {
+		minSize = transitionMinSizeDefault
+	}
+	if minSize != transitionMinSizeDefault && minSize != "varies_by_storage_class" {
+		return errInvalidArgument("Invalid " + transitionMinSizeHeader + ": " + minSize)
+	}
+	if err := s.updateBucket(name, func(b *bucket) error {
+		b.lifecycle, b.cfg.TransitionMinSize = rules, minSize
+		return nil
+	}); err != nil {
 		return err
 	}
+	w.Header().Set(transitionMinSizeHeader, minSize)
 	w.WriteHeader(http.StatusOK)
 	return nil
 }
 
+// The header that says which objects too small to transition are kept, on
+// PutBucketLifecycleConfiguration and its GET; it is only stored here.
+const (
+	transitionMinSizeHeader  = "x-amz-transition-default-minimum-object-size"
+	transitionMinSizeDefault = "all_storage_classes_128K"
+)
+
 func (s *Service) getBucketLifecycle(w http.ResponseWriter, name string) error {
-	rules, err := withBucket(s, name, func(b *bucket) []LifecycleRule { return b.lifecycle })
+	var minSize string
+	rules, err := withBucket(s, name, func(b *bucket) []LifecycleRule { minSize = b.cfg.TransitionMinSize; return b.lifecycle })
 	if err != nil {
 		return err
 	}
 	if rules == nil {
 		return errNoSuchLifecycle()
 	}
+	if minSize == "" {
+		minSize = transitionMinSizeDefault
+	}
+	w.Header().Set(transitionMinSizeHeader, minSize)
 	cfg := rulesToXML(rules)
 	cfg.XMLName = xmlName("LifecycleConfiguration")
 	writeXML(w, cfg)
@@ -203,7 +226,7 @@ func (s *Service) getBucketLifecycle(w http.ResponseWriter, name string) error {
 }
 
 func (s *Service) deleteBucketLifecycle(w http.ResponseWriter, name string) error {
-	if err := s.updateBucket(name, func(b *bucket) error { b.lifecycle = nil; return nil }); err != nil {
+	if err := s.updateBucket(name, func(b *bucket) error { b.lifecycle, b.cfg.TransitionMinSize = nil, ""; return nil }); err != nil {
 		return err
 	}
 	w.WriteHeader(http.StatusNoContent)
