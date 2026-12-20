@@ -437,7 +437,7 @@ by id; rules and targets added through the API stay.
 | `role` | ARN | `arn:aws:iam::<account>:role/stratus-lambda` | the execution role, stored |
 | `description` | string | `""` | `Description` |
 | `environment` | map | none | environment variables |
-| `timeoutSeconds` | int | `3` | `Timeout`, 1 to 900, applied |
+| `timeoutSeconds` | int | `3` | `Timeout`, 1 to 1800, applied |
 | `memorySize` | int | `128` | `MemorySize` in MB, stored |
 | `tags` | map | none | tags |
 | `eventSources[]` | list | none | event source mappings, below |

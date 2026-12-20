@@ -770,11 +770,12 @@ REST-JSON protocol. See [Lambda functions](../guides/lambda.md) for how code run
 
 **Covers:** functions with zip code (`ZipFile`, or `S3Bucket`/`S3Key`/`S3ObjectVersion` from the
 emulator's S3) or an `ImageUri`, `CodeSha256`, `CodeSize`, `RevisionId` and its preconditions,
-environment, timeout, memory, handler, role, architectures; `State: Active` and
+environment, timeout (1 to 1800 seconds), memory, handler, role, architectures; `State: Active` and
 `LastUpdateStatus: Successful` at once; versions (`PublishVersion`, unchanged code and
 configuration giving the latest version again) and aliases with weighted routing; qualifiers by
 version, alias, `name:qualifier` and full or partial ARNs; `Invoke` with `RequestResponse`,
-`Event` and `DryRun`, `LogType: Tail`, `ClientContext`, payload size limits and
+`Event` and `DryRun`, `LogType: Tail`, `ClientContext`, payload size limits (6 MB synchronous,
+1 MB asynchronous) and
 `X-Amz-Executed-Version`; asynchronous invocations retried by `MaximumRetryAttempts` (default 2)
 and `MaximumEventAgeInSeconds`, with `OnSuccess`/`OnFailure` destinations to SQS, SNS and Lambda
 and a dead-letter queue (`DeadLetterConfig`, SQS or SNS), in the record formats Lambda uses;

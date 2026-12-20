@@ -211,7 +211,7 @@ func (s *Service) Invoke(function string, payload []byte, async bool) (Result, e
 func (s *Service) InvokeContext(ctx context.Context, function string, payload []byte, async bool, opts InvokeOptions) (Result, error) {
 	if async {
 		if len(payload) > maxAsyncPayload {
-			return Result{}, errRequestTooLarge("Request must be smaller than 262144 bytes for the InvokeAsync operation")
+			return Result{}, errRequestTooLarge("Request must be smaller than 1048576 bytes for the InvokeAsync operation")
 		}
 		id, err := s.invokeAsync(function, opts.Qualifier, payload)
 		if err != nil {

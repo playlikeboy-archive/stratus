@@ -44,14 +44,14 @@ const (
 
 	defaultTimeout = 3
 	defaultMemory  = 128
-	maxTimeout     = 900
+	maxTimeout     = 1800
 	minMemory      = 128
 	maxMemory      = 10240
 
 	// maxPayload is the largest synchronous request or response payload.
 	maxPayload = 6 * 1024 * 1024
 	// maxAsyncPayload is the largest asynchronous request payload.
-	maxAsyncPayload = 256 * 1024
+	maxAsyncPayload = 1024 * 1024
 	// maxZipped is the largest zip accepted in a request.
 	maxZipped = 50 * 1024 * 1024
 	// maxUnzipped is the largest the files of a zip may add up to.
@@ -66,7 +66,7 @@ const (
 
 var (
 	validFunctionName = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,64}$`)
-	validAliasName    = regexp.MustCompile(`^(?:[a-zA-Z_-][a-zA-Z0-9_-]{0,127})$`)
+	validAliasName    = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,128}$`)
 	validRole         = regexp.MustCompile(`^arn:(aws[a-zA-Z-]*)?:iam::\d{12}:role/?[a-zA-Z_0-9+=,.@\-_/]+$`)
 	validVersion      = regexp.MustCompile(`^[0-9]+$`)
 )
