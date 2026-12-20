@@ -31,9 +31,14 @@ eventBridge:
   buses: [...]
 lambda:
   functions: [...]
+
+accounts:                         # the resources of further accounts
+  "111111111111": {...}
+accessKeys:                       # access keys that act in an account
+  AKIAEXAMPLE: "111111111111"
 ```
 
-Every section is optional. Resources may be listed in any order: a queue may name a dead-letter
+Every section is optional. The sections above `accounts` are the default account's. Resources may be listed in any order: a queue may name a dead-letter
 queue declared after it. `examples/manifest.yaml` in the repository is a complete one.
 
 ## What is checked at start
@@ -116,7 +121,7 @@ sqs:
 ```
 
 The queue URL is `http://<host>:4566/<account>/<name>`, with account `000000000000` unless
-`-account` says otherwise.
+`-account` says otherwise; a queue declared under [`accounts`](#accounts) has that account's id.
 
 ## `kinesis.streams[]`
 
@@ -478,6 +483,57 @@ machines, so a definition can name a function's ARN,
 `arn:aws:lambda:<region>:<account>:function:<name>`. Over saved data, a function takes the
 manifest's code and settings, and a mapping between the same function and source keeps its
 position. See [Lambda functions](../guides/lambda.md).
+
+## `accounts`
+
+The resources of accounts other than the default one. Each key is an account id, 12 digits,
+quoted so that YAML reads it as text. Each value holds the sections a manifest has at its top
+level, `persistence` included, with the same keys and checks:
+
+```yaml
+accounts:
+  "111111111111":
+    sqs:
+      queues:
+        - name: orders
+          deadLetter: {queue: orders-dlq, maxReceiveCount: 3}
+        - name: orders-dlq
+  "222222222222":
+    persistence: false
+    s3:
+      buckets:
+        - name: lake
+          notifications:
+            - queue: lake-events
+    sqs:
+      queues: [{name: lake-events}]
+```
+
+- A name inside an account refers to a resource of that account: `deadLetter.queue`, a bucket's
+  `notifications[].queue`, a rule's targets. To target another account's resource, use an ARN
+  where the section takes one (an EventBridge target's `arn`), or set it up through the API.
+- Bucket names are shared by all accounts: a bucket declared in two accounts is an error.
+- The default account, `000000000000` or the one `-account` names, is not declared under
+  `accounts`: its resources are the top-level sections. stratus refuses to start otherwise.
+- `accounts` and `accessKeys` cannot be nested inside an account.
+- An account's `persistence`, unset, follows the manifest's top-level `persistence`.
+
+An account the manifest does not declare still exists from its first use, empty.
+[Several accounts](../guides/accounts.md) explains how a request picks its account.
+
+## `accessKeys`
+
+Maps access key ids to accounts, for credentials that cannot be an account id themselves:
+
+```yaml
+accessKeys:
+  AKIATEAMBLUE: "222222222222"
+  AKIATEAMGREEN: "333333333333"
+```
+
+A request signed with `AKIATEAMBLUE` acts in account `222222222222`. A key of 12 digits needs no
+entry, and may not have one: it is its own account. A key IAM or STS of the emulator issued acts
+in the account of its user or role, whatever this section says.
 
 ## Applied over saved data
 

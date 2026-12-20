@@ -41,6 +41,9 @@ stratus saves every `-state-interval` (10 s) and on exit. `docker stop` sends SI
 clean stop loses nothing, and a crash loses at most the last interval. `POST /_stratus/save`
 saves at once, for example before a snapshot of the volume.
 
+Every [account](accounts.md) is kept, each in a directory of its own under `accounts/` in the
+state directory; the default account's files stay at its top.
+
 ## Choose what is kept
 
 `persistence` can be set at three levels. The nearest one decides:

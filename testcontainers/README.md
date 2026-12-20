@@ -46,9 +46,15 @@ Any credentials work: stratus does not check signatures.
 | `WithManifest(path)` | the resources of a manifest file on the host |
 | `WithManifestYAML(yaml)` | the resources of a manifest written in the test |
 | `WithTTLInterval(d)` | delete expired DynamoDB items in the background every `d` |
+| `WithAccount(id)` | the id of the default account, instead of `000000000000` |
+| `ctr.Accounts(ctx)` | the accounts the emulator holds, the default one first |
 | `ctr.BaseEndpoint(ctx)` | the endpoint for an AWS SDK (`BaseEndpoint`) or the AWS CLI (`--endpoint-url`) |
 | `ctr.Reset(ctx)` | drop all data and recreate the manifest's resources, for the next test, without a restart |
 | `ctr.ExpireTTL(ctx)` | delete expired DynamoDB items now; returns how many |
+
+stratus holds several AWS accounts side by side: a client whose access key is an account id, 12
+digits, works in that account, and the manifest declares resources per account under `accounts:`.
+That needs an image newer than 0.4.0.
 
 Every Testcontainers option works as well, such as `testcontainers.WithEnv` or a network.
 The manifest format is in the [stratus README](https://github.com/stratus-emulator/stratus#manifest).

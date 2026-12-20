@@ -13,6 +13,7 @@ emulates thirteen, in one Go binary. This page compares their scope and design. 
 | Resources at start | init scripts (`ready.d`) | a declarative [manifest](../reference/manifest.md), checked at start |
 | Ready signal | `/_localstack/init/ready` once the scripts ran | `/_stratus/ready` once every resource exists |
 | Keeping data | `PERSISTENCE=1` kept what DynamoDB Local and kinesis-mock write; S3, SQS and Step Functions were lost | `-state-dir` keeps every service, [per resource](../guides/persistence.md) |
+| Accounts | one per 12-digit access key id, `000000000000` otherwise | the same, plus accounts [declared in the manifest](../guides/accounts.md) and keys issued by IAM and STS |
 | Auth token | needed by current images | none |
 | Tests in Go | the Testcontainers module | [`stratustest`](../guides/go-tests.md) in-process, or the [Testcontainers module](../guides/testcontainers.md) |
 

@@ -71,6 +71,7 @@ Docker socket mount: stratus needs none of them.
 
 | LocalStack | stratus |
 |---|---|
+| an access key of 12 digits as the account id, `000000000000` for any other key | the same; see [Several accounts](accounts.md) |
 | `/_localstack/health` | `/_stratus/ready` (`/_localstack/health` is also answered, for old checks) |
 | `/_localstack/init/ready` | not needed: `/_stratus/ready` is ready only once the resources exist |
 | `awslocal …` | `aws --endpoint-url http://localhost:4566 …`, or `AWS_ENDPOINT_URL` |

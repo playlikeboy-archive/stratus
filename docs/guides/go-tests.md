@@ -69,6 +69,10 @@ manifest's resources again, without a restart.
 | `srv.Reset()` | back to the manifest's state |
 | `srv.ExpireTTL()` | deletes expired DynamoDB items now, returning how many |
 | `srv.Client()` | an HTTP client that trusts the emulator's certificate (with `WithTLS`) |
+| `srv.Accounts()` | the accounts the emulator holds, the default one first |
+
+`stratustest.Credentials("111111111111")` returns credentials that act in that account, for tests
+of code that spans [several accounts](accounts.md).
 
 ## Deterministic time
 

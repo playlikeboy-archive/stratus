@@ -27,7 +27,8 @@ flowchart LR
 
 ## One port, routed by the request
 
-The gateway picks a service for each request:
+The gateway picks a service for each request (the [account](#accounts) is picked separately,
+from the access key):
 
 1. **`X-Amz-Target`.** The JSON protocols (SQS, Kinesis, DynamoDB, Step Functions) name their
    operation in this header, with a prefix per service, such as `DynamoDB_20120810.PutItem`.
@@ -37,6 +38,28 @@ The gateway picks a service for each request:
 
 The signature is read for its scope only and never verified. Any credentials work, including a
 placeholder typed by hand into a test tool.
+
+## Accounts
+
+An emulator holds any number of AWS accounts. Each account is a full set of services of its own,
+built the first time the account is used, declared in the manifest or found in the saved state.
+The services know nothing of accounts: a queue map is still keyed by name. The gateway picks the
+service of a request and the server picks the account, in one place (`Server.Caller`):
+
+1. the account of the IAM user or STS session the access key belongs to, when stratus issued it;
+2. the access key itself, when it is 12 digits;
+3. the account the manifest's `accessKeys` maps the key to;
+4. the default account, for every other key and for an unsigned request.
+
+So an emulator used with one set of credentials is a single account, as before. Two parts are not
+per account. S3's buckets are shared, because bucket names are one namespace in AWS: every
+account works on the same buckets, each bucket has an owner, and listings show the caller's own.
+STS is one service, because a role is assumed in the account its ARN names, not the caller's.
+
+A request that names a resource of another account, by a queue URL or an ARN, is handed to that
+account's service. The integrations below resolve their targets the same way. No policy is
+evaluated: any account may use another's resources. [Several accounts](../guides/accounts.md) lists
+what can be reached.
 
 ## Services in memory
 

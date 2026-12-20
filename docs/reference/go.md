@@ -22,7 +22,9 @@ Runs stratus inside a Go test, on a loopback port, with no container and no exte
 | `Server.Reset()` | back to the manifest's state |
 | `Server.ExpireTTL() int` | deletes expired DynamoDB items now |
 | `Server.FireSchedules() int` | fires every enabled EventBridge scheduled rule and Scheduler schedule now; returns how many fired |
-| `Account`, `Region` | the fixed identity: `000000000000`, `eu-central-1` |
+| `Account`, `Region` | the default account and the region: `000000000000`, `eu-central-1` |
+| `Credentials(account) aws.CredentialsProvider` | credentials that act in the [account](../guides/accounts.md) with that id: the access key is the account id |
+| `Server.Accounts() []string` | the accounts the emulator holds, the default one first |
 
 Guide: [Go tests](../guides/go-tests.md).
 
@@ -43,6 +45,8 @@ tags `testcontainers/vX.Y.Z`.
 | `WithManifest(path)` | a manifest file on the host |
 | `WithManifestYAML(yaml)` | a manifest written in the test |
 | `WithTTLInterval(d)` | deletes expired DynamoDB items every `d` |
+| `WithAccount(id)` | the id of the default account, instead of `000000000000` |
+| `Container.Accounts(ctx) ([]string, error)` | the [accounts](../guides/accounts.md) the emulator holds, the default one first |
 | `Container.BaseEndpoint(ctx)` | the endpoint, `http://<host>:<port>` |
 | `Container.Reset(ctx)` | back to the manifest's state |
 | `Container.ExpireTTL(ctx) (int, error)` | deletes expired DynamoDB items now |

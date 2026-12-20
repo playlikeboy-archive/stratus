@@ -14,6 +14,9 @@ docker run --rm -p 4566:4566 stratusemulator/stratus
 
 - **One port, any credentials.** Every service is served on `:4566`. Signatures are never
   checked, so any AWS SDK or the AWS CLI works with placeholder credentials.
+- **Several accounts.** A request acts in the [account](guides/accounts.md) its access key names:
+  a key of 12 digits is the account id, any other key the default account. Two accounts can each
+  have a queue called `orders`, and a queue URL or an ARN of another account reaches it.
 - **Resources are declared, not scripted.** A YAML [manifest](reference/manifest.md) lists what
   exists at start, and stratus is ready only once all of it exists.
 - **Built for tests.** `POST /_stratus/reset` returns to the manifest between suites. The emulator

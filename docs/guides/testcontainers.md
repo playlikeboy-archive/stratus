@@ -45,9 +45,14 @@ sqs:
 | `WithManifest(path)` | the resources of a manifest file on the host |
 | `WithManifestYAML(yaml)` | the resources of a manifest written in the test |
 | `WithTTLInterval(d)` | deletes expired DynamoDB items in the background every `d` |
+| `WithAccount(id)` | the id of the default account, instead of `000000000000` |
+| `ctr.Accounts(ctx)` | the [accounts](accounts.md) the emulator holds, the default one first |
 | `ctr.BaseEndpoint(ctx)` | the endpoint for an AWS SDK (`BaseEndpoint`) or the AWS CLI (`--endpoint-url`) |
 | `ctr.Reset(ctx)` | drops all data and recreates the manifest's resources, without a restart |
 | `ctr.ExpireTTL(ctx)` | deletes expired DynamoDB items now; returns how many |
+
+To work in [several accounts](accounts.md), give each AWS client static credentials whose access
+key is the account id, 12 digits. That needs an image with accounts: one newer than 0.4.0.
 
 Every Testcontainers option works as well, such as `testcontainers.WithEnv`,
 `testcontainers.WithCmdArgs` or a network.

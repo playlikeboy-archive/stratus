@@ -9,7 +9,7 @@ stratus [flags]
 | `-listen` | `:4566` | address to listen on |
 | `-manifest` | none | YAML file with the resources to create at start ([Manifest](manifest.md)) |
 | `-region` | `eu-central-1` | region of every resource |
-| `-account` | `000000000000` | account id of every resource |
+| `-account` | `000000000000` | id of the default account: the account of every request whose access key names no other [account](../guides/accounts.md) |
 | `-ttl-interval` | `0` (off) | how often to delete expired DynamoDB items in the background, for example `1m` |
 | `-schedule-interval` | `0` (off) | how often to fire the EventBridge scheduled rules and EventBridge Scheduler schedules whose time has come, for example `10s`; off, they fire only on `POST /_stratus/fire-schedules` |
 | `-data-dir` | user cache dir, else `/var/tmp` | existing directory under which S3 object bytes are kept, in a directory removed on exit |

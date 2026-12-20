@@ -4,6 +4,10 @@ Every service is served on `:4566`. A request reaches its service by its `X-Amz-
 (the JSON protocols), else by the service named in its SigV4 credential scope, else S3. Signatures
 are never checked.
 
+A request acts in the [account](../guides/accounts.md) its access key names: every service below
+exists once per account, except that S3's bucket names are shared and STS serves every account.
+A queue URL or an ARN of another account of the emulator reaches that account's resource.
+
 An operation that is not listed answers with an error that names it, such as `NotImplemented` for
 `SelectObjectContent`. Some optional request settings are accepted and have no effect:
 server-side encryption and a DynamoDB table class.
@@ -24,6 +28,11 @@ attributes, dead-letter queues, message move tasks, batches, retention, tags, pe
 
 **Not emulated:** nothing of the API; the queue policy is not evaluated (see "Stored but not
 enforced" below).
+
+**Accounts.** A queue URL carries its account, `http://<host>:4566/<account>/<name>`. A request
+with the queue URL of another account of the emulator is served by that account's queue, whoever
+sends it, and `GetQueueUrl` with `QueueOwnerAWSAccountId` finds another account's queue. A
+dead-letter queue must be in the account of its source queue, as in SQS.
 
 **Permissions.** `AddPermission` and `RemovePermission` edit the `Policy` attribute, one statement
 per label (`Sid`), as SQS does: `AddPermission` adds an `Allow` statement for each account
@@ -121,6 +130,11 @@ test suite makes the lease calls the KCL makes, but a KCL run against it has not
 ## S3
 
 REST protocol, path-style and virtual-hosted-style (`<bucket>.localhost`, `<bucket>.s3.<domain>`).
+
+Bucket names are one namespace for every account. A bucket belongs to the account that created
+it: `ListBuckets` lists the caller's buckets, `CreateBucket` answers `BucketAlreadyExists` for a
+name another account has and `BucketAlreadyOwnedByYou` for the caller's own, and any account, or
+an unsigned request, reaches a bucket by name. `x-amz-expected-bucket-owner` is not checked.
 
 | Buckets | Objects | Multipart |
 |---|---|---|
@@ -502,7 +516,10 @@ expiration) that stratus remembers, so that `GetCallerIdentity` signed with them
 assumed role (`arn:aws:sts::<account>:assumed-role/<role>/<session>`), the federated user, or the
 user a session token was issued to. The access key is read from the SigV4 credential scope, or
 from `X-Amz-Credential` for a presigned request. A key that stratus did not issue answers the
-account's root user, as any credentials work; an IAM user's access key answers that user. The SDKs'
+root user of its account (the key itself when it is 12 digits, else the default account), as any
+credentials work; an IAM user's access key answers that user, in the user's account. A role is
+assumed in the account its ARN names, and the credentials act there. `GetAccessKeyInfo` answers
+the account a key acts in. The SDKs'
 `stscreds.AssumeRoleProvider`, web identity provider and the like work against it.
 
 Validated as STS does: the role ARN and session name, `DurationSeconds` (900 s up to the role's
@@ -525,11 +542,13 @@ credentials (`AccessDenied`), and `GetCallerIdentity` with expired credentials
 - Credentials are checked only by STS itself: expired credentials still work with every other
   service, as do any others.
 - `PackedPolicySize` is an estimate from the length of the session policy, policy ARNs and tags.
-- Temporary credentials are not kept by `-state-dir`: after a restart they answer the root user.
+- Temporary credentials are not kept by `-state-dir`: after a restart they answer the root user
+  of the default account.
 
 ## IAM
 
 Query protocol. IAM is global: its ARNs have no region (`arn:aws:iam::<account>:role/<name>`).
+Each account has its own users, groups, roles and policies.
 
 | Users and keys | Groups | Roles | Policies | Instance profiles |
 |---|---|---|---|---|

@@ -29,6 +29,10 @@ all other state in memory.
   its `X-Amz-Target` header or, failing that, by the service in its SigV4 credential scope. The
   signature itself is never verified, so any credentials work, including a placeholder written by
   hand in a test tool.
+- **Several accounts in one emulator.** A request acts in the account its access key names: a
+  key of 12 digits is the account id, any other key the default account. Two accounts can each
+  have a queue called `orders`, and a queue URL or an ARN of another account reaches it. See
+  [Several accounts](https://stratus-emulator.github.io/stratus/guides/accounts/).
 - **Resources are declared, not scripted.** A YAML manifest lists what exists at start. The
   emulator is ready only once all of it exists, and a key it does not understand stops the start.
 - **Built for tests.** `POST /_stratus/reset` returns to the manifest's state between suites, and
@@ -110,7 +114,7 @@ aws --endpoint-url http://localhost:4566 sqs list-queues
 | `-version` | | print the version and exit |
 | `-manifest` | none | YAML file with the resources to create at start |
 | `-region` | `eu-central-1` | region of every resource |
-| `-account` | `000000000000` | account id of every resource |
+| `-account` | `000000000000` | id of the default account: the account of every request whose access key names no other [account](https://stratus-emulator.github.io/stratus/guides/accounts/) |
 | `-healthcheck` | | check that a running stratus on `-listen` is ready, then exit |
 | `-ttl-interval` | `0` (off) | how often to delete expired DynamoDB items in the background, for example `1m` |
 | `-data-dir` | user cache dir, else `/var/tmp` | existing directory under which S3 object bytes are kept, in a directory removed on exit |
@@ -250,8 +254,8 @@ saves at once; `POST /_stratus/reset` empties every resource, and the next save 
 
 | Endpoint | Meaning |
 |---|---|
-| `GET /_stratus/ready` | `200` once the manifest's resources exist, with the list of services |
-| `POST /_stratus/reset` | drop all state and create the manifest's resources again |
+| `GET /_stratus/ready` | `200` once the manifest's resources exist, in every account, with the list of services and of accounts |
+| `POST /_stratus/reset` | drop all state, in every account, and create the manifest's resources again |
 | `POST /_stratus/expire-ttl` | delete the DynamoDB items past their TTL now; answers `{"deleted": n}` |
 | `POST /_stratus/save` | save the state to `-state-dir` now; does nothing without one |
 | `POST /_stratus/fire-schedules` | fire every enabled EventBridge scheduled rule and EventBridge Scheduler schedule now, or only the rule `?rule=<name>`; answers `{"fired": n}` |

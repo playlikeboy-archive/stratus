@@ -12,6 +12,14 @@ each with its counts, refreshed every 2 seconds. A button per service shows or h
 cards by name. Resources of each kind can be created from it. **Reset** returns to the manifest's
 state, **Expire TTL** deletes expired DynamoDB items.
 
+## Accounts
+
+The panel shows one [account](accounts.md) at a time: the default account at first. Once the
+emulator holds more than one, the header lists them, and a click on an account switches the
+panel to it. The choice is kept in a cookie. Everything on the panel, and everything it creates
+or changes, is of the account shown; **Reset** and **Expire TTL** act on every account. With one
+account the header shows its id, as it always did.
+
 ## A resource's page
 
 A resource's name opens its page. It shows the resource's settings, a search suited to the service,

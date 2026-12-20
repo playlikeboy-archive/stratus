@@ -30,6 +30,34 @@ Every file starts with `"format": 1`. A stratus that reads another format refuse
 names it, instead of half reading it. The fix is to delete that file, and that service then
 starts empty.
 
+## Accounts
+
+The files at the top of the state directory are the default account's, so a directory written
+before stratus had accounts loads as the default account, unchanged. Every other
+[account](../guides/accounts.md) has the same files in a directory of its own:
+
+```
+state/
+├── sqs.json, dynamodb.json, …     the default account
+├── s3.json                        every account's buckets, each with its owner
+├── s3/                            object bytes of every account's buckets
+├── lambda/                        function code of the default account
+└── accounts/
+    └── 111111111111/
+        ├── sqs.json, dynamodb.json, …
+        └── lambda/                function code of this account
+```
+
+Buckets are shared by all accounts, so `s3.json` holds them all; a bucket of the default account
+is written without an owner, as before. At start every directory under `accounts/` becomes an
+account again, whether the manifest declares it or not. A reset removes the directory of an
+account the manifest does not declare.
+
+Persistence is chosen per account: an account's `persistence` in the manifest, else the
+top-level one. An account the manifest does not declare follows the top-level settings. A bucket
+follows the settings of the account that declares it; a bucket made through the API follows the
+default account's `s3` settings, whoever owns it.
+
 ## S3 bytes
 
 Object bytes are already in files, so a snapshot only names them. At start the files no saved

@@ -82,6 +82,7 @@ nav:
       - Moving from LocalStack: guides/from-localstack.md
       - Web panel: guides/web-panel.md
       - Lambda functions: guides/lambda.md
+      - Several accounts: guides/accounts.md
   - Reference:
       - reference/index.md
       - Manifest: reference/manifest.md
