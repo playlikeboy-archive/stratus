@@ -66,11 +66,19 @@ The start fails, naming the key, when the manifest has:
 - an IAM role without `assumeRolePolicy`, a policy without `document`, an inline policy without a
   name or a document, a `managedPolicies` entry that is neither an ARN nor a policy of
   `iam.policies`, or a user in a group that is not declared. IAM names are compared regardless of
-  case.
-- a Lambda function without an `endpoint` or a `zipFile`, a `zipFile` without a `runtime` or that
-  cannot be read, an event source that is not declared or names more than one of `queue`, `stream`
-  and `table`, a table without a `stream`, or a bucket notification to a function that is not
-  declared.
+  case;
+- a Lambda function with an invalid name, without an `endpoint` or a `zipFile`, with both a
+  `zipFile` and an `image`, a `zipFile` without a `runtime` or that cannot be read, a
+  `timeoutSeconds` outside 1 to 1800 or a `memorySize` outside 128 to 10240, an event source that
+  is not declared or names more than one of `queue`, `stream` and `table`, a table without a
+  `stream`, or a bucket notification to a function that is not declared;
+- a topic's `maximumMessageSize` outside 1024 to 1048576, or a subscription's `filterPolicyScope`
+  other than `MessageAttributes` or `MessageBody`;
+- a bucket with both `policy` and `policyFile`, or a CORS rule without `allowedOrigins` or
+  `allowedMethods`;
+- under `accounts`, a key that is not 12 digits, the default account, a bucket name another
+  account declares too, or a nested `accounts` or `accessKeys`; under `accessKeys`, an empty key, a
+  key of 12 digits, or an account that is not 12 digits.
 
 The AWS services' own rules apply on top, for example to queue and bucket names, or to an
 invalid state machine definition.
@@ -83,15 +91,12 @@ invalid state machine definition.
 | Level | Key | Applies to |
 |---|---|---|
 | manifest | `persistence` at the root | every resource |
-| service | `sqs.persistence`, `kinesis.persistence`, `s3.persistence`, `dynamodb.persistence`, `stepFunctions.persistence`, `secretsManager.persistence`, `ssm.persistence` | every resource of the service, declared or created through the API |
-| resource | `persistence` on a queue, stream, bucket, table, state machine, secret or parameter | that resource |
+| service | `sqs.persistence`, `kinesis.persistence`, `s3.persistence`, `dynamodb.persistence`, `stepFunctions.persistence`, `secretsManager.persistence`, `ssm.persistence`, `iam.persistence`, `sns.persistence`, `eventBridge.persistence`, `lambda.persistence` | every resource of the service, declared or created through the API |
+| resource | `persistence` on a queue, stream, bucket, table, state machine, secret, parameter, IAM policy, group, role or user, topic (with its subscriptions), bus (with its rules and their targets) or function (with its versions, aliases and mappings) | that resource |
 
-IAM takes `iam.persistence`, and `persistence` on a policy, group, role or user.
-EventBridge takes `eventBridge.persistence`, and `persistence` on a bus, which covers its rules
-and their targets. EventBridge Scheduler has no manifest keys: its groups and schedules follow the
-root `persistence`.
-| service | `sqs.persistence`, `kinesis.persistence`, `s3.persistence`, `dynamodb.persistence`, `stepFunctions.persistence`, `sns.persistence` | every resource of the service, declared or created through the API |
-| resource | `persistence` on a queue, stream, bucket, table, state machine or topic (with its subscriptions) | that resource |
+EventBridge Scheduler has no manifest keys: its groups and schedules follow the root
+`persistence`. Under [`accounts`](#accounts), each account takes the same keys, and its root
+`persistence`, unset, follows the manifest's.
 
 Unset everywhere, everything is kept whenever `-state-dir` is given. Without `-state-dir` nothing
 is kept, whatever the manifest says. See [Keeping data across restarts](../guides/persistence.md).
@@ -285,6 +290,7 @@ ssm:
 
 A secret or parameter is created at version 1 when it does not exist. One that exists, kept from an
 earlier run with `-state-dir`, keeps its value and versions: the manifest never overwrites it.
+
 ## `iam`
 
 IAM is global, so its section names no region. The policies are created first, then the groups,
@@ -304,17 +310,22 @@ they say.
 
 ### `iam.policies[]`
 
+| Key | Type | Default | Meaning |
+|---|---|---|---|
 | `name` | string | required | the customer managed policy's name |
 | `document` | document | required | the policy |
 | `path` | string | `/` | its path |
 | `description` | string | none | its description |
 | `tags` | map | none | its tags |
+| `persistence` | bool | the service's | see above |
 
 Over a policy kept from an earlier run, a changed document becomes a new default version; the
 oldest other version makes room when it has five.
 
 ### `iam.roles[]`
 
+| Key | Type | Default | Meaning |
+|---|---|---|---|
 | `name` | string | required | the role's name |
 | `assumeRolePolicy` | document | required | the trust policy |
 | `path` | string | `/` | its path; cannot change for a role kept from an earlier run |
@@ -323,6 +334,7 @@ oldest other version makes room when it has five.
 | `policies` | list | none | inline policies: a file name, whose base name without its extension names the policy, or `{name, document}` |
 | `managedPolicies` | list | none | managed policies to attach: a name from `iam.policies`, or an ARN such as `arn:aws:iam::aws:policy/ReadOnlyAccess` |
 | `tags` | map | none | its tags |
+| `persistence` | bool | the service's | see above |
 
 ### `iam.groups[]`
 
@@ -333,6 +345,7 @@ oldest other version makes room when it has five.
 `name`, `path`, `policies`, `managedPolicies`, `tags` and `persistence`, as for a role, and
 `groups`, the groups of `iam.groups` the user is in. Access keys are created through the API.
 
+```yaml
 iam:
   policies:
     - name: read-orders
@@ -346,11 +359,15 @@ iam:
         - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
   users:
     - name: ci
+```
 
 Applied over a role, group or user kept from an earlier run, the manifest's inline policies are
 put and its managed policies attached; those added through the API stay.
+
 ## `sns.topics[]`
 
+| Key | Type | Default | Meaning |
+|---|---|---|---|
 | `name` | string | required | the topic name; ending in `.fifo` makes a FIFO topic |
 | `displayName` | string | `""` | `DisplayName` |
 | `contentBasedDeduplication` | bool | `false` | FIFO topics only |
@@ -361,6 +378,7 @@ put and its managed policies attached; those added through the API stay.
 | `subscriptions[].filterPolicyScope` | `MessageAttributes` or `MessageBody` | `MessageAttributes` | what the filter policy applies to |
 | `persistence` | bool | the service's | see above; it covers the topic's subscriptions |
 
+```yaml
 sns:
   topics:
     - name: orders
@@ -375,6 +393,7 @@ sns:
       contentBasedDeduplication: true
       subscriptions:
         - {queue: ledger.fifo}
+```
 
 The subscriptions are confirmed at once. A broken filter policy stops the start. The topic ARN is
 `arn:aws:sns:<region>:<account>:<name>`.
@@ -443,8 +462,11 @@ eventBridge:
 The buses and rules are created after every other resource. Over a bus kept from an earlier run,
 the manifest's rules take its pattern, schedule, state and description, and its targets are put
 by id; rules and targets added through the API stay.
+
 ## `lambda.functions[]`
 
+| Key | Type | Default | Meaning |
+|---|---|---|---|
 | `name` | string | required | the function name |
 | `endpoint` | URL | | an HTTP endpoint speaking the Runtime Interface Emulator protocol, such as an AWS base image on port 8080; stored as the tag `stratus:endpoint` |
 | `zipFile` | path | | the deployment package, relative to the manifest; with a `provided.al2` or `provided.al2023` runtime, its `bootstrap` runs in stratus |
@@ -455,7 +477,7 @@ by id; rules and targets added through the API stay.
 | `description` | string | `""` | `Description` |
 | `environment` | map | none | environment variables |
 | `timeoutSeconds` | int | `3` | `Timeout`, 1 to 1800, applied |
-| `memorySize` | int | `128` | `MemorySize` in MB, stored |
+| `memorySize` | int | `128` | `MemorySize` in MB, 128 to 10240, stored |
 | `tags` | map | none | tags |
 | `eventSources[]` | list | none | event source mappings, below |
 | `persistence` | bool | the service's | see above; it covers the function's versions, aliases and mappings |
@@ -463,6 +485,8 @@ by id; rules and targets added through the API stay.
 A function needs an `endpoint`, a `zipFile`, or both (then the endpoint is used). Each
 `eventSources[]` entry names exactly one source of the manifest:
 
+| Key | Type | Default | Meaning |
+|---|---|---|---|
 | `queue` | string | | a queue |
 | `stream` | string | | a Kinesis stream |
 | `table` | string | | a table with a `stream`; its current stream is read |
@@ -474,6 +498,7 @@ A function needs an `endpoint`, a `zipFile`, or both (then the endpoint is used)
 | `maximumRetryAttempts` | int | retry until success | streams and tables only |
 | `bisectBatchOnFunctionError` | bool | `false` | streams and tables only |
 
+```yaml
 lambda:
   persistence: true
   functions:
@@ -483,12 +508,14 @@ lambda:
       environment: {BUCKET: images}
       eventSources:
         - {queue: resize-jobs, batchSize: 5, reportBatchItemFailures: true}
+    - name: orders
       runtime: provided.al2023
       handler: bootstrap
       zipFile: build/orders.zip
       eventSources:
         - {table: orders, startingPosition: LATEST}
         - {stream: clicks, maximumRetryAttempts: 3}
+```
 
 The functions are created after the queues, streams, tables and topics, and before the state
 machines, so a definition can name a function's ARN,
