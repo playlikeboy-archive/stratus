@@ -12,6 +12,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 
 	"github.com/stratus-emulator/stratus/internal/awsapi"
+	"github.com/stratus-emulator/stratus/internal/fault"
 	"github.com/stratus-emulator/stratus/internal/manifest"
 	"github.com/stratus-emulator/stratus/internal/server"
 )
@@ -61,6 +62,7 @@ type options struct {
 
 	scheduleInterval time.Duration
 	iam              server.IAMMode
+	capacity         bool
 }
 
 // Option configures Start.
@@ -110,7 +112,7 @@ func Start(tb testing.TB, opts ...Option) *Server {
 	for _, opt := range opts {
 		opt(tb, &o)
 	}
-	inner, err := server.New(server.Config{Manifest: o.manifest, DataDir: tb.TempDir(), TTLInterval: o.ttlInterval, ScheduleInterval: o.scheduleInterval, IAM: o.iam})
+	inner, err := server.New(server.Config{Manifest: o.manifest, DataDir: tb.TempDir(), TTLInterval: o.ttlInterval, ScheduleInterval: o.scheduleInterval, IAM: o.iam, EnforceCapacity: o.capacity})
 	if err != nil {
 		tb.Fatalf("stratustest: %v", err)
 	}
@@ -212,3 +214,123 @@ func (s *Server) IAMDenials() []IAMDenial {
 	}
 	return out
 }
+
+// WithCapacityEnforcement throttles what exceeds the capacity of a resource,
+// as stratus -enforce-capacity does and as AWS does: DynamoDB refuses the
+// reads and writes beyond the provisioned throughput of a table or a global
+// secondary index with a ProvisionedThroughputExceededException, and
+// returns the rest of a batch as unprocessed; Kinesis refuses what exceeds
+// the limits of a shard of a stream in the provisioned mode. Without it
+// nothing is ever throttled. Tables in the PAY_PER_REQUEST mode and streams
+// in the ON_DEMAND mode are never throttled.
+//
+// The AWS SDKs retry a throttled request: a client that should see the
+// error needs its retries turned off (RetryMaxAttempts: 1).
+func WithCapacityEnforcement() Option {
+	return func(_ testing.TB, o *options) { o.capacity = true }
+}
+
+// The kinds of a Fault.
+const (
+	// FaultThrottling is the service refusing a call because too many were
+	// made: DynamoDB's ProvisionedThroughputExceededException, S3's
+	// SlowDown, Lambda's TooManyRequestsException...
+	FaultThrottling = fault.Throttling
+	// FaultInternalError is a failure inside the service, an HTTP 500:
+	// DynamoDB's InternalServerError, S3's InternalError...
+	FaultInternalError = fault.InternalError
+	// FaultUnavailable is the service being unavailable, an HTTP 503.
+	FaultUnavailable = fault.Unavailable
+	// FaultError is the error the Fault spells out in Code, Status and
+	// Message.
+	FaultError = fault.Error
+)
+
+// Fault makes the API calls it matches fail, answer late, or both. It is
+// for the failures a test cannot provoke: throttling, internal errors, a
+// service that is unavailable. The error is the service's own, in its own
+// wire format, so an SDK reports and retries it as it does the real one.
+type Fault struct {
+	// ID names the fault once it is injected.
+	ID string
+
+	// Service is the service whose calls fail, by its name in a credential
+	// scope: "dynamodb", "sqs", "s3", "lambda", "states"... "*" is every
+	// service.
+	Service string
+	// Operation is the API operation, such as "PutItem"; empty is every
+	// operation of the service.
+	Operation string
+	// Resource is a resource the call names: its ARN, a pattern of it with
+	// "*", or its name, such as a table's or a queue's. Empty is every
+	// call.
+	Resource string
+	// Account is the account the call acts in; empty is every account.
+	Account string
+
+	// Kind is the failure: FaultThrottling, FaultInternalError or
+	// FaultUnavailable, each answered with the service's own error for it,
+	// or FaultError. Empty with a Code is FaultError; empty without one
+	// fails nothing, and the fault only delays.
+	Kind string
+	// Code, Status and Message are the error's code, HTTP status and
+	// message, in place of those of the kind.
+	Code    string
+	Status  int
+	Message string
+
+	// Count is how many calls fail, after which the fault is gone; 0 is
+	// every call until the fault is removed.
+	Count int
+	// Probability is the chance, above 0 and up to 1, that a matching call
+	// fails; 0 is always.
+	Probability float64
+	// Delay is how long a call the fault applies to waits for its answer.
+	Delay time.Duration
+
+	// Hits is how many calls the fault has applied to.
+	Hits int
+}
+
+// InjectFault adds a fault and returns its id. The calls it matches fail
+// from then on; of several faults that match a call, the oldest applies.
+// The calls the emulator makes itself, as when EventBridge delivers to a
+// queue or a Lambda event source mapping polls one, never fail.
+//
+// The AWS SDKs retry throttling and server errors: give the fault a Count
+// below the client's attempts to test that a retry succeeds, or turn the
+// client's retries off (RetryMaxAttempts: 1) to see the error.
+func (s *Server) InjectFault(f Fault) string {
+	s.tb.Helper()
+	rule, err := s.inner.AddFault(server.FaultRule{
+		Service: f.Service, Operation: f.Operation, Resource: f.Resource, Account: f.Account,
+		Kind: f.Kind, Code: f.Code, Status: f.Status, Message: f.Message,
+		Count: f.Count, Probability: f.Probability, Delay: fault.Duration(f.Delay),
+	})
+	if err != nil {
+		s.tb.Fatalf("stratustest: fault: %v", err)
+	}
+	return rule.ID
+}
+
+// Faults lists the faults, oldest first. A fault whose Count is used up is
+// gone.
+func (s *Server) Faults() []Fault {
+	rules := s.inner.Faults()
+	out := make([]Fault, len(rules))
+	for i, r := range rules {
+		out[i] = Fault{
+			ID: r.ID, Service: r.Service, Operation: r.Operation, Resource: r.Resource, Account: r.Account,
+			Kind: r.Kind, Code: r.Code, Status: r.Status, Message: r.Message,
+			Count: r.Count, Probability: r.Probability, Delay: time.Duration(r.Delay), Hits: r.Hits,
+		}
+	}
+	return out
+}
+
+// RemoveFault removes the fault with the id InjectFault returned, and
+// reports whether it was still there.
+func (s *Server) RemoveFault(id string) bool { return s.inner.RemoveFault(id) }
+
+// ClearFaults removes every fault, the manifest's included.
+func (s *Server) ClearFaults() { s.inner.ClearFaults() }
