@@ -147,7 +147,10 @@ REST protocol, path-style and virtual-hosted-style (`<bucket>.localhost`, `<buck
 | `Get`/`PutObjectLockConfiguration` | | |
 | `Get`/`Put`/`Delete`/`List` of `BucketAnalytics`, `BucketMetrics`, `BucketInventory` and `BucketIntelligentTiering` configurations | | |
 
-**Covers:** versioning and delete markers, range and conditional requests, every checksum
+**Covers:** versioning and delete markers, range and conditional requests (also conditional
+deletes: `If-Match` on `DeleteObject` and a per-object `ETag` on `DeleteObjects`, checked against
+the current version; a mismatch, or a delete marker as current version, is `412 PreconditionFailed`,
+a key without versions `404 NoSuchKey`, reported per object in a `DeleteObjects` `<Error>`), every checksum
 algorithm (CRC32, CRC32C, CRC64NVME, SHA-1, SHA-256) with full-object and composite multipart
 checksums, `aws-chunked` bodies with trailers, presigned URLs and their expiry, lifecycle expiry,
 bucket and object tagging, event notifications to queues and to SNS topics, CORS, object lock, and the
