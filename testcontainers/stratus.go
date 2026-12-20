@@ -24,13 +24,6 @@ import (
 	"github.com/testcontainers/testcontainers-go/wait"
 )
 
-// DefaultImage is the stratus image of this module's own version. A release
-// of stratus tags the module too, as testcontainers/vX.Y.Z, on a commit in
-// which this names stratusemulator/stratus:X.Y.Z: the module and the image it
-// starts are always the same release. On main it names edge, the image built
-// from main. The release workflow rewrites the line below, so keep its form.
-const DefaultImage = "stratusemulator/stratus:edge"
-
 const (
 	port         = "4566/tcp"
 	manifestPath = "/manifest.yaml"

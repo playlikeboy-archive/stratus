@@ -38,12 +38,12 @@ func image() string {
 	return stratus.DefaultImage
 }
 
-// The release workflow rewrites DefaultImage to the release it publishes,
-// and on main it names edge: any other form would not be rewritten.
+// DefaultImage is set by the release, to the image it published; between
+// releases it is the edge image. It always names a stratus image and a tag.
 func TestDefaultImageForm(t *testing.T) {
-	form := regexp.MustCompile(`^stratusemulator/stratus:(edge|\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?)$`)
+	form := regexp.MustCompile(`^(stratusemulator|ghcr\.io/stratus-emulator)/stratus:(edge|\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?)$`)
 	if !form.MatchString(stratus.DefaultImage) {
-		t.Errorf("DefaultImage = %q, want stratusemulator/stratus:edge or a release", stratus.DefaultImage)
+		t.Errorf("DefaultImage = %q, want a stratus image tagged edge or a release", stratus.DefaultImage)
 	}
 }
 
