@@ -40,8 +40,8 @@ type Config struct {
 	// StateInterval is how often the state is saved, besides on Close.
 	// Zero: DefaultStateInterval.
 	StateInterval time.Duration
-	// ScheduleInterval is how often the EventBridge scheduled rules whose
-	// time has come are fired in the background. Zero: never by themselves,
+	// ScheduleInterval is how often the EventBridge scheduled rules and the
+	// Scheduler schedules whose time has come are fired in the background. Zero: never by themselves,
 	// only through FireSchedules or POST /_stratus/fire-schedules, so tests
 	// stay deterministic.
 	ScheduleInterval time.Duration

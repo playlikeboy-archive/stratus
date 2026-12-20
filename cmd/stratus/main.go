@@ -46,7 +46,7 @@ func run(args []string) error {
 	dataDir := flags.String("data-dir", "", "existing directory to keep S3 object bytes in, under a directory removed on exit; when empty the user's cache directory, else /var/tmp (never /tmp, often a tmpfs held in memory)")
 	stateDir := flags.String("state-dir", "", "directory to keep the data of the manifest's resources in across restarts, S3 object bytes included; which resources, the manifest's persistence says (all, when it says nothing); empty keeps nothing")
 	stateInterval := flags.Duration("state-interval", server.DefaultStateInterval, "how often to save the state to -state-dir, besides on exit")
-	scheduleInterval := flags.Duration("schedule-interval", 0, "how often to fire the EventBridge scheduled rules whose time has come, for example 10s; 0 only on POST /_stratus/fire-schedules")
+	scheduleInterval := flags.Duration("schedule-interval", 0, "how often to fire the EventBridge scheduled rules and the Scheduler schedules whose time has come, for example 10s; 0 only on POST /_stratus/fire-schedules")
 	var iam iamFlag
 	flags.Var(&iam, "enforce-iam", "evaluate IAM policies on every request: -enforce-iam denies what they do not allow, -enforce-iam=log allows it and logs what would be denied; off by default")
 	var https tlsOptions
