@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"testing"
 	"time"
@@ -35,6 +36,15 @@ func image() string {
 		return img
 	}
 	return stratus.DefaultImage
+}
+
+// The release workflow rewrites DefaultImage to the release it publishes,
+// and on main it names edge: any other form would not be rewritten.
+func TestDefaultImageForm(t *testing.T) {
+	form := regexp.MustCompile(`^stratusemulator/stratus:(edge|\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?)$`)
+	if !form.MatchString(stratus.DefaultImage) {
+		t.Errorf("DefaultImage = %q, want stratusemulator/stratus:edge or a release", stratus.DefaultImage)
+	}
 }
 
 func config() aws.Config {

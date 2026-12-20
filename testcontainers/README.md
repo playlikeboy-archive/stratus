@@ -9,6 +9,10 @@ declares, ready in well under a second.
 go get github.com/stratus-emulator/stratus/testcontainers
 ```
 
+The module is released with stratus, under the same version, and `DefaultImage` is the image of
+that version: module `v1.2.3` starts `stratusemulator/stratus:1.2.3`. Updating the module is how you
+move to a newer stratus.
+
 ```go
 import (
 	"github.com/aws/aws-sdk-go-v2/service/sqs"
@@ -58,9 +62,9 @@ Any credentials work: stratus does not check signatures.
 
 stratus holds several AWS accounts side by side: a client whose access key is an account id, 12
 digits, works in that account, and the manifest declares resources per account under `accounts:`.
-Accounts and IAM enforcement need an image newer than `DefaultImage` (0.4.0): that image does not
-know `-enforce-iam`, so `WithIAMEnforcement()` and `WithIAMLog()` stop it from starting. Pass a newer
-image, such as `stratusemulator/stratus:edge`, until a release has them.
+Accounts and IAM enforcement need stratus newer than 0.4.0: that image does not know
+`-enforce-iam`, so `WithIAMEnforcement()` and `WithIAMLog()` stop it from starting. A module version
+that has these options starts an image that has them too, as long as you pass `DefaultImage`.
 
 Every Testcontainers option works as well, such as `testcontainers.WithEnv` or a network.
 The manifest format is in the [stratus README](https://github.com/stratus-emulator/stratus#manifest).

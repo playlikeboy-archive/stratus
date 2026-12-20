@@ -3,7 +3,8 @@ name: release
 # main publishes the "edge" image; a tag v1.2.3 publishes 1.2.3, 1.2, 1 and
 # latest, and a GitHub release with generated notes. Running the workflow by
 # hand on main makes the next release: it bumps the newest tag (patch, minor or
-# major), publishes the images, and creates the tag with the GitHub release. Images go to Docker Hub
+# major), publishes the images, and creates the tag with the GitHub release. Either way the
+# Testcontainers module is tagged with the same version, defaulting to that image. Images go to Docker Hub
 # (stratusemulator/stratus, once DOCKERHUB_TOKEN is set) and GHCR
 # (ghcr.io/stratus-emulator/stratus), for
 # linux/amd64 and linux/arm64, with an SBOM and provenance attached.
@@ -143,3 +144,28 @@ jobs:
           # The generated notes come after the summary.
           [ -z "$SUMMARY" ] || args+=(--notes "$SUMMARY")
           gh release create "$TAG" "${args[@]}"
+      - name: Testcontainers module
+        # The module is released with the emulator, under the same version,
+        # and its DefaultImage names the image just published. main requires a
+        # pull request, so the line is changed in a commit that only the tag
+        # testcontainers/vX.Y.Z holds: Go resolves a module version by its
+        # tag, whatever branch the commit is on. On main the module names edge.
+        if: steps.version.outputs.tag != ''
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          module_tag="testcontainers/$TAG"
+          if git ls-remote --exit-code --tags origin "refs/tags/$module_tag" >/dev/null; then
+            echo "::warning::$module_tag already exists; left as it is"; exit 0
+          fi
+          image="stratusemulator/stratus:${TAG#v}"
+          file=testcontainers/stratus.go
+          sed -i -E "s|^(const DefaultImage = )\"[^\"]*\"$|\1\"$image\"|" "$file"
+          if ! grep -qxF "const DefaultImage = \"$image\"" "$file"; then
+            echo "::error::DefaultImage in $file is not in the form this step rewrites"; exit 1
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -q -m "chore(testcontainers): default to stratus ${TAG#v}" -- "$file"
+          git tag -a "$module_tag" -m "testcontainers module ${TAG#v}"
+          git push origin "refs/tags/$module_tag"

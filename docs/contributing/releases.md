@@ -35,13 +35,32 @@ notes. A tag with a suffix, such as `v1.0.0-rc.1`, makes a pre-release and does 
 
 ## The Testcontainers module
 
-`testcontainers/` is a Go module of its own, with tags `testcontainers/vX.Y.Z`. Its `DefaultImage`
-names the emulator release it is tested with. After an emulator release that the module should
-default to, bump `DefaultImage` in a pull request, then tag the module:
+`testcontainers/` is a Go module of its own, released with the emulator and under the same
+version: the `release` workflow tags it `testcontainers/vX.Y.Z` right after it publishes the images
+of `vX.Y.Z`, for a release run by hand and for a pushed tag alike. Nothing is bumped by hand.
+
+The module's `DefaultImage` always names the image of its own version:
+
+| Module | `DefaultImage` |
+|---|---|
+| `testcontainers/v1.2.3` | `stratusemulator/stratus:1.2.3` |
+| `main`, between releases | `stratusemulator/stratus:edge` |
+
+`main` takes changes only through pull requests, so the workflow does not change `DefaultImage`
+there. It changes the line in a commit of its own, on top of the released commit, and puts the
+module's tag on it. That commit is on no branch; Go resolves a module version by its tag. Keep the
+line in `testcontainers/stratus.go` in the form `const DefaultImage = "stratusemulator/stratus:…"`:
+the step fails if it cannot rewrite it, and `TestDefaultImageForm` checks it in every pull request.
+
+If the step fails after the release was made, or a release has no module tag, tag it by hand from
+the released commit:
 
 ```sh
-git tag -a testcontainers/v0.2.0 -m "testcontainers module 0.2.0"
-git push origin testcontainers/v0.2.0
+git checkout --detach v1.2.3
+sed -i -E 's|^(const DefaultImage = )"[^"]*"$|\1"stratusemulator/stratus:1.2.3"|' testcontainers/stratus.go
+git commit -m "chore(testcontainers): default to stratus 1.2.3" -- testcontainers/stratus.go
+git tag -a testcontainers/v1.2.3 -m "testcontainers module 1.2.3"
+git push origin testcontainers/v1.2.3
 ```
 
 ## This site

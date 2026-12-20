@@ -7,6 +7,10 @@ The `testcontainers` module runs the stratus image from a Go test with
 go get github.com/stratus-emulator/stratus/testcontainers
 ```
 
+The module is released with stratus, under the same version, and `DefaultImage` is the image of
+that version: module `v1.2.3` starts `stratusemulator/stratus:1.2.3`. Updating the module is how you
+move to a newer stratus.
+
 ## A test
 
 ```go
@@ -57,11 +61,11 @@ sqs:
 To work in [several accounts](accounts.md), give each AWS client static credentials whose access
 key is the account id, 12 digits.
 
-!!! note "Accounts and IAM enforcement need an image newer than 0.4.0"
-    `DefaultImage` is 0.4.0, which has neither. It does not know the `-enforce-iam` flag, so with
+!!! note "Accounts and IAM enforcement need stratus newer than 0.4.0"
+    The 0.4.0 image has neither. It does not know the `-enforce-iam` flag, so with
     `WithIAMEnforcement()` or `WithIAMLog()` it does not start; `Accounts` finds no account and
-    `IAMDenials` fails. Pass a newer image, such as `stratusemulator/stratus:edge`, to
-    `Run` until a release has them.
+    `IAMDenials` fails. A module version that has these options starts an image that has them
+    too, as long as you pass `DefaultImage`.
 
 Every Testcontainers option works as well, such as `testcontainers.WithEnv`,
 `testcontainers.WithCmdArgs` or a network.

@@ -43,7 +43,7 @@ tags `testcontainers/vX.Y.Z`.
 
 | | |
 |---|---|
-| `DefaultImage` | the release the module is tested with |
+| `DefaultImage` | the stratus image of the module's own version: module `v1.2.3` starts `stratusemulator/stratus:1.2.3` |
 | `Run(ctx, image, opts...) (*Container, error)` | starts stratus and waits until the manifest's resources exist |
 | `WithManifest(path)` | a manifest file on the host |
 | `WithManifestYAML(yaml)` | a manifest written in the test |
@@ -56,7 +56,7 @@ tags `testcontainers/vX.Y.Z`.
 | `Container.Reset(ctx)` | back to the manifest's state |
 | `Container.ExpireTTL(ctx) (int, error)` | deletes expired DynamoDB items now |
 
-Several accounts, the IAM options, `IAMDenials` and `Accounts` need an image newer than
-`DefaultImage` (0.4.0): see [Testcontainers](../guides/testcontainers.md#options-and-methods).
+Several accounts, the IAM options, `IAMDenials` and `Accounts` need stratus newer than 0.4.0: see
+[Testcontainers](../guides/testcontainers.md#options-and-methods).
 
 Guide: [Testcontainers](../guides/testcontainers.md).
