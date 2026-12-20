@@ -15,7 +15,13 @@ state/
 ├── secretsmanager.json secrets, with every version and staging label
 ├── ssm.json            parameters, with every version, label and tag
 ├── iam.json            users, groups, roles, policies, access keys, instance profiles
-└── s3/                 object bytes, one file per version or upload part
+├── sns.json            topics and subscriptions
+├── events.json         event buses, rules and targets
+├── scheduler.json      schedule groups and schedules
+├── lambda.json         functions, versions, aliases, event source mappings
+├── lambda/             function code: each zip once, named by its SHA-256
+├── s3/                 object bytes, one file per version or upload part
+└── accounts/           the same files for every other account, see below
 ```
 
 While stratus runs, the state stays in memory, exactly as without `-state-dir`, so the API is not
@@ -26,8 +32,8 @@ rename is atomic, so a crash at any moment leaves either the previous complete f
 one, never half of one. The services are saved one after another, not as one transaction. After a
 crash they can be up to one interval apart, which a local emulator can live with.
 
-Every file starts with `"format": 1`. A stratus that reads another format refuses the file and
-names it, instead of half reading it. The fix is to delete that file, and that service then
+Every file starts with the version of its format, such as `"format": 1`. A stratus that reads
+another format refuses the file and names it, instead of half reading it. The fix is to delete that file, and that service then
 starts empty.
 
 ## Accounts
@@ -75,6 +81,10 @@ rather than served with no bytes.
 | S3 | every version and delete marker, uploads in progress with their parts |
 | Step Functions | each execution with the version of the definition it started with, its history, and, if running, the state it is in |
 | IAM | every entity with its ids and access keys; an attachment of a policy that is not kept is dropped. STS's temporary credentials are not kept |
+| SNS | subscriptions, pending ones included, with their attributes; a FIFO topic's deduplication window and sequence numbers |
+| EventBridge, Scheduler | when each scheduled rule and schedule fires next, and which `at` schedules fired, so nothing fires twice |
+| Secrets Manager, SSM | every version with its staging labels or labels; the manifest never overwrites a value kept |
+| Lambda | code, versions and aliases, and each event source mapping's position in its queue or stream. Native processes start again on the next invocation; queued asynchronous invocations are lost |
 
 ## Resuming an execution
 

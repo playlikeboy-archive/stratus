@@ -14,7 +14,7 @@ Give stratus a state directory on a volume:
 ```yaml
 services:
   stratus:
-    image: stratusemulator/stratus:0.2.0
+    image: stratusemulator/stratus:0.4.0
     command: ["-manifest", "/manifest/manifest.yaml", "-state-dir", "/data/state"]
     volumes:
       - ./stratus:/manifest:ro
@@ -36,6 +36,10 @@ That is all. Unless the manifest says otherwise, every resource now keeps its da
 | SNS | topics, their subscriptions (pending ones included), tags, FIFO deduplication and sequence numbers |
 | EventBridge | buses with their policies and tags, rules with their targets, and when each scheduled rule fires next |
 | EventBridge Scheduler | schedule groups with their tags, schedules, when each fires next and which `at` schedules fired |
+| Secrets Manager | secrets with every version and staging label, tags, resource policies, rotation settings and scheduled deletions |
+| SSM Parameter Store | parameters with every version, label and tag |
+| IAM | users, groups, roles, policies with their versions, access keys and instance profiles; not the temporary credentials of STS |
+| Lambda | functions with their code, versions, aliases, permissions, concurrency, event invoke configurations, URLs and tags, and event source mappings with their position; not the asynchronous invocations still queued |
 
 stratus saves every `-state-interval` (10 s) and on exit. `docker stop` sends SIGTERM, so a
 clean stop loses nothing, and a crash loses at most the last interval. `POST /_stratus/save`
@@ -84,6 +88,12 @@ At start stratus brings the saved data back, then applies the manifest over it:
 | a table's `stream` | taken from the manifest; the stream stays while its view type is unchanged, else it is disabled and a new one enabled |
 | a state machine's definition | a new version; running executions finish on the version they started with |
 | a topic's display name and deduplication, a subscription's raw delivery and filter policy | taken from the manifest |
+| a bucket's `cors` and `policy` | taken from the manifest; one put through the API is replaced, or removed when the manifest has none |
+| a secret's or a parameter's value | **not** taken: one that exists keeps its value and versions |
+| an IAM policy's document | a new default version |
+| a role's, group's or user's policies | the manifest's inline policies are put and its managed policies attached; those added through the API stay |
+| a bus's rules and targets | the manifest's rules take its pattern, schedule, state and description, and its targets are put by id; those added through the API stay |
+| a function's code and settings | taken from the manifest; a mapping between the same function and source keeps its position |
 | a table's keys or indexes, a stream's shard count, a state machine's type | **the start stops** with an error naming the resource |
 
 The last row cannot be applied in place, just as in AWS. Delete that resource through the API or

@@ -21,6 +21,12 @@ flowchart LR
         sns -->|subscriptions| sqs
         s3 -->|event notifications| sns
         sfn -->|sns:publish| sns
+        gateway --> events[EventBridge and Scheduler]
+        events -->|targets| sqs
+        gateway --> lambda[Lambda]
+        sqs -->|event source mappings| lambda
+        events -->|targets| lambda
+        gateway --> iam[IAM and STS]
     end
     manifest[manifest.yaml] -.-> server
 ```
@@ -30,8 +36,8 @@ flowchart LR
 The gateway picks a service for each request (the [account](#accounts) is picked separately,
 from the access key):
 
-1. **`X-Amz-Target`.** The JSON protocols (SQS, Kinesis, DynamoDB, Step Functions) name their
-   operation in this header, with a prefix per service, such as `DynamoDB_20120810.PutItem`.
+1. **`X-Amz-Target`.** The JSON protocols (SQS, Kinesis, DynamoDB, Step Functions, Secrets
+   Manager, SSM, EventBridge) name their operation in this header, with a prefix per service, such as `DynamoDB_20120810.PutItem`.
 2. **The SigV4 credential scope.** A request without a target, such as SQS's query protocol,
    still names its service in `Authorization: AWS4-HMAC-SHA256 Credential=…/sqs/aws4_request`.
 3. **S3**, for everything else: a REST request with a bucket and key in the path or the host.
@@ -121,6 +127,14 @@ These AWS integrations are emulated inside the process:
   `RegisterTarget`, and puts events with its `PutEvents`. S3 buckets with an
   `EventBridgeConfiguration` and Step Functions execution status changes put their events on the
   default bus, and Step Functions `events:putEvents` tasks put events on any bus.
+- **EventBridge Scheduler** schedules invoke their targets through the same registry.
+- **Lambda** functions are invoked by event source mappings that read queues, Kinesis streams and
+  DynamoDB streams, by SNS subscriptions, S3 notifications, EventBridge and Scheduler targets, and
+  Step Functions tasks, and send their asynchronous results to queues, topics and other functions.
+
+Most of them reach another account's resource when they name it by its ARN:
+[Several accounts](../guides/accounts.md#reaching-another-accounts-resource) lists which. None of
+these calls is checked by IAM enforcement: they are the emulator's own.
 
 ## Deterministic time
 
