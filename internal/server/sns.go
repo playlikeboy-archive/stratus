@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	"github.com/stratus-emulator/stratus/internal/awsapi"
-	"github.com/stratus-emulator/stratus/internal/s3"
 	"github.com/stratus-emulator/stratus/internal/sfn"
 	"github.com/stratus-emulator/stratus/internal/sns"
 	"github.com/stratus-emulator/stratus/internal/sqs"
@@ -18,19 +17,20 @@ const snsPublishResource = "arn:aws:states:::sns:publish"
 // s3NotificationSubject is the subject of the S3 event messages SNS sends.
 const s3NotificationSubject = "Amazon S3 Notification"
 
-// wireSNS connects SNS to the services it delivers to and that publish to it:
-// its subscriptions of queues, S3 event notifications to topics and the
-// Step Functions sns:publish integration.
-func wireSNS(topics *sns.Service, queues *sqs.Service, buckets *s3.Service, machines *sfn.Service) {
-	topics.RegisterProtocol("sqs", snsToQueue(queues))
-	buckets.SetTopicNotifier(notifyTopic(topics))
-	machines.RegisterIntegration(snsPublishResource, snsPublish(topics))
+// wireSNS connects the account's SNS to the services it delivers to and
+// that publish to it: its subscriptions of queues and the Step Functions
+// sns:publish integration. S3's notifications to topics are wired once, for
+// every account, by wireBuckets.
+func wireSNS(a *account) {
+	a.targets.SNS.RegisterProtocol("sqs", snsToQueue(a))
+	a.targets.SFN.RegisterIntegration(snsPublishResource, snsPublish(a))
 }
 
-// snsToQueue delivers a message of a topic to a queue of this emulator: the
-// envelope, or with raw delivery the message with its attributes. A FIFO
-// queue gets the message's group and deduplication id.
-func snsToQueue(queues *sqs.Service) sns.DeliverFunc {
+// snsToQueue delivers a message of a topic to a queue of this emulator, in
+// the topic's account or the one the queue's ARN names: the envelope, or
+// with raw delivery the message with its attributes. A FIFO queue gets the
+// message's group and deduplication id.
+func snsToQueue(a *account) sns.DeliverFunc {
 	return func(_ context.Context, d sns.Delivery) error {
 		name := d.Endpoint[strings.LastIndex(d.Endpoint, ":")+1:]
 		in := sqs.SendInput{Body: d.Body}
@@ -46,22 +46,15 @@ func snsToQueue(queues *sqs.Service) sns.DeliverFunc {
 				in.DeduplicationID = d.MessageID
 			}
 		}
-		_, err := queues.Send(name, in)
-		return err
-	}
-}
-
-// notifyTopic publishes an S3 event notification to the topic with the ARN.
-func notifyTopic(topics *sns.Service) func(topicARN, messageBody string) error {
-	return func(topicARN, messageBody string) error {
-		_, err := topics.Publish(topicARN, sns.PublishInput{Message: messageBody, Subject: s3NotificationSubject})
+		_, err := a.peer(d.Endpoint).targets.SQS.Send(name, in)
 		return err
 	}
 }
 
 // snsPublish is the Step Functions integration that publishes to a topic of
-// this emulator.
-func snsPublish(topics *sns.Service) sfn.Integration {
+// this emulator, in the state machine's account or the one the topic's ARN
+// names.
+func snsPublish(a *account) sfn.Integration {
 	return func(_ context.Context, parameters json.RawMessage) (json.RawMessage, error) {
 		var in struct {
 			TopicArn               string //nolint:revive // the wire name
@@ -85,7 +78,7 @@ func snsPublish(topics *sns.Service) sfn.Integration {
 			return nil, &sfn.IntegrationError{Name: "SNS.InvalidParameterException",
 				Cause: "stratus publishes to a TopicArn or a TargetArn of a topic; SMS is not emulated"}
 		}
-		out, err := topics.Publish(topicARN, sns.PublishInput{
+		out, err := a.peer(topicARN).targets.SNS.Publish(topicARN, sns.PublishInput{
 			Message:          messageBody(in.Message),
 			Subject:          in.Subject,
 			MessageStructure: in.MessageStructure,

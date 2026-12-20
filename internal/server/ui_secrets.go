@@ -83,11 +83,11 @@ func epochOf(f *float64) time.Time {
 	return fromEpoch(*f)
 }
 
-func (s *Server) secretsCall(action string, in, out any) error {
+func (s *account) secretsCall(action string, in, out any) error {
 	return s.callJSONOut(secretsTarget+action, smJSON, in, out)
 }
 
-func (s *Server) secretEntries() []secretEntry {
+func (s *account) secretEntries() []secretEntry {
 	var all []secretEntry
 	token := ""
 	for {
@@ -110,7 +110,7 @@ func (s *Server) secretEntries() []secretEntry {
 	}
 }
 
-func (s *Server) secretSummaries() []secretSummary {
+func (s *account) secretSummaries() []secretSummary {
 	var out []secretSummary
 	for _, e := range s.secretEntries() {
 		out = append(out, secretSummary{Name: e.Name, Versions: len(e.SecretVersionsToStages), Deleted: e.Deleted(), Changed: epochOf(e.LastChangedDate)})
@@ -118,7 +118,7 @@ func (s *Server) secretSummaries() []secretSummary {
 	return out
 }
 
-func (s *Server) loadSecret(p *detailPage, _ *http.Request) error {
+func (s *account) loadSecret(p *detailPage, _ *http.Request) error {
 	var e secretEntry
 	if err := s.secretsCall("DescribeSecret", map[string]string{"SecretId": p.Name}, &e); err != nil {
 		return err
@@ -147,7 +147,7 @@ func (s *Server) loadSecret(p *detailPage, _ *http.Request) error {
 	return nil
 }
 
-func (s *Server) registerUISecrets() {
+func (s *account) registerUISecrets() {
 	s.detail("secretsmanager", "secret", "Secrets Manager", s.loadSecret)
 	sm := func(op string, do operation) {
 		s.operation("secretsmanager", "secret", "Secrets Manager", s.loadSecret, op, do)
@@ -210,7 +210,7 @@ func (s *Server) registerUISecrets() {
 
 // reveal serves a Reveal: an explicit request, from the panel only, for one
 // value, shown where it was asked for and nowhere else.
-func (s *Server) reveal(get func(r *http.Request) revealed) http.HandlerFunc {
+func (s *account) reveal(get func(r *http.Request) revealed) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("HX-Request") != "true" {
 			http.Error(w, "only the stratus UI may post here", http.StatusForbidden)
@@ -283,11 +283,11 @@ func parameterPath(name string) string {
 	return "/" + first
 }
 
-func (s *Server) ssmCall(action string, in, out any) error {
+func (s *account) ssmCall(action string, in, out any) error {
 	return s.callJSONOut(ssmTarget+action, smJSON, in, out)
 }
 
-func (s *Server) parameters() []parameterMeta {
+func (s *account) parameters() []parameterMeta {
 	var all []parameterMeta
 	token := ""
 	for {
@@ -310,7 +310,7 @@ func (s *Server) parameters() []parameterMeta {
 	}
 }
 
-func (s *Server) pathSummaries() []pathSummary {
+func (s *account) pathSummaries() []pathSummary {
 	var out []pathSummary
 	index := map[string]int{}
 	for _, p := range s.parameters() {
@@ -333,7 +333,7 @@ func (s *Server) pathSummaries() []pathSummary {
 	return out
 }
 
-func (s *Server) history(name string) ([]parameterVersion, error) {
+func (s *account) history(name string) ([]parameterVersion, error) {
 	var all []parameterVersion
 	token := ""
 	for {
@@ -363,7 +363,7 @@ func (s *Server) history(name string) ([]parameterVersion, error) {
 	return all, nil
 }
 
-func (s *Server) loadPath(p *detailPage, _ *http.Request) error {
+func (s *account) loadPath(p *detailPage, _ *http.Request) error {
 	info := &pathInfo{Path: p.Name}
 	q := strings.ToLower(p.F.Q)
 	total := 0
@@ -402,7 +402,7 @@ func inPath(path, name string) error {
 	return nil
 }
 
-func (s *Server) registerUISSM() {
+func (s *account) registerUISSM() {
 	s.detail("ssm", "path", "SSM", s.loadPath)
 	op := func(name string, do operation) { s.operation("ssm", "path", "SSM", s.loadPath, name, do) }
 	op("put", func(p *detailPage, r *http.Request) (string, error) {
@@ -459,7 +459,7 @@ func (s *Server) registerUISSM() {
 }
 
 // putParameter stores a new version of a parameter, or creates it.
-func (s *Server) putParameter(name string, r *http.Request) (string, error) {
+func (s *account) putParameter(name string, r *http.Request) (string, error) {
 	in := map[string]any{"Name": name, "Value": r.FormValue("value"), "Overwrite": true}
 	if t := formValue(r, "type"); t != "" {
 		in["Type"] = t

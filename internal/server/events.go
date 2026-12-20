@@ -10,8 +10,6 @@ import (
 
 	"github.com/stratus-emulator/stratus/internal/awsapi"
 	"github.com/stratus-emulator/stratus/internal/events"
-	"github.com/stratus-emulator/stratus/internal/kinesis"
-	"github.com/stratus-emulator/stratus/internal/s3"
 	"github.com/stratus-emulator/stratus/internal/sfn"
 	"github.com/stratus-emulator/stratus/internal/sns"
 	"github.com/stratus-emulator/stratus/internal/sqs"
@@ -19,21 +17,18 @@ import (
 
 const eventsPutEventsResource = "arn:aws:states:::events:putEvents"
 
-// wireEvents connects EventBridge to the services it delivers to and that
-// put events on it: its SQS, SNS, Kinesis and Step Functions targets, S3's
-// EventBridge notifications, Step Functions' execution status changes and
-// the Step Functions events:putEvents integration.
-func wireEvents(bus *events.Service, queues *sqs.Service, topics *sns.Service, streams *kinesis.Service,
-	machines *sfn.Service, buckets *s3.Service,
-) {
-	bus.RegisterTarget("sqs", eventsToQueue(queues))
-	bus.RegisterTarget("sns", eventsToTopic(topics))
-	bus.RegisterTarget("kinesis", eventsToStream(streams))
-	bus.RegisterTarget("states", eventsToStateMachine(machines))
-	buckets.SetEventBridgeNotifier(func(detailType, bucketARN, detail string) error {
-		_, err := bus.PutEvents([]events.Entry{{Source: "aws.s3", DetailType: detailType, Detail: detail, Resources: []string{bucketARN}}})
-		return err
-	})
+// wireEvents connects the account's EventBridge to the services it delivers
+// to and that put events on it: its SQS, SNS, Kinesis and Step Functions
+// targets, Step Functions' execution status changes and the Step Functions
+// events:putEvents integration. A target is in the rule's account, or in the
+// account its ARN names. S3's EventBridge notifications are wired once, for
+// every account, by wireBuckets.
+func wireEvents(a *account) {
+	bus, machines := a.targets.EventBridge, a.targets.SFN
+	bus.RegisterTarget("sqs", eventsToQueue(a))
+	bus.RegisterTarget("sns", eventsToTopic(a))
+	bus.RegisterTarget("kinesis", eventsToStream(a))
+	bus.RegisterTarget("states", eventsToStateMachine(a))
 	machines.SetStatusObserver(executionStatusToEvents(bus))
 	machines.RegisterIntegration(eventsPutEventsResource, eventsPutEvents(bus))
 }
@@ -42,7 +37,7 @@ func lastARNPart(arn string) string { return arn[strings.LastIndex(arn, ":")+1:]
 
 // eventsToQueue sends an event to a queue; a FIFO queue gets the target's
 // message group and the event's id as the deduplication id.
-func eventsToQueue(queues *sqs.Service) events.TargetFunc {
+func eventsToQueue(a *account) events.TargetFunc {
 	return func(_ context.Context, d events.Delivery) error {
 		name := lastARNPart(d.TargetARN)
 		in := sqs.SendInput{Body: d.Input}
@@ -55,31 +50,31 @@ func eventsToQueue(queues *sqs.Service) events.TargetFunc {
 		if strings.HasSuffix(name, ".fifo") {
 			in.GroupID, in.DeduplicationID = d.MessageGroupID, d.EventID
 		}
-		_, err := queues.Send(name, in)
+		_, err := a.peer(d.TargetARN).targets.SQS.Send(name, in)
 		return err
 	}
 }
 
 // eventsToTopic publishes an event to a topic.
-func eventsToTopic(topics *sns.Service) events.TargetFunc {
+func eventsToTopic(a *account) events.TargetFunc {
 	return func(_ context.Context, d events.Delivery) error {
-		_, err := topics.Publish(d.TargetARN, sns.PublishInput{Message: d.Input})
+		_, err := a.peer(d.TargetARN).targets.SNS.Publish(d.TargetARN, sns.PublishInput{Message: d.Input})
 		return err
 	}
 }
 
 // eventsToStream writes an event to a stream, under the target's partition key.
-func eventsToStream(streams *kinesis.Service) events.TargetFunc {
+func eventsToStream(a *account) events.TargetFunc {
 	return func(_ context.Context, d events.Delivery) error {
-		_, _, err := streams.PutRecord(d.TargetARN, d.PartitionKey, []byte(d.Input))
+		_, _, err := a.peer(d.TargetARN).targets.Kinesis.PutRecord(d.TargetARN, d.PartitionKey, []byte(d.Input))
 		return err
 	}
 }
 
 // eventsToStateMachine starts an execution with the event as its input.
-func eventsToStateMachine(machines *sfn.Service) events.TargetFunc {
+func eventsToStateMachine(a *account) events.TargetFunc {
 	return func(_ context.Context, d events.Delivery) error {
-		_, err := machines.StartExecution(d.TargetARN, "", d.Input)
+		_, err := a.peer(d.TargetARN).targets.SFN.StartExecution(d.TargetARN, "", d.Input)
 		return err
 	}
 }
@@ -180,7 +175,7 @@ func eventsPutEvents(bus *events.Service) sfn.Integration {
 }
 
 // runSchedulesEvery fires the scheduled rules whose time has come every
-// interval, until Close.
+// interval, in every account, until Close.
 func (s *Server) runSchedulesEvery(interval time.Duration) {
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
@@ -189,25 +184,36 @@ func (s *Server) runSchedulesEvery(interval time.Duration) {
 		case <-s.closed:
 			return
 		case <-ticker.C:
-			s.targets.EventBridge.RunDueSchedules()
-			s.schedules.RunDueSchedules()
+			for _, a := range s.allAccounts() {
+				a.targets.EventBridge.RunDueSchedules()
+				a.schedules.RunDueSchedules()
+			}
 		}
 	}
 }
 
 // FireSchedules fires every enabled EventBridge scheduled rule and
-// EventBridge Scheduler schedule now, whether its time has come or not (an
-// at() schedule that fired already excepted), and returns how many fired.
+// EventBridge Scheduler schedule now, in every account, whether its time has
+// come or not (an at() schedule that fired already excepted), and returns
+// how many fired.
 func (s *Server) FireSchedules() int {
-	return s.targets.EventBridge.FireSchedules() + s.schedules.FireSchedules()
+	n := 0
+	for _, a := range s.allAccounts() {
+		n += a.targets.EventBridge.FireSchedules() + a.schedules.FireSchedules()
+	}
+	return n
 }
 
 // handleFireSchedules fires every enabled scheduled rule, or only the one
-// named by ?rule=.
+// named by ?rule=, of the default account or the one ?account= names.
 func (s *Server) handleFireSchedules(w http.ResponseWriter, r *http.Request) {
 	if name := r.URL.Query().Get("rule"); name != "" {
 		fired := 0
-		if s.targets.EventBridge.FireRule(name) {
+		a := s.account
+		if id := r.URL.Query().Get("account"); id != "" {
+			a = s.lookup(id)
+		}
+		if a != nil && a.targets.EventBridge.FireRule(name) {
 			fired = 1
 		}
 		awsapi.WriteJSON(w, "application/json", http.StatusOK, map[string]int{"fired": fired})

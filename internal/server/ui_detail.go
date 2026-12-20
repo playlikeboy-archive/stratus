@@ -117,7 +117,7 @@ type objectPreview struct {
 	Whole bool
 }
 
-func (s *Server) registerUIDetails() {
+func (s *account) registerUIDetails() {
 	s.detail("sqs", "queue", "SQS", s.loadQueue)
 	s.detail("kinesis", "stream", "Kinesis", s.loadStream)
 	s.detail("s3", "bucket", "S3", s.loadBucket)
@@ -130,11 +130,11 @@ func (s *Server) registerUIDetails() {
 	s.registerUIResources()
 }
 
-func (s *Server) detail(prefix, kind, service string, load func(*detailPage, *http.Request) error) {
+func (s *account) detail(prefix, kind, service string, load func(*detailPage, *http.Request) error) {
 	s.control.HandleFunc("GET /_stratus/ui/"+prefix+"/{name}", s.uiDetail(kind, service, load))
 }
 
-func (s *Server) newDetail(kind, service string, r *http.Request) *detailPage {
+func (s *account) newDetail(kind, service string, r *http.Request) *detailPage {
 	return &detailPage{
 		Kind: kind, Service: service, Name: r.PathValue("name"),
 		Region: s.identity.Region, Account: s.identity.Account,
@@ -144,7 +144,7 @@ func (s *Server) newDetail(kind, service string, r *http.Request) *detailPage {
 
 // uiDetail serves a detail page: the whole document on a plain request, its
 // polled part when htmx asks.
-func (s *Server) uiDetail(kind, service string, load func(*detailPage, *http.Request) error) http.HandlerFunc {
+func (s *account) uiDetail(kind, service string, load func(*detailPage, *http.Request) error) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		p := s.newDetail(kind, service, r)
 		status := http.StatusOK
@@ -161,7 +161,7 @@ func (s *Server) uiDetail(kind, service string, load func(*detailPage, *http.Req
 	}
 }
 
-func (s *Server) loadQueue(p *detailPage, _ *http.Request) error {
+func (s *account) loadQueue(p *detailPage, _ *http.Request) error {
 	attrs, err := s.targets.SQS.Attributes(p.Name)
 	if err != nil {
 		return err
@@ -198,7 +198,7 @@ func (s *Server) loadQueue(p *detailPage, _ *http.Request) error {
 	return err
 }
 
-func (s *Server) loadStream(p *detailPage, _ *http.Request) error {
+func (s *account) loadStream(p *detailPage, _ *http.Request) error {
 	info, err := s.targets.Kinesis.Stream(p.Name)
 	if err != nil {
 		return err
@@ -245,7 +245,7 @@ func (row recordRow) matches(key, q string) bool {
 	return false
 }
 
-func (s *Server) loadBucket(p *detailPage, _ *http.Request) error {
+func (s *account) loadBucket(p *detailPage, _ *http.Request) error {
 	info, err := s.targets.S3.Bucket(p.Name)
 	if err != nil {
 		return err
@@ -261,7 +261,7 @@ func (s *Server) loadBucket(p *detailPage, _ *http.Request) error {
 	return err
 }
 
-func (s *Server) loadObject(p *detailPage, r *http.Request) error {
+func (s *account) loadObject(p *detailPage, r *http.Request) error {
 	key := r.FormValue("key")
 	head, view, whole, err := s.targets.S3.ObjectHead(p.Name, key, maxObjectPreview)
 	if err != nil {
@@ -289,7 +289,7 @@ func keyTemplate(spec dynamodb.TableSpec) string {
 	return string(b)
 }
 
-func (s *Server) loadTable(p *detailPage, _ *http.Request) error {
+func (s *account) loadTable(p *detailPage, _ *http.Request) error {
 	info, err := s.targets.DynamoDB.Table(p.Name)
 	if err != nil {
 		return err
@@ -307,7 +307,7 @@ func (s *Server) loadTable(p *detailPage, _ *http.Request) error {
 	return err
 }
 
-func (s *Server) loadMachine(p *detailPage, _ *http.Request) error {
+func (s *account) loadMachine(p *detailPage, _ *http.Request) error {
 	info, runs, matched, err := s.targets.SFN.MachineDetail(p.Name, p.F.Status, p.F.Q, maxShown)
 	if err != nil {
 		return err
@@ -320,7 +320,7 @@ func (s *Server) loadMachine(p *detailPage, _ *http.Request) error {
 
 // handleUIDownload sends an object as a file to save. It is never shown
 // inline: an uploaded page must not run as part of the UI.
-func (s *Server) handleUIDownload(w http.ResponseWriter, r *http.Request) {
+func (s *account) handleUIDownload(w http.ResponseWriter, r *http.Request) {
 	bucket, key := r.PathValue("name"), r.URL.Query().Get("key")
 	err := s.targets.S3.WriteObject(w, bucket, key, func(v s3.ObjectView) {
 		h := w.Header()

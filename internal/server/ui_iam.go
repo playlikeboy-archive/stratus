@@ -59,7 +59,7 @@ type policyInfo struct {
 	Versions []iam.PolicyVersionView
 }
 
-func (s *Server) iamSummaries() []iamSummary {
+func (s *account) iamSummaries() []iamSummary {
 	var out []iamSummary
 	t := s.targets.IAM
 	for _, kind := range []string{iam.EntityRole, iam.EntityUser, iam.EntityGroup} {
@@ -93,7 +93,7 @@ func plural(n int, one, many string) string {
 }
 
 // customerPolicy finds a customer managed policy by name.
-func (s *Server) customerPolicy(name string) (iam.PolicyView, bool) {
+func (s *account) customerPolicy(name string) (iam.PolicyView, bool) {
 	for _, p := range s.targets.IAM.ManagedPolicies() {
 		if !p.AWSManaged && strings.EqualFold(p.Name, name) {
 			return s.targets.IAM.ManagedPolicy(p.ARN)
@@ -102,7 +102,7 @@ func (s *Server) customerPolicy(name string) (iam.PolicyView, bool) {
 	return iam.PolicyView{}, false
 }
 
-func (s *Server) loadEntity(kind string) func(p *detailPage, r *http.Request) error {
+func (s *account) loadEntity(kind string) func(p *detailPage, r *http.Request) error {
 	return func(p *detailPage, _ *http.Request) error {
 		e, ok := s.targets.IAM.Entity(kind, p.Name)
 		if !ok || e.Name != p.Name {
@@ -131,7 +131,7 @@ func (s *Server) loadEntity(kind string) func(p *detailPage, r *http.Request) er
 	}
 }
 
-func (s *Server) loadPolicy(p *detailPage, _ *http.Request) error {
+func (s *account) loadPolicy(p *detailPage, _ *http.Request) error {
 	v, ok := s.customerPolicy(p.Name)
 	if !ok || v.Name != p.Name {
 		return fmt.Errorf("the customer managed policy %s does not exist", p.Name)
@@ -149,7 +149,7 @@ func (s *Server) loadPolicy(p *detailPage, _ *http.Request) error {
 }
 
 // iamCall makes an IAM call and returns its XML answer.
-func (s *Server) iamCall(r *http.Request, action string, params url.Values) ([]byte, error) {
+func (s *account) iamCall(r *http.Request, action string, params url.Values) ([]byte, error) {
 	return s.callQuery(r.Host, "iam", action, params)
 }
 
@@ -170,7 +170,7 @@ func iamAction(verb, kind, noun string) string {
 	return verb + strings.ToUpper(kind[:1]) + kind[1:] + noun
 }
 
-func (s *Server) registerUIIAM() {
+func (s *account) registerUIIAM() {
 	for _, kind := range []string{iam.EntityRole, iam.EntityUser, iam.EntityGroup} {
 		prefix, load := iamPrefixes[kind], s.loadEntity(kind)
 		// The pages of roles, users and groups are of one kind, identity: the
@@ -258,7 +258,7 @@ func lastPathPart(arn string) string { return arn[strings.LastIndex(arn, "/")+1:
 // deleteEntity deletes a role, user or group with what IAM wants gone first:
 // its policies, its memberships, a user's access keys, a role's instance
 // profiles.
-func (s *Server) deleteEntity(r *http.Request, kind, name string) error {
+func (s *account) deleteEntity(r *http.Request, kind, name string) error {
 	e, ok := s.targets.IAM.Entity(kind, name)
 	if !ok {
 		return fmt.Errorf("the %s %s does not exist", kind, name)
@@ -319,7 +319,7 @@ func (s *Server) deleteEntity(r *http.Request, kind, name string) error {
 
 // deletePolicy deletes a customer managed policy: it is detached from every
 // entity, stops bounding any, and loses its older versions first.
-func (s *Server) deletePolicy(r *http.Request, name string) error {
+func (s *account) deletePolicy(r *http.Request, name string) error {
 	v, ok := s.customerPolicy(name)
 	if !ok {
 		return fmt.Errorf("the customer managed policy %s does not exist", name)

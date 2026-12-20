@@ -3,21 +3,42 @@
 package stratustest
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 	"time"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
 
 	"github.com/stratus-emulator/stratus/internal/awsapi"
 	"github.com/stratus-emulator/stratus/internal/manifest"
 	"github.com/stratus-emulator/stratus/internal/server"
 )
 
-// Fixed identity of every emulator; clients may use any credentials.
+// The default account and the region of every emulator. Clients may use any
+// credentials: they act in Account, unless their access key names another
+// account (see Credentials).
 const (
 	Account = awsapi.DefaultAccount
 	Region  = awsapi.DefaultRegion
 )
+
+// Credentials returns credentials that act in the account with the id, 12
+// digits: the access key id is the account id. An emulator holds any number
+// of accounts side by side; an account exists from its first use.
+//
+//	a := sqs.NewFromConfig(cfg, func(o *sqs.Options) { o.Credentials = stratustest.Credentials("111111111111") })
+//	b := sqs.NewFromConfig(cfg, func(o *sqs.Options) { o.Credentials = stratustest.Credentials("222222222222") })
+func Credentials(account string) aws.CredentialsProvider {
+	return aws.CredentialsProviderFunc(func(context.Context) (aws.Credentials, error) {
+		return aws.Credentials{AccessKeyID: account, SecretAccessKey: "stratus", Source: "stratustest"}, nil
+	})
+}
+
+// Accounts lists the accounts the emulator holds, the default one first: it
+// and those the manifest declares, and every account used since.
+func (s *Server) Accounts() []string { return s.inner.Accounts() }
 
 // Server is a running emulator.
 type Server struct {

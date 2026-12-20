@@ -42,7 +42,7 @@ type subscriptionRow struct {
 	Link, LinkName string
 }
 
-func (s *Server) topicSummaries() []topicSummary {
+func (s *account) topicSummaries() []topicSummary {
 	var out []topicSummary
 	for _, arn := range s.topicARNs() {
 		attrs, err := s.targets.SNS.TopicAttributes(arn)
@@ -58,7 +58,7 @@ func (s *Server) topicSummaries() []topicSummary {
 	return out
 }
 
-func (s *Server) topicARNs() []string {
+func (s *account) topicARNs() []string {
 	var all []string
 	token := ""
 	for {
@@ -74,7 +74,7 @@ func (s *Server) topicARNs() []string {
 	}
 }
 
-func (s *Server) topicNames() []string {
+func (s *account) topicNames() []string {
 	var names []string
 	for _, arn := range s.topicARNs() {
 		names = append(names, lastARNPart(arn))
@@ -91,7 +91,7 @@ var topicAttributeLabels = []struct{ name, label string }{
 	{"TopicArn", "ARN"},
 }
 
-func (s *Server) loadTopic(p *detailPage, _ *http.Request) error {
+func (s *account) loadTopic(p *detailPage, _ *http.Request) error {
 	arn := s.targets.SNS.TopicARN(p.Name)
 	attrs, err := s.targets.SNS.TopicAttributes(arn)
 	if err != nil {
@@ -153,7 +153,7 @@ func (s *Server) loadTopic(p *detailPage, _ *http.Request) error {
 	return nil
 }
 
-func (s *Server) registerUISNS() {
+func (s *account) registerUISNS() {
 	s.detail("sns", "topic", "SNS", s.loadTopic)
 	t := func(op string, do operation) { s.operation("sns", "topic", "SNS", s.loadTopic, op, do) }
 	t("publish", s.opPublish)
@@ -194,7 +194,7 @@ func (s *Server) registerUISNS() {
 
 var xmlMessageID = regexp.MustCompile(`<MessageId>([^<]*)</MessageId>`)
 
-func (s *Server) opPublish(p *detailPage, r *http.Request) (string, error) {
+func (s *account) opPublish(p *detailPage, r *http.Request) (string, error) {
 	params := url.Values{"TopicArn": {s.targets.SNS.TopicARN(p.Name)}, "Message": {r.FormValue("message")}}
 	for _, k := range []struct{ form, param string }{{"subject", "Subject"}, {"group", "MessageGroupId"}, {"dedup", "MessageDeduplicationId"}} {
 		if v := formValue(r, k.form); v != "" {
@@ -222,7 +222,7 @@ func (s *Server) opPublish(p *detailPage, r *http.Request) (string, error) {
 	return "Published message " + id + ".", nil
 }
 
-func (s *Server) opSubscribe(p *detailPage, r *http.Request) (string, error) {
+func (s *account) opSubscribe(p *detailPage, r *http.Request) (string, error) {
 	protocol := r.FormValue("protocol")
 	var endpoint, what string
 	switch protocol {
