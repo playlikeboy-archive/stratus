@@ -95,11 +95,8 @@ func Resources(accesses []Access) []string {
 // a table's name also names its indexes and a function's its versions. An
 // S3 bucket's name names its objects too.
 func ResourceMatches(want, arn string) bool {
-	if want == arn {
+	if matchPattern(want, arn) {
 		return true
-	}
-	if strings.Contains(want, "*") {
-		return wildcard(want, arn)
 	}
 	if strings.HasPrefix(want, "arn:") {
 		return false
@@ -107,21 +104,39 @@ func ResourceMatches(want, arn string) bool {
 	parts := strings.SplitN(arn, ":", 6)
 	if len(parts) < 6 || parts[0] != "arn" {
 		// Not an ARN: a queue URL, or a name.
-		return strings.HasSuffix(arn, "/"+want)
+		if !strings.Contains(want, "*") {
+			return strings.HasSuffix(arn, "/"+want)
+		}
+		if i := strings.LastIndexByte(arn, '/'); i >= 0 {
+			return wildcard(want, arn[i+1:])
+		}
+		return false
 	}
 	rest := parts[5]
-	if rest == want || strings.HasPrefix(want, "/") && strings.HasSuffix(rest, want) {
+	if matchPattern(want, rest) {
 		return true
+	}
+	if strings.HasPrefix(want, "/") {
+		if !strings.Contains(want, "*") {
+			if strings.HasSuffix(rest, want) {
+				return true
+			}
+		} else if i := strings.IndexByte(rest, '/'); i >= 0 && wildcard(want, rest[i:]) {
+			return true
+		}
 	}
 	switch parts[2] {
 	case "s3":
 		// An S3 object's ARN starts with its bucket.
 		bucket, _, _ := strings.Cut(rest, "/")
-		return bucket == want
+		return matchPattern(want, bucket)
 	case "secretsmanager":
 		// A secret's ARN ends in "-" and six random characters.
 		if i := len(rest) - 7; i > 0 && rest[i] == '-' {
 			rest = rest[:i]
+			if matchPattern(want, rest) {
+				return true
+			}
 		}
 	}
 	// "table/orders/index/by-status" is orders, by-status, orders/index/by-status...
@@ -130,13 +145,20 @@ func ResourceMatches(want, arn string) bool {
 		if i < 0 {
 			return false
 		}
-		if !first && rest[:i] == want {
+		if !first && matchPattern(want, rest[:i]) {
 			return true
 		}
-		if rest = rest[i+1:]; rest == want {
+		if rest = rest[i+1:]; matchPattern(want, rest) {
 			return true
 		}
 	}
+}
+
+func matchPattern(want, s string) bool {
+	if strings.Contains(want, "*") {
+		return wildcard(want, s)
+	}
+	return want == s
 }
 
 // wildcard reports whether s matches pattern, in which "*" stands for any
