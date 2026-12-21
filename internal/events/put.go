@@ -230,13 +230,14 @@ type job struct {
 }
 
 // route delivers an event to the targets of the rules of a bus that match
-// it. visited holds the buses the event went through, so that buses that
-// target each other do not pass it round for ever.
+// it. visited holds the buses on the current delivery path, so cycles stop
+// without suppressing sibling or diamond paths to the same bus.
 func (s *Service) route(ev *event, busName string, visited map[string]bool) {
 	if visited[busName] {
 		return
 	}
 	visited[busName] = true
+	defer delete(visited, busName)
 	s.mu.Lock()
 	b, ok := s.buses[busName]
 	var jobs []job

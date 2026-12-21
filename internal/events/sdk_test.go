@@ -486,6 +486,52 @@ func TestSDKBusToBus(t *testing.T) {
 	}
 }
 
+func TestSDKBusToBusDiamond(t *testing.T) {
+	e := newEnv(t)
+	ctx := t.Context()
+
+	busB, err := e.eb.CreateEventBus(ctx, &awsevents.CreateEventBusInput{Name: aws.String("bus-b")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	busC, err := e.eb.CreateEventBus(ctx, &awsevents.CreateEventBusInput{Name: aws.String("bus-c")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	qARN := e.createQueue(t, "c-q", nil)
+
+	pattern := aws.String(`{"source":["app"]}`)
+	// "to-b" sorts before "to-c", so bus-b -> bus-c visits bus-c before the direct rule runs.
+	e.putRule(t, &awsevents.PutRuleInput{Name: aws.String("to-b"), EventPattern: pattern})
+	e.putTargets(t, "", "to-b", types.Target{Id: aws.String("b"), Arn: busB.EventBusArn})
+
+	e.putRule(t, &awsevents.PutRuleInput{Name: aws.String("to-c"), EventPattern: pattern})
+	e.putTargets(t, "", "to-c", types.Target{Id: aws.String("c"), Arn: busC.EventBusArn})
+
+	e.putRule(t, &awsevents.PutRuleInput{Name: aws.String("b-to-c"), EventBusName: aws.String("bus-b"), EventPattern: pattern})
+	e.putTargets(t, "bus-b", "b-to-c", types.Target{Id: aws.String("c"), Arn: busC.EventBusArn})
+
+	e.putRule(t, &awsevents.PutRuleInput{Name: aws.String("c-to-q"), EventBusName: aws.String("bus-c"), EventPattern: pattern})
+	e.putTargets(t, "bus-c", "c-to-q",
+		types.Target{Id: aws.String("q"), Arn: aws.String(qARN)},
+		types.Target{Id: aws.String("back"), Arn: aws.String(identity.ARN("events", "event-bus/default"))},
+	)
+
+	id := e.putEvent(t, types.PutEventsRequestEntry{
+		Source: aws.String("app"), DetailType: aws.String("Ping"), Detail: aws.String(`{}`),
+	})
+
+	msgs := e.receive(t, "c-q")
+	if len(msgs) != 2 {
+		t.Fatalf("c-q received %d deliveries, want 2 (default->bus-b->bus-c and default->bus-c)", len(msgs))
+	}
+	for i, m := range msgs {
+		if !strings.Contains(m.Body, `"id":"`+id+`"`) {
+			t.Fatalf("delivery %d missing event id %q: %s", i, id, m.Body)
+		}
+	}
+}
+
 func TestSDKScheduledRules(t *testing.T) {
 	e := newEnv(t)
 	queue := e.createQueue(t, "ticks", nil)
