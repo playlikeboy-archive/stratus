@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -172,6 +173,26 @@ func copyDir(t *testing.T, from, to string) {
 	}
 }
 
+// refreshSentAt makes the messages saved in dir's sqs.json sent now, so that
+// the queue's retention period does not expire them as the fixture ages.
+func refreshSentAt(t *testing.T, dir string) {
+	t.Helper()
+	path := filepath.Join(dir, "sqs.json")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sentAt := regexp.MustCompile(`"sentAt":"[^"]*"`)
+	if !sentAt.Match(data) {
+		t.Fatalf("no message in %s", path)
+	}
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	data = sentAt.ReplaceAllLiteral(data, []byte(`"sentAt":"`+now+`"`))
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
 const oldStateManifest = `
 sqs:
   queues:
@@ -197,6 +218,7 @@ func TestAStateWrittenBeforeAccountsIsTheDefaultAccounts(t *testing.T) {
 	for _, account := range []string{"", "123456789012"} {
 		dir := t.TempDir()
 		copyDir(t, "testdata/state-0.4", dir)
+		refreshSentAt(t, dir)
 		m, err := manifest.Parse([]byte(oldStateManifest))
 		if err != nil {
 			t.Fatal(err)
